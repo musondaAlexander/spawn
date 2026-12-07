@@ -193,7 +193,7 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 
 ## Session status (2026-12-07)
 
-- **Current sprint:** S2 Transport: **exit criterion met.** Windows agent → Windows orchestrator, and Linux agent (Docker, glibc build, 2.1 MB) → Windows orchestrator, both connect with pinned TLS and key authentication, using the real binaries. G3 caught a real Windows Server key-file ACL defect (explicit Administrators ACEs), fixed in `5658002` with a regression test.
+- **Current sprint:** S3 store + registry + enrolment, **in progress** (see "S3 progress" below). S2 Transport: **exit criterion met.** Windows agent → Windows orchestrator, and Linux agent (Docker, glibc build, 2.1 MB) → Windows orchestrator, both connect with pinned TLS and key authentication, using the real binaries. G3 caught a real Windows Server key-file ACL defect (explicit Administrators ACEs), fixed in `5658002` with a regression test.
 - **S5 must account for:** graceful agent shutdown on SIGTERM (systemd), not only Ctrl-C. The installer must give the orchestrator data directory (database and key) an owner-only ACL on Windows. Linux release builds use musl (spec §12); the S2 check used a glibc build.
 - **Commits:** T0.1 `086d547` · D6 `0c52333` · T0.2 `acaf34c` · T0.3 `527e369` · T0.5 `af621d5` · T0.4 guards G1/G2 `337954f` (signed). T0.5 ran before T0.4 because the guard drafts were waiting on review.
 
@@ -240,3 +240,10 @@ Goal: only enrolled, approved machines can connect, and they show up with human 
 - **T3.3** `spawn-orch-registry` enrolment: one-time tokens (hashed at rest, TTL, pre-filled or generic). New protocol messages `Enroll`/`Enrolled` (append-only, new G9 vectors). Node state machine pending→active→revoked (**G5**). Hardware fingerprint. Relay admission through the registry (`NOT_ENROLLED` otherwise). `last_seen` persisted from heartbeats.
 - **T3.4** API security: HTTPS on the API using the orchestrator key, pinned by the CLI just as agents pin it. Scoped API tokens (hashed at rest). A bootstrap admin token created locally with `spawn-orchestrator admin create-token`. Rate-limited enrolment and token routes. Drafts of **G3** (token part) and **G7** (authorization) for review.
 - **Decisions (2026-12-07):** (1) The API is served over HTTPS with the orchestrator key, and the CLI pins it as agents do. (2) Generic-token nodes are approved with the admin-only `spawn node approve` (scope `node:approve`) until the dashboard exists. (3) Protocol v1 stays open for additions until the first release (S5), so `Enroll`/`Enrolled` join v1. (4) Enrolment runs over QUIC, not HTTP, so the agent needs no HTTP client, and the relay rate-limits it per IP.
+
+### S3 progress (2026-12-07)
+- **T3.1** ✅ `e25f8df` kernel store: WAL SQLite, a single-connection writer pool and read-only readers, per-module migrations merged by the kernel, ids, clock, domain event bus, and `/readyz` database check.
+- **T3.2** ✅ `a7dec65` audit writes: hash-chained rows written in the action's own transaction, mandatory reasons enforced, append-only triggers, `spawn-audit-v1` encoding documented (`docs/audit.md`) and pinned by an independently cross-checked hash.
+- Also `5eeb5b3`: a pre-existing clippy failure in a Windows-only test helper. CI runs clippy on Linux only, so it never saw it.
+- **Waiting on review (AGENT §3.1), uncommitted in the working tree:** draft guards G5 `crates/orchestrator/spawn-orch-registry/tests/g5_node_states.rs`; G3 token part `…/spawn-orch-registry/tests/g3_tokens.rs`, `…/spawn-orch-web/tests/g3_api_responses.rs` and `crates/spawn-proto/tests/g3_redaction.rs`; G7 `…/spawn-orch-web/tests/g7_authz.rs`. They are written against the planned registry API, so these crates' tests won't compile until T3.3/T3.4 land.
+- **Next:** T3.3 (registry, enrolment, relay admission) once G5 is approved, then T3.4 (HTTPS API, tokens, CLI) once G3 and G7 are approved.
