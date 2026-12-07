@@ -20,7 +20,7 @@ metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
 spawn-core.workspace = true
 spawn-orch-web.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 tracing.workspace = true
 
 [lints]

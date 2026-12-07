@@ -1,10 +1,24 @@
-//! Spawn wire protocol.
+//! Spawn wire protocol (SPAWN.md §6).
 //!
-//! Message types for the node ⇄ orchestrator transport and the tray ⇄ agent IPC
-//! channel. Every type that crosses a process boundary to or from a node lives
-//! here (SPAWN.md §6). Message enums and framing are implemented in S1.
+//! Every type that crosses a process boundary to or from a node lives here.
+//! The encoding is `postcard` (compact, not self-describing), so the layout
+//! rules in `docs/protocol.md` are strict:
+//!
+//! - Enum variants are **append-only**. Never reorder, remove or change an
+//!   existing variant; add a new one and bump [`PROTO_VER`].
+//! - The orchestrator accepts protocol versions N and N-1 ([`negotiate`]).
+//! - Guard G9 pins the byte layout of every message with golden vectors.
 
-/// Current protocol version, sent by the agent in `Hello`.
-///
-/// Bump on any breaking change; the orchestrator accepts versions N and N-1.
-pub const PROTO_VER: u16 = 1;
+mod bytes;
+mod framing;
+mod ids;
+mod messages;
+mod types;
+mod version;
+
+pub use bytes::{Digest, FixedBytes, PublicKeyBytes, SignatureBytes};
+pub use framing::{FrameError, MAX_FRAME_LEN, decode, encode, read_frame, write_frame};
+pub use ids::{JobId, NodeId, RequestId};
+pub use messages::{NodeToServer, ServerToNode};
+pub use types::{Arch, HealthSummary, Os, OutputStream, Shell};
+pub use version::{MIN_PROTO_VER, PROTO_VER, UnsupportedVersion, negotiate};
