@@ -1,6 +1,7 @@
 //! Shared foundations for Spawn binaries.
 //!
 //! - [`telemetry`]: structured logging setup used by every binary.
-//! - Node identity (ed25519 keys, fingerprints, key-file permissions) lands in S1.
+//! - [`identity`]: the node's ed25519 keypair and its owner-only key file.
 
+pub mod identity;
 pub mod telemetry;

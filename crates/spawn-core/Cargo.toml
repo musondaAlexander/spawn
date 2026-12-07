@@ -9,7 +9,12 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+sha2.workspace = true
+spawn-proto.workspace = true
 thiserror.workspace = true
+zeroize.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
