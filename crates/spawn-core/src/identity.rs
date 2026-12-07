@@ -115,6 +115,30 @@ impl fmt::Debug for Fingerprint {
     }
 }
 
+/// A fingerprint string could not be parsed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid fingerprint: expected `SHA256:` followed by 64 hex characters")]
+pub struct ParseFingerprintError;
+
+impl std::str::FromStr for Fingerprint {
+    type Err = ParseFingerprintError;
+
+    /// Parses `SHA256:<64 hex>` (the prefix is optional, case-insensitive hex).
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let hex = text.trim();
+        let hex = hex.strip_prefix("SHA256:").unwrap_or(hex);
+        if hex.len() != 64 || !hex.is_ascii() {
+            return Err(ParseFingerprintError);
+        }
+        let mut out = [0_u8; 32];
+        for (i, byte) in out.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
+                .map_err(|_| ParseFingerprintError)?;
+        }
+        Ok(Self(out))
+    }
+}
+
 /// A node's ed25519 identity. The secret is zeroized on drop.
 pub struct NodeIdentity {
     key: SigningKey,
@@ -151,6 +175,17 @@ impl NodeIdentity {
     #[must_use]
     pub fn fingerprint(&self) -> Fingerprint {
         Fingerprint::of(&self.public_key())
+    }
+
+    /// PKCS#8 DER of the secret key, for building TLS credentials inside this
+    /// crate only (the secret never leaves `spawn-core`).
+    #[cfg(feature = "transport")]
+    pub(crate) fn pkcs8_der(&self) -> Option<Zeroizing<Vec<u8>>> {
+        use ed25519_dalek::pkcs8::EncodePrivateKey as _;
+        self.key
+            .to_pkcs8_der()
+            .ok()
+            .map(|doc| Zeroizing::new(doc.as_bytes().to_vec()))
     }
 
     /// Signs `message`.
@@ -371,6 +406,25 @@ mod tests {
         let a = NodeIdentity::generate().unwrap();
         let b = NodeIdentity::generate().unwrap();
         assert_ne!(a.public_key(), b.public_key());
+    }
+
+    #[test]
+    fn fingerprint_parses_its_own_display() {
+        let id = NodeIdentity::generate().unwrap();
+        let fp = id.fingerprint();
+        assert_eq!(fp.to_string().parse::<Fingerprint>().unwrap(), fp);
+        assert_eq!(
+            fp.to_string()["SHA256:".len()..]
+                .parse::<Fingerprint>()
+                .unwrap(),
+            fp
+        );
+        assert!("SHA256:abc".parse::<Fingerprint>().is_err());
+        assert!(
+            format!("SHA256:{}", "zz".repeat(32))
+                .parse::<Fingerprint>()
+                .is_err()
+        );
     }
 
     #[test]

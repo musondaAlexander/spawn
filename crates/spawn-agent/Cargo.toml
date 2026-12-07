@@ -8,14 +8,26 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "spawn-agent"
 path = "src/main.rs"
 
 [dependencies]
-spawn-core.workspace = true
+getrandom.workspace = true
+quinn.workspace = true
+spawn-core = { workspace = true, features = ["transport"] }
 spawn-proto.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "signal", "sync", "time"] }
 tracing.workspace = true
+
+[dev-dependencies]
+spawn-orch-relay.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 
 [lints]
 workspace = true

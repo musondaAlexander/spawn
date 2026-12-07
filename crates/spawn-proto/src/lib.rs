@@ -10,6 +10,7 @@
 //! - Guard G9 pins the byte layout of every message with golden vectors.
 
 mod bytes;
+pub mod close;
 mod framing;
 mod ids;
 mod messages;

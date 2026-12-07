@@ -9,6 +9,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+quinn = { workspace = true, optional = true }
+rcgen = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-webpki = { workspace = true, optional = true }
 ed25519-dalek.workspace = true
 getrandom.workspace = true
 sha2.workspace = true
@@ -17,6 +21,10 @@ thiserror.workspace = true
 zeroize.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[features]
+# QUIC/TLS helpers shared by the agent and the relay.
+transport = ["dep:quinn", "dep:rcgen", "dep:rustls", "dep:rustls-webpki"]
 
 [lints]
 workspace = true

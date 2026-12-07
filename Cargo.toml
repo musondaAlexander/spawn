@@ -52,15 +52,20 @@ spawn-orch-web       = { path = "crates/orchestrator/spawn-orch-web" }
 anyhow             = "1.0.105"
 axum               = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "matched-path"] }
 clap               = { version = "4.6.10", features = ["derive", "env"] }
-ed25519-dalek      = { version = "3.0.0", default-features = false, features = ["zeroize"] }
+ed25519-dalek      = { version = "3.0.0", default-features = false, features = ["zeroize", "pkcs8", "alloc"] }
 getrandom          = "0.4.4"
 metrics            = "0.25.1"
 metrics-exporter-prometheus = { version = "0.19.0", default-features = false }
 postcard           = { version = "1.2.0", default-features = false, features = ["use-std"] }
+quinn              = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen              = { version = "0.14.12", default-features = false, features = ["crypto", "ring"] }
+rustls             = { version = "0.23.48", default-features = false, features = ["ring", "std"] }
+rustls-webpki      = { version = "0.103.17", default-features = false, features = ["alloc", "ring"] }
 schemars           = "1.2.3"
 serde              = { version = "1.0.229", features = ["derive"] }
 serde_json         = "1.0.157"
 sha2               = { version = "0.11.3", default-features = false }
+sysinfo            = { version = "0.40.5", default-features = false, features = ["system"] }
 thiserror          = "2.0.21"
 tokio              = { version = "1.54.1", default-features = false }
 tower              = { version = "0.5.3", features = ["util"] }
