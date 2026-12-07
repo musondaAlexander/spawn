@@ -1,4 +1,24 @@
 //! Spawn HTTPS API contract shared by `spawn-cli` and `spawn-orch-web`.
 //!
 //! This crate is the single serialization path outward (AGENT.md §1.2): every
-//! JSON shape that leaves the orchestrator or the CLI is defined here.
+//! JSON shape that leaves the orchestrator or the CLI is defined here, and its
+//! JSON Schema is published under `docs/json-schemas/`.
+
+pub mod error;
+pub mod exit;
+pub mod probe;
+
+pub use error::{ApiError, ErrorBody, ErrorCode};
+pub use exit::ExitCode;
+pub use probe::{ProbeResponse, ProbeStatus};
+
+/// JSON Schemas for every public type, as `(file name, schema)` pairs.
+///
+/// A test keeps `docs/json-schemas/` in sync with this list.
+#[must_use]
+pub fn json_schemas() -> Vec<(&'static str, schemars::Schema)> {
+    vec![
+        ("error.schema.json", schemars::schema_for!(ApiError)),
+        ("probe.schema.json", schemars::schema_for!(ProbeResponse)),
+    ]
+}

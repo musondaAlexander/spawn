@@ -30,7 +30,7 @@ macOS can only be tested in CI (there is no local Mac).
 | Module system | Cargo workspace crates. Orchestrator modules each get their own crate (see §4 and **Q1**). |
 | Boundary enforcement | Architecture test using `cargo_metadata` that asserts the allowed internal dependency graph · `cargo-deny` `bans` + `wrappers` to keep heavy crates (axum, sqlx, egui, …) out of `spawn-agent` · Rust visibility (`pub(crate)`) inside crates |
 | Auth mechanism | Nodes: ed25519 keypair per node, TLS 1.3 (rustls) with the orchestrator certificate pinned in the agent, node key pinned in the registry · API: scoped bearer tokens (SHA-256 hashed at rest) · Dashboard: session cookie + TOTP (`totp-rs`), first factor still open (D5) |
-| Error tracking | **Self-hosted:** structured JSON logs (`tracing`) and an `ErrorSink` interface. Nothing leaves the box by default. Sentry can be added behind a feature flag later (BACKLOG). |
+| Error tracking | **Self-hosted:** structured JSON logs (`tracing`). `ERROR` events form the error stream, and external sinks plug in as an extra `tracing` layer. Nothing leaves the box by default. Sentry can be added behind a feature flag later (BACKLOG). |
 | Health checks | Orchestrator `/healthz` (liveness) and `/readyz` (DB reachable, QUIC listener up) |
 | Queue/job monitoring | Prometheus `/metrics` (`metrics` + `metrics-exporter-prometheus`) with connected nodes, job queue depth, job latency and policy denials · Jobs page in the dashboard (S13) |
 | Rate limiting | `tower_governor` on enrolment, token, and login routes |

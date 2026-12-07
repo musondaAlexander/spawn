@@ -23,7 +23,7 @@ Spec Phase 1 already creates the `audit` table, and AGENT §1.3 requires an audi
 The HTTPS request/response types, the error envelope and the CLI exit codes live in a `spawn-api` crate shared by the CLI and `spawn-orch-web`. JSON schemas in `docs/json-schemas/` are generated from it and snapshot-tested. **Why:** AGENT §1.2 calls for one serialization path outward, and SPAWN §4.4 requires a stable `--json` schema. **Rejected:** duplicating the types in the CLI and the orchestrator.
 
 ### 2026-12-07 — Observability is self-hosted
-The orchestrator uses `tracing` JSON logs, `/healthz`, `/readyz` and Prometheus `/metrics`, with errors routed through an `ErrorSink` interface. No external error-tracking service is used by default, because job output and ticket text may contain personal data (SPAWN §16) and the product is self-hosted. Optional Sentry support is in BACKLOG.md.
+The orchestrator uses `tracing` JSON logs, `/healthz`, `/readyz` and Prometheus `/metrics`, with `ERROR`-level `tracing` events as the error stream. The seam for an external tracker is an additional `tracing` layer, which is idiomatic and needs no custom trait (revised during T0.3 from a planned `ErrorSink` trait). No external error-tracking service is used by default, because job output and ticket text may contain personal data (SPAWN §16) and the product is self-hosted. Optional Sentry support is in BACKLOG.md.
 
 ### 2026-12-07 — Human-only actions enforced on the server
 Approve, deny, kill, revoke and rename must be refused by the orchestrator for the credential Claude uses, not only by the client-side `.claude/settings.json` deny list. The reason is that Claude runs the CLI on the technician's workstation, with the technician's credentials. The direction is approved. The mechanism (proposed: TOTP step-up) is open decision D4, due before S10.
@@ -39,3 +39,15 @@ Assumption A1: edition 2024 instead of the spec's 2021, because it is the curren
 
 ### 2026-12-07 — Commit attribution
 Commits carry no AI attribution trailers (AGENT §7). This overrides the tool's default commit footer.
+
+### 2026-12-07: Separate `release-server` profile for the orchestrator
+The spec's shared release profile sets `panic = "abort"`, which is right for the agent (smaller binary, and the service manager restarts it) but would let one panicking request kill every node session on the orchestrator. The orchestrator therefore builds with `--profile release-server` (inherits `release`, `opt-level = 3`, `panic = "unwind"`), and the web layer turns handler panics into a 500 `internal` envelope. **Rejected:** a single abort profile for every binary.
+
+### 2026-12-07: Error-code mapping and forward compatibility
+`spawn-api::ErrorCode` maps each code to an HTTP status and a CLI exit code (table in `docs/api-errors.md`, pinned by tests). **Assumption:** spec §4.4 defines no exit codes for auth, rate-limit or server failures, so those use exit 1 and the envelope's `code` tells them apart. Adding exit codes would change the external contract and needs approval. Readers are tolerant: unknown fields are ignored, and unknown codes deserialise to `unknown`, so an N-1 CLI keeps working against a newer server.
+
+### 2026-12-07: Rate limiting and probes
+`/api/v1/*` is rate-limited per client IP with `tower_governor` (default 10 req/s, burst 50). Note: `tower_governor`'s `per_second(n)` means "one request every n seconds", so the configuration uses an explicit `period`. The probes (`/healthz`, `/readyz`) and `/metrics` are not rate-limited, so monitoring can't lock itself out. A failing `/readyz` returns only check *names*. Failure reasons go to the log, because they can contain paths or hosts.
+
+### 2026-12-07: API served over plain HTTP on loopback until S3
+Sprint 0 has no credentials on the wire, so the orchestrator binds `127.0.0.1:8080` over plain HTTP by default (`SPAWN_LISTEN`). TLS for the HTTPS API must be in place before scoped API tokens ship in S3.

@@ -10,7 +10,8 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - MSI package for GPO/Intune
 
 ## Deferred from Sprint 0 planning
-- Optional Sentry `ErrorSink` implementation behind a cargo feature + DSN config, off by default, with PII scrubbing
+- Optional Sentry integration as a `sentry-tracing` layer behind a cargo feature + DSN config, off by default, with PII scrubbing
 - `cargo-fuzz` target for the postcard frame decoder (needs nightly + Linux CI job)
 - Authenticode signing (Windows) and notarisation (macOS) in the release workflow
 - Scheduled key rotation (e.g. every 90 days), spec §7
+- Serve `/metrics` and `/readyz` on a separate admin listener (or require auth) before the pilot (S14 at the latest); they are unauthenticated on the main listener today

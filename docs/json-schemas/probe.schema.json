@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProbeResponse",
+  "description": "Successful probe response, e.g. `{\"status\": \"ok\"}`.",
+  "type": "object",
+  "properties": {
+    "status": {
+      "description": "Probe outcome.",
+      "$ref": "#/$defs/ProbeStatus"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "$defs": {
+    "ProbeStatus": {
+      "description": "Outcome of a successful probe.",
+      "oneOf": [
+        {
+          "description": "`/healthz`: the process is alive.",
+          "type": "string",
+          "const": "ok"
+        },
+        {
+          "description": "`/readyz`: every readiness check passes.",
+          "type": "string",
+          "const": "ready"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ApiError",
+  "description": "Error response envelope: `{\"error\": {...}}`.\n\nReaders must tolerate unknown fields so newer servers stay compatible.",
+  "type": "object",
+  "properties": {
+    "error": {
+      "description": "The error.",
+      "$ref": "#/$defs/ErrorBody"
+    }
+  },
+  "required": [
+    "error"
+  ],
+  "$defs": {
+    "ErrorBody": {
+      "description": "Body of an [`ApiError`].",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "Machine-readable code; branch on this, not on `message`.",
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "details": {
+          "description": "Optional structured context (e.g. ambiguous-selector candidates)."
+        },
+        "message": {
+          "description": "Human-readable explanation. Never contains secrets or internal details.",
+          "type": "string"
+        },
+        "request_id": {
+          "description": "Correlates with the `x-request-id` header and server logs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "ErrorCode": {
+      "description": "Machine-readable error code, serialised as `snake_case`.",
+      "oneOf": [
+        {
+          "description": "Request failed validation at the boundary.",
+          "type": "string",
+          "const": "validation_failed"
+        },
+        {
+          "description": "A node selector matched more than one node; `details.candidates` lists them.",
+          "type": "string",
+          "const": "ambiguous_selector"
+        },
+        {
+          "description": "Missing or invalid credentials.",
+          "type": "string",
+          "const": "unauthorized"
+        },
+        {
+          "description": "Authenticated, but the credential lacks the required scope or role.",
+          "type": "string",
+          "const": "forbidden"
+        },
+        {
+          "description": "The action is denied by the policy engine.",
+          "type": "string",
+          "const": "policy_denied"
+        },
+        {
+          "description": "The resource or route does not exist.",
+          "type": "string",
+          "const": "not_found"
+        },
+        {
+          "description": "The route exists but does not accept this HTTP method.",
+          "type": "string",
+          "const": "method_not_allowed"
+        },
+        {
+          "description": "The request conflicts with the resource's current state.",
+          "type": "string",
+          "const": "conflict"
+        },
+        {
+          "description": "The target node is not connected.",
+          "type": "string",
+          "const": "node_offline"
+        },
+        {
+          "description": "Rate limit exceeded; `details.retry_after_s` says when to retry.",
+          "type": "string",
+          "const": "rate_limited"
+        },
+        {
+          "description": "Unexpected server-side failure. Details are in the server log, not here.",
+          "type": "string",
+          "const": "internal"
+        },
+        {
+          "description": "The server is not ready to serve the request.",
+          "type": "string",
+          "const": "unavailable"
+        },
+        {
+          "description": "A code this client version does not know (sent by a newer server).\nNever emitted by the server.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    }
+  }
+}
