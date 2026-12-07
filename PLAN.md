@@ -141,7 +141,7 @@ Each task ends with tests green → commit → checkpoint.
 
 **T0.5 CI**
 - GitHub Actions matrix (ubuntu, windows, macos): fmt, clippy, test, cargo-deny, size guard, caching
-- It can only run once a remote exists (D6). Until then I validate locally.
+- It runs on `origin` (github.com/musondaAlexander/spawn).
 - Commit: `ci: add build matrix with lint, test, deny and size gates`
 
 ---
@@ -178,7 +178,7 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 | D3 | Install/dashboard domain | S7 |
 | D4 | How human-only actions are enforced on the server (C7). Proposal: TOTP step-up. | S10 |
 | D5 | Dashboard first factor: password + argon2id, or OIDC | S13 |
-| D6 | Git remote for this repo (the CI in T0.5 can only run once there is one) | S0 T0.5 |
+| ~~D6~~ | **Resolved 2026-12-07:** the remote is `https://github.com/musondaAlexander/spawn.git` (`origin`, branch `main`) | n/a |
 
 ## 10. Stated assumptions (AGENT §5.3)
 
