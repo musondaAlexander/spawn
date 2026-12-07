@@ -66,3 +66,12 @@ Workspace `tokio` declares no features, and each crate enables only what it uses
 
 ### 2026-12-07: Guards G3 (key-file part) and G9 approved and frozen
 The user approved both drafts. Mutation testing during drafting found two real gaps, which were fixed before approval. G9's first draft did not notice reordered enum values, so a test now pins every enum value's wire index. G3's first Windows check failed falsely, because a PowerShell 7 parent breaks module loading in Windows PowerShell 5.1; it now reads the ACL through .NET as SIDs, clears `PSModulePath`, and fails loudly on any script error. Both are release-blocking in CI on all three OSes.
+
+### 2026-12-07: Node transport trusts public keys, not certificates (S2)
+Both ends use self-signed ed25519 certificates (generated with `rcgen` at every start) on TLS 1.3 only, with the `ring` provider (as the user approved). The agent pins the orchestrator's **public-key** fingerprint instead of the certificate hash, so certificates can be regenerated freely without breaking pins. The relay accepts any well-formed ed25519 client certificate, and admission is the registry's decision from S3. The key is extracted with `rustls-webpki`, the same parser rustls uses to verify the handshake signature. **Rejected:** hand-matching the SPKI byte pattern (a crafted certificate could carry a second, decoy key), RFC 7250 raw public keys (newer and less widely used), and pinning the certificate hash (it would break on every regeneration).
+
+### 2026-12-07: `ring` provider deprecation accepted for now
+rustls 0.23.48 marks `crypto::ring::default_provider` deprecated because it lacks post-quantum key exchange. We keep `ring` (as the user decided) behind a single reasoned `#[allow(deprecated)]` in `spawn-core::tls::provider()`. The move to `aws-lc-rs` with X25519MLKEM768 is in BACKLOG.md, to do before the pilot. Both ends are ours, so it is a one-function change.
+
+### 2026-12-07: Interim relay admission and agent configuration (S2)
+Until S3, the relay admits any key that completes the handshake and names it `UNREGISTERED <short fingerprint>`. Nothing can be executed yet, and the orchestrator logs a warning at startup. The agent is configured with flags or environment variables (`--orchestrator`, `--orchestrator-fingerprint`, `--key-file`, `--node-id`, `--print-fingerprint`), and the installer-written config file arrives in S5. The agent has no `clap` dependency, to keep it small. QUIC close codes (`spawn_proto::close`) are now part of the protocol contract.

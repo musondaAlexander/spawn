@@ -193,7 +193,7 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 
 ## Session status (2026-12-07)
 
-- **Current sprint:** S1 Protocol and identity: **implementation complete**, guards G3 (key-file) and G9 approved. Sprint 0 closed and approved.
+- **Current sprint:** S2 Transport: implemented and verified end to end with the real binaries on Windows. The Linux (Docker) check is pending. S1 is done, but CI fails on the Windows Server runner in G3 (under investigation).
 - **Commits:** T0.1 `086d547` · D6 `0c52333` · T0.2 `acaf34c` · T0.3 `527e369` · T0.5 `af621d5` · T0.4 guards G1/G2 `337954f` (signed). T0.5 ran before T0.4 because the guard drafts were waiting on review.
 
 ### S0 Definition of Done (AGENT §2.3)
@@ -217,3 +217,12 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 - **T1.2** ✅ Framing: u32 big-endian length-prefixed postcard, 1 MiB limit checked before allocating, trailing bytes rejected. Proptest round trips. G9.
 - **T1.3** ✅ `spawn-core` identity: ed25519 keygen, load and save, `SHA256:` fingerprint and short form, secrets zeroized, `Debug` redacted.
 - **T1.4** ✅ Key-file protection: Unix `0600` with too-open files refused on load. On Windows, `icacls` with SIDs grants only SYSTEM and OWNER RIGHTS (DECISIONS). G3.
+
+### S2 tasks (`spawn-orch-relay` + agent transport), approved 2026-12-07
+The prototype's critical path: an agent on a Linux (Docker) or Windows machine holds a pinned, mutually authenticated QUIC connection to the orchestrator.
+- **T2.1** ✅ TLS identities (pins the *public key*, see DECISIONS): the orchestrator generates a self-signed certificate on first start (`rcgen`), stored owner-only like the node key. The node presents a self-signed client certificate made from its ed25519 `NodeIdentity`. Custom rustls verifiers: the agent pins the orchestrator certificate's SHA-256, and the relay accepts any well-formed self-signed ed25519 client certificate and extracts its public key, which the registry checks from S3 on. Crypto provider: `ring` (the alternative, `aws-lc-rs`, needs CMake/NASM on Windows).
+- **T2.2** ✅ `spawn-orch-relay`: quinn server endpoint and a control stream carrying `Hello` → `negotiate()` → `Welcome`. An in-memory session map (public key → connection). Heartbeat handling updates `last_seen` in memory (persisted in S3). Readiness check: listener bound.
+- **T2.3** ✅ Agent transport (lib + bin; agent is 1.74 MB, 43.5% of G2): quinn client, the `Hello` handshake, a 30 s heartbeat loop, and reconnects with jittered exponential backoff from 1 s to 60 s. Agent config gives the orchestrator address, pinned fingerprint and key path.
+- **T2.4** ✅ Integration tests in one process (a reconnect race in the test fixed after a 20× stress run): connect plus handshake; heartbeat arrives; wrong pin is rejected; an unsupported protocol version gets a clean refusal; reconnect after the orchestrator restarts. Manual exit check: a Linux agent in Docker connects to the orchestrator on Windows.
+- **Interim (until S3):** the relay accepts any node key, and nothing can be executed yet. S3 wires the registry so that only enrolled, active keys are admitted.
+- **Watch:** agent binary size with quinn + rustls + ring (G2 limit 4,000,000 bytes).
