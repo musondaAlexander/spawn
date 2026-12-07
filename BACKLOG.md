@@ -16,3 +16,6 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - Scheduled key rotation (e.g. every 90 days), spec §7
 - Serve `/metrics` and `/readyz` on a separate admin listener (or require auth) before the pilot (S14 at the latest); they are unauthenticated on the main listener today
 - Post-quantum key exchange (X25519MLKEM768) for node transport: switch `spawn-core::tls::provider()` from `ring` to `aws-lc-rs` (check the Windows build with its prebuilt NASM) before the pilot. rustls 0.23.48 deprecates the ring provider for this reason
+
+## Ideas raised during Sprint 3
+- iroh (QUIC with NAT traversal and relays) as a reachability option, in case an orchestrator ever has to run behind NAT with no reachable address. Not needed today: nodes dial out, and the CLI pins the orchestrator key over HTTPS. Raised by the user during S3 planning.

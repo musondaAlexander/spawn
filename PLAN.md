@@ -99,8 +99,8 @@ Each row below is a proposed resolution. None will be applied without your appro
 | **S0** | Foundation | CI green on Linux, Windows and macOS. Stub agent ≤ 4 MB. `/healthz` responds. Guards G1 and G2 green. | 0 |
 | S1 | `spawn-proto`, `spawn-core` | Proptest round trips pass. N-1 messages still decode. Key file is readable only by the service account (Windows ACL / unix 0600). | 0 |
 | S2 | `orch-relay` + agent transport | Agents on Linux (Docker) and Windows connect with pinned TLS and key authentication. Reconnect uses backoff. | 0 exit |
-| S3 | `orch-kernel` store + `orch-registry` (+ `orch-audit` writes) | Migrations for sites, nodes, node_tags, enroll_tokens, jobs, job_results, audit and the lookup tables. Enrolment with a pre-filled or generic token. Node status goes pending→active. Heartbeats update `last_seen`. Scoped API tokens. Enrolment is rate-limited. Audit rows are written. | 1 |
-| S4 | `orch-scheduler` exec + CLI `ls`/`info`/`exec` | Streaming exec, `--json`, exit codes. Alias and fuzzy resolution report ambiguity. | 1 |
+| S3 | `orch-kernel` store + `orch-registry` (+ `orch-audit` writes) | Migrations for sites, nodes, node_tags, enroll_tokens, users, api_tokens, audit and the lookup tables. Enrolment with a pre-filled or generic token. Node status goes pending→active. Heartbeats update `last_seen`. Scoped API tokens. Enrolment is rate-limited. Audit rows are written. | 1 |
+| S4 | `orch-scheduler` exec + CLI `ls`/`info`/`exec` | Migrations for jobs and job_results. Streaming exec, `--json`, exit codes. Alias and fuzzy resolution report ambiguity. | 1 |
 | S5 | Service install + installers | Windows service and systemd unit. `install.sh` and `install.ps1` enrol a Windows machine and a Linux VM. | 1 exit |
 | S6 | `orch-scheduler` fan-out | Tag selectors, `--parallel`, per-node results and summary, timeouts, cancel, offline handling. | 2 |
 | S7 | `orch-artifacts` + push/pull | Chunked transfer, SHA-256 verified and resumable. A corruption-injection test passes. | 2 |
@@ -228,15 +228,15 @@ The prototype's critical path: an agent on a Linux (Docker) or Windows machine h
 - **Interim (until S3):** the relay accepts any node key, and nothing can be executed yet. S3 wires the registry so that only enrolled, active keys are admitted.
 - **Watch:** agent binary size with quinn + rustls + ring (G2 limit 4,000,000 bytes).
 
-### S1 + S2 post-sprint update pass (AGENT §2.4): proposed, awaiting approval
+### S1 + S2 post-sprint update pass (AGENT §2.4): approved 2026-12-07
 - **Deviations:** the tray IPC enums moved to S12. The agent pins the orchestrator's *public key* instead of the certificate hash. QUIC close codes were added to the protocol contract. The `ring` deprecation is accepted, with a post-quantum migration in BACKLOG. The agent is configured with flags or environment variables until S5.
 - **Learned:** mutation-testing every guard caught three real gaps (G9 enum order, G3 Windows check, and the G3 Windows Server ACL defect in product code). CI failures are readable without logs through `::error` annotations. Local Windows 11 cannot reproduce Windows Server ACL behaviour, so regression tests must inject the condition. macOS runner capacity sometimes leaves jobs unstarted (shown as "cancelled"), which is not a failure.
 - **CI status:** all jobs green on `c3342df`, including Windows Server. The macOS guards job was not picked up by any runner, while macOS tests passed.
 
-### Proposed S3 tasks (store + registry + enrolment), awaiting approval
+### S3 tasks (store + registry + enrolment), approved 2026-12-07
 Goal: only enrolled, approved machines can connect, and they show up with human names. This is the prototype step before `spawn ls`/`exec` (S4).
-- **T3.1** `spawn-orch-kernel` store: sqlx SQLite (WAL) with append-only migrations for sites, nodes, node_tags, enroll_tokens, the `device_types` and `purposes` lookup tables (seeded), users, api_tokens, jobs, job_results and audit (with a `reason` column). Typed ids. Clock. Domain event bus. Readiness check for the database.
+- **T3.1** `spawn-orch-kernel` store: sqlx SQLite (WAL) and the migration runner. Each module owns its own append-only migrations: the registry owns sites, nodes, node_tags, enroll_tokens, the `device_types` and `purposes` lookup tables (seeded), users and api_tokens, and audit owns `audit` (with a `reason` column). jobs and job_results move to S4 with the scheduler that owns them (DECISIONS). Typed ids. Clock. Domain event bus. Readiness check for the database.
 - **T3.2** `spawn-orch-audit` writes: an append-only audit row for every privileged action, with `prev_hash`/`hash` computed on write (verification arrives in S10).
 - **T3.3** `spawn-orch-registry` enrolment: one-time tokens (hashed at rest, TTL, pre-filled or generic). New protocol messages `Enroll`/`Enrolled` (append-only, new G9 vectors). Node state machine pending→active→revoked (**G5**). Hardware fingerprint. Relay admission through the registry (`NOT_ENROLLED` otherwise). `last_seen` persisted from heartbeats.
 - **T3.4** API security: HTTPS on the API using the orchestrator key, pinned by the CLI just as agents pin it. Scoped API tokens (hashed at rest). A bootstrap admin token created locally with `spawn-orchestrator admin create-token`. Rate-limited enrolment and token routes. Drafts of **G3** (token part) and **G7** (authorization) for review.
-- **Decisions needed (my recommendation first):** (1) API transport: HTTPS with the pinned orchestrator key (rec.), or HTTP behind a reverse proxy. (2) Approving generic-token nodes before the dashboard exists: an admin-only CLI command `spawn node approve` (rec.), or pre-filled tokens only.
+- **Decisions (2026-12-07):** (1) The API is served over HTTPS with the orchestrator key, and the CLI pins it as agents do. (2) Generic-token nodes are approved with the admin-only `spawn node approve` (scope `node:approve`) until the dashboard exists. (3) Protocol v1 stays open for additions until the first release (S5), so `Enroll`/`Enrolled` join v1. (4) Enrolment runs over QUIC, not HTTP, so the agent needs no HTTP client, and the relay rate-limits it per IP.
