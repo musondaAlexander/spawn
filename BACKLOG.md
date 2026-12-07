@@ -1,0 +1,16 @@
+# Backlog
+
+Ideas and scope deferred out of the current sprint. Each item is pulled into a sprint plan only with approval.
+
+## Spec Phase 7: Extensions
+- VM lifecycle via Proxmox/libvirt (`spawn snapshot`, `spawn reset`)
+- Firmware host helpers (serial console capture, flashing tools)
+- MCP wrapper around the CLI/API
+- Postgres backend (the storage layer stays behind `spawn-orch-kernel` so this remains a swap)
+- MSI package for GPO/Intune
+
+## Deferred from Sprint 0 planning
+- Optional Sentry `ErrorSink` implementation behind a cargo feature + DSN config, off by default, with PII scrubbing
+- `cargo-fuzz` target for the postcard frame decoder (needs nightly + Linux CI job)
+- Authenticode signing (Windows) and notarisation (macOS) in the release workflow
+- Scheduled key rotation (e.g. every 90 days), spec §7

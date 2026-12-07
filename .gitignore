@@ -1,0 +1,28 @@
+# Build output
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local runtime data (orchestrator DB, artifacts, keys)
+/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Secrets: never commit
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Claude Code local settings
+.claude/settings.local.json

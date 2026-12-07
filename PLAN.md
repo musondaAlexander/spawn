@@ -1,0 +1,188 @@
+# Spawn: Sprint Plan and Stack Mapping
+
+> **Status:** APPROVED 7 Dec 2026. Q1 = crate per module · Q2 = **spec phase order** · Q3 = lookup tables · rest of plan approved.
+> **Inputs:** `SPAWN.md` (spec v0.1) and the engineering directives (`AGENT.md`).
+
+---
+
+## 1. Environment check (dev host)
+
+| Tool | State |
+|---|---|
+| Rust | 1.97.1 stable, `x86_64-pc-windows-msvc`, clippy + rustfmt installed |
+| MSVC | VS 2022 Build Tools present |
+| git | 2.53 (the project folder is **not** a repo yet) |
+| Docker | 29.8, used for Linux agents and e2e tests on this Windows host |
+| Missing | `cargo-deny`, `cargo-nextest`, `cross`, `gh`. I'll install the first two with `cargo install` in Sprint 0. `cross` isn't needed until release builds. |
+
+macOS can only be tested in CI (there is no local Mac).
+
+---
+
+## 2. Stack mapping (AGENT.md §9)
+
+| Directive | Concrete choice for Spawn |
+|---|---|
+| Language / framework | Rust 1.97.1 (pinned in `rust-toolchain.toml`), edition 2024 · `tokio` · `quinn` (node transport) · `axum` (API and dashboard) |
+| Formatter | `rustfmt` (`cargo fmt --check` in CI) |
+| Static analyzer | `clippy -D warnings` with `[workspace.lints]` (clippy::all plus selected pedantic; `unsafe_code = "deny"` by default and allowed per module only with a recorded reason) · `cargo-deny` (advisories, licenses, bans, sources) |
+| Test framework | `cargo test` / `cargo-nextest` · `proptest` (protocol round trips) · `insta` (snapshots of `--json` output, so the schema stays stable) · Docker-compose e2e · `cargo-fuzz` on the frame decoder (later, Linux CI) |
+| Module system | Cargo workspace crates. Orchestrator modules each get their own crate (see §4 and **Q1**). |
+| Boundary enforcement | Architecture test using `cargo_metadata` that asserts the allowed internal dependency graph · `cargo-deny` `bans` + `wrappers` to keep heavy crates (axum, sqlx, egui, …) out of `spawn-agent` · Rust visibility (`pub(crate)`) inside crates |
+| Auth mechanism | Nodes: ed25519 keypair per node, TLS 1.3 (rustls) with the orchestrator certificate pinned in the agent, node key pinned in the registry · API: scoped bearer tokens (SHA-256 hashed at rest) · Dashboard: session cookie + TOTP (`totp-rs`), first factor still open (D5) |
+| Error tracking | **Self-hosted:** structured JSON logs (`tracing`) and an `ErrorSink` interface. Nothing leaves the box by default. Sentry can be added behind a feature flag later (BACKLOG). |
+| Health checks | Orchestrator `/healthz` (liveness) and `/readyz` (DB reachable, QUIC listener up) |
+| Queue/job monitoring | Prometheus `/metrics` (`metrics` + `metrics-exporter-prometheus`) with connected nodes, job queue depth, job latency and policy denials · Jobs page in the dashboard (S13) |
+| Rate limiting | `tower_governor` on enrolment, token, and login routes |
+| Guard tests | See §7 (G1–G10) |
+| Human-eyes paths | See §8 |
+
+---
+
+## 3. Conflicts between SPAWN.md and the directives
+
+Each row below is a proposed resolution. None will be applied without your approval.
+
+| # | Conflict | Proposed resolution |
+|---|---|---|
+| C1 | Remote exec ships in Phase 1, but policy only arrives in Phase 3, so the MVP could run arbitrary commands. | **Decided: keep the spec order (Q2).** The accepted risk is recorded in DECISIONS.md: exec is ungated until Phase 3 exits, so only enrol dev/test machines before then. |
+| C2 | The hash-chained audit log is Phase 3, but enrolment approval (Phase 1) is already a privileged action that AGENT §1.3 says must be audited. | Spec Phase 1 already creates the `audit` table, so **audit rows are written from Phase 1**. The chain hash is computed on write (the columns are NOT NULL anyway). `audit --verify` and guard G4 arrive in Phase 3. |
+| C3 | Phase 0 has no observability. AGENT §1.6 requires it in the foundation sprint. | `/healthz`, `/readyz`, `/metrics` and JSON logs move into Sprint 0. |
+| C4 | `device_type` and `purpose` are SQL `CHECK` enums. AGENT §1.2 says vocabulary users can see is data. | Seeded `device_types` and `purposes` lookup tables, with policy TOML validated against them. Real state machines (`status` columns) stay in code. (**Q3**) |
+| C5 | The orchestrator modules are `mod`s in one crate, so their boundaries can't be checked cheaply (AGENT §4.3). | One crate per module under `crates/orchestrator/`, plus a thin binary crate that wires them together. (**Q1**) |
+| C6 | No shared type crate for the HTTPS API, so the CLI and the orchestrator would each define their own JSON types. This breaks "one serialization path outward" and the stable `--json` schema. | New `spawn-api` crate with the request/response types, the error envelope and the exit codes. `docs/json-schemas` is generated from it (`schemars`) and snapshot-tested. |
+| C7 | Only the client-side deny list in `.claude/settings.json` keeps Claude from running approve, deny, kill and revoke. Claude runs the CLI with the **technician's own credentials**, so the server can't tell Claude apart from the technician. | Make these actions human-only **on the server**: the default CLI token has no `approve`, `kill` or `revoke` scope, and those actions require a TOTP step-up, either in the dashboard or as a prompt in `spawn approve`. Guard test G7. Decide before S10 (D4). |
+| C8 | The audit row has no `reason` field. AGENT §1.3 requires actor, action, subject, reason and timestamp. | Add a `reason` column. It is mandatory for approve, deny, revoke, kill and rename. |
+| C9 | No soft delete on tickets or notes (AGENT §1.4). | Add `deleted_at`. A hard purge only runs through an audited routine. |
+| C10 | The `users` table has no first factor, but TOTP is a second factor. | Open decision D5, needed before S13. |
+| C11 | The dependency versions in spec §13 are out of date (axum 0.7, thiserror 1, sysinfo 0.32, askama 0.12, eframe 0.29, …). The spec itself says to verify them. | Resolve current compatible versions when scaffolding (S0 T0.2) and record them in DECISIONS.md. |
+| C12 | The default commit attribution adds AI trailers. AGENT §7 forbids them. | Follow AGENT §7: no AI trailers in commits. |
+
+---
+
+## 4. Module table and dependency map
+
+**Shared area, kept deliberately small:** `spawn-proto`, `spawn-core`, `spawn-api`, `spawn-orch-kernel`.
+
+| Crate | Owns | May depend on (internal) |
+|---|---|---|
+| `spawn-proto` | Node⇄server and tray⇄agent IPC messages, postcard framing, `PROTO_VER` | none |
+| `spawn-core` | ed25519 identity, fingerprints, key-file permissions, telemetry init | proto |
+| `spawn-api` | HTTPS request/response types, error envelope, exit codes, JSON schemas | none |
+| `spawn-agent` (bin) | transport, exec, pty, files, health, logs, IPC server, update | proto, core |
+| `spawn-tray` (bin) | egui tray UI over IPC | proto, core |
+| `spawn-cli` (bin `spawn`) | CLI, API client, `--json` output, exit codes | api |
+| `spawn-orch-kernel` | ids, clock, DB pool + migration runner, in-process domain event bus | none |
+| `spawn-orch-audit` | `audit` table, hash chain, verify | kernel |
+| `spawn-orch-registry` | sites, nodes, tags, enrol tokens, users, API tokens and scopes, name resolution | kernel, audit |
+| `spawn-orch-policy` | policy TOML, tier matching, package allow list, consent∩policy overlap | kernel (pure logic) |
+| `spawn-orch-relay` | QUIC sessions, stream multiplexing | kernel, proto, core |
+| `spawn-orch-scheduler` | jobs, fan-out, timeouts, cancellation, results | kernel, audit, registry, policy, relay |
+| `spawn-orch-artifacts` | content-addressed file cache | kernel |
+| `spawn-orch-tickets` | tickets, notes, consent grants | kernel, audit, registry |
+| `spawn-orch-web` | axum API + dashboard (`askama` + htmx) | kernel, api, and the **public service interfaces** of the modules above |
+| `spawn-orchestrator` (bin) | wiring and configuration only | all orch crates |
+
+**Rules (enforced by G1):**
+- The agent and tray never depend on `spawn-orch-*`, axum, sqlx or askama. The tray is the only crate allowed to use egui.
+- The CLI only talks to the orchestrator over HTTPS through `spawn-api`.
+- Orchestrator modules call each other only through public service traits or domain events. No module reads another module's tables.
+
+---
+
+## 5. Sprint roadmap (spec phase order, from Q2)
+
+| Sprint | Module(s) | Exit criterion | Spec phase |
+|---|---|---|---|
+| **S0** | Foundation | CI green on Linux, Windows and macOS. Stub agent ≤ 4 MB. `/healthz` responds. Guards G1 and G2 green. | 0 |
+| S1 | `spawn-proto`, `spawn-core` | Proptest round trips pass. N-1 messages still decode. Key file is readable only by the service account (Windows ACL / unix 0600). | 0 |
+| S2 | `orch-relay` + agent transport | Agents on Linux (Docker) and Windows connect with pinned TLS and key authentication. Reconnect uses backoff. | 0 exit |
+| S3 | `orch-kernel` store + `orch-registry` (+ `orch-audit` writes) | Migrations for sites, nodes, node_tags, enroll_tokens, jobs, job_results, audit and the lookup tables. Enrolment with a pre-filled or generic token. Node status goes pending→active. Heartbeats update `last_seen`. Scoped API tokens. Enrolment is rate-limited. Audit rows are written. | 1 |
+| S4 | `orch-scheduler` exec + CLI `ls`/`info`/`exec` | Streaming exec, `--json`, exit codes. Alias and fuzzy resolution report ambiguity. | 1 |
+| S5 | Service install + installers | Windows service and systemd unit. `install.sh` and `install.ps1` enrol a Windows machine and a Linux VM. | 1 exit |
+| S6 | `orch-scheduler` fan-out | Tag selectors, `--parallel`, per-node results and summary, timeouts, cancel, offline handling. | 2 |
+| S7 | `orch-artifacts` + push/pull | Chunked transfer, SHA-256 verified and resumable. A corruption-injection test passes. | 2 |
+| S8 | Health + logs | One command builds and tests on 3+ operating systems and returns comparable JSON. | 2 exit (**internal MVP**) |
+| S9 | `orch-policy` + `spawn install` | TOML loader, tier matching, Tier 4 always denied, unmatched commands → Tier 3, package allow list. | 3 |
+| S10 | Approvals, audit verify, revocation, kill switches, key rotation | Out-of-policy commands are held or blocked. `audit --verify` works. Human-only actions are enforced on the server (C7). | 3 exit |
+| S11 | `orch-tickets` + consent | Ticket state machine works. Consent modes and expiry work. The no-user-logged-in policy applies. | 4 |
+| S12 | `spawn-tray` + IPC + `claude/` runbook | A user raises an auto-fix ticket and Claude resolves it within policy. | 4 exit |
+| S13 | Dashboard | Login + TOTP, roles, all pages. An admin can run the fleet without the CLI. | 5 exit |
+| S14 | Hardening | Signed self-update with rollback, PTY, WS/443 fallback, macOS, a 1,000-node load test, backup/restore drill, runbook, security sweep. | 6 exit |
+
+**Accepted risk (Q2):** from S4 until S10 exits, `exec` is not policy-gated. Any valid API token can run any command on any enrolled node, so only enrol dev/test machines until Phase 3 exits.
+Spec Phase 7 (Proxmox, firmware, MCP wrapper, Postgres, MSI) goes to BACKLOG.md.
+
+---
+
+## 6. Sprint 0: Foundation (tasks)
+
+Each task ends with tests green → commit → checkpoint.
+
+**T0.1 Repo and living documents**
+- `git init` (local only; no remote until you name one), `.gitignore`, `.gitattributes` (LF)
+- `AGENT.md` (the directives), `DECISIONS.md` (seeded with the decisions from this plan), `BACKLOG.md`, `CLAUDE.md` (spec Appendix A + pointers to the directives), `rust-toolchain.toml`
+- Commit: `chore(repo): initialise repository and living documents`
+
+**T0.2 Workspace skeleton**
+- Root `Cargo.toml` with **verified current** dependency versions (C11). Every crate from §4 as a compiling stub.
+- `[workspace.lints]`, `rustfmt.toml`, `deny.toml`, shared release profile (spec §12)
+- Commit: `chore(workspace): scaffold crates and lint configuration`
+
+**T0.3 Shared foundations**
+- `spawn-api`: error envelope `{"error":{"code","message","details","request_id"}}` and `ExitCode` (0–5 from spec §4.4), with the mapping documented
+- `spawn-core::telemetry`: `tracing` with JSON output and an env filter
+- `spawn-orchestrator` axum skeleton: `/healthz`, `/readyz`, `/metrics`, request-id middleware, an error handler that returns the envelope, and the rate-limit layer
+- Commit: `feat(foundation): add error envelope, exit codes and observability endpoints`
+
+**T0.4 Guard tests G1 (boundaries) and G2 (agent size)** (**drafted first and shown to you for line-by-line review**)
+- `tests/architecture`: `cargo_metadata` assertions for the §4 rules · `xtask size-check` (release agent ≤ 4 MB)
+- Commit: `test(architecture): add crate boundary and agent size guards`
+
+**T0.5 CI**
+- GitHub Actions matrix (ubuntu, windows, macos): fmt, clippy, test, cargo-deny, size guard, caching
+- It can only run once a remote exists (D6). Until then I validate locally.
+- Commit: `ci: add build matrix with lint, test, deny and size gates`
+
+---
+
+## 7. Release-blocking guard tests (owned by you, AGENT §3.1)
+
+I draft each one in the sprint listed, you review it line by line, and then it is frozen.
+
+| ID | Guard | Drafted in |
+|---|---|---|
+| G1 | **Boundary:** internal dependency graph matches §4. The agent has no heavy or orchestrator dependencies. | S0 |
+| G2 | **Footprint:** agent release binary ≤ 4 MB (later also idle RSS ≤ 10 MB, S7) | S0 |
+| G3 | **Secret hygiene:** private keys and enrolment/API tokens never appear in logs, `--json` output, API responses or audit details. Only hashes and fingerprints are stored. Key file permissions are owner-only. | S1 / S3 |
+| G4 | **Audit chain:** any modification, deletion, reordering or insertion fails `audit --verify` | S10 |
+| G5 | **Node state machine:** only the allowed transitions work. Revoked is terminal (re-enrolment creates a new pending approval). A revoked node can't connect. | S3 |
+| G6 | **Policy:** Tier 4 is denied for every purpose, consent mode and actor. Unmatched raw commands → Tier 3. Consent never widens policy. | S9 |
+| G7 | **Authorization:** every forbidden case is denied, and a non-step-up token gets 403 on approve, deny, kill, revoke and rename | S3 / S10 |
+| G8 | **Approval and ticket state machines:** invalid transitions are rejected | S10 / S11 |
+| G9 | **Protocol compatibility:** N-1 messages still decode and get a clean answer | S1 |
+| G10 | **Prompt-injection drill:** hostile ticket text or log contents cannot change policy results | S11 |
+
+## 8. Human-eyes paths (AGENT §3.3)
+
+`crates/spawn-core` (identity and keys) · `spawn-orch-registry` (tokens, scopes, users) · `spawn-orch-web` auth middleware · `spawn-orch-policy` + `policies/*.toml` · `spawn-orch-audit` · `migrations/` · `installers/` (run as root/SYSTEM) · `spawn-agent` exec, IPC and update modules · `tests/architecture` and all guard tests · `.github/workflows` (release signing). There is no payment code in v1.
+
+---
+
+## 9. Open decisions
+
+| # | Decision | Needed by |
+|---|---|---|
+| D1 | Orchestrator hosting: on-prem (ZFDS) or a cloud VM (spec §16). Development uses local Docker. | S7 |
+| D2 | Product or internal tool. Spec non-goals say one orchestrator per organisation, so tenancy comes from separate deployments and I won't add an `org_id` column. Licensing and per-customer Claude credentials are still open. | S13 |
+| D3 | Install/dashboard domain | S7 |
+| D4 | How human-only actions are enforced on the server (C7). Proposal: TOTP step-up. | S10 |
+| D5 | Dashboard first factor: password + argon2id, or OIDC | S13 |
+| D6 | Git remote for this repo (the CI in T0.5 can only run once there is one) | S0 T0.5 |
+
+## 10. Stated assumptions (AGENT §5.3)
+
+- A1: Edition **2024** instead of the spec's 2021. It is the current `cargo new` default and has been stable since Rust 1.85.
+- A2: Toolchain pinned to 1.97.1. Bumps are deliberate and recorded.
+- A3: License stays "Proprietary" (spec §13).
+- A4: Linux is tested locally through Docker. macOS is tested only in CI.
