@@ -193,9 +193,27 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 
 ## Session status (2026-12-07)
 
-- **Current sprint:** S0 Foundation.
-- **Done and pushed:** T0.1 repo + living docs (`086d547`), D6 remote (`0c52333`), T0.2 workspace skeleton (`acaf34c`), T0.3 error envelope + exit codes + observability (`527e369`), T0.5 CI + cargo-deny (`af621d5`). T0.5 ran before T0.4 because T0.4 is waiting on review.
-- **Waiting for user review (uncommitted):** T0.4 guard drafts: G1 `tests/architecture/tests/g1_boundaries.rs` and G2 `xtask/src/main.rs`. Both pass locally, and G1 was shown to fail on an injected `axum` dependency in the agent. After approval: commit them, add G1/G2 CI jobs, update §4 to match the G1 table, then run the S0 Definition of Done.
-- **Questions for the review:** (1) G2 limit: 4,000,000 bytes (decimal) or 4 MiB? (2) G1 lets `spawn-cli → spawn-core` (shared telemetry) and `spawn-orchestrator → spawn-core, spawn-api`, which §4 doesn't list yet. Approve? (3) G2 measures the host-target build on each CI OS. The musl/ARM release targets get checked in the release workflow (S5/S14).
-- **S3 must account for:** API TLS before tokens ship. Axum extractor rejections (bad JSON or query) mapped to the `validation_failed` envelope.
-- **Next task after S0:** S1, `spawn-proto` + `spawn-core` (check `ed25519-dalek 3` / `rand_core 0.10` compatibility first; `postcard` and `rustls` stable lines).
+- **Current sprint:** S0 Foundation: **complete**, pending the user's approval of the post-sprint update pass below.
+- **Commits:** T0.1 `086d547` · D6 `0c52333` · T0.2 `acaf34c` · T0.3 `527e369` · T0.5 `af621d5` · T0.4 guards G1/G2 `337954f` (signed). T0.5 ran before T0.4 because the guard drafts were waiting on review.
+
+### S0 Definition of Done (AGENT §2.3)
+- [x] All tasks complete and committed at checkpoints
+- [x] Full test suite green: 24 tests locally, CI on Linux, Windows and macOS
+- [x] fmt and `clippy -D warnings` clean · cargo-deny clean
+- [x] New interfaces documented: `docs/api-errors.md` and `docs/json-schemas/` (kept in sync by a test)
+- [n/a] Domain events: there are no domain actions yet. The event bus arrives with `spawn-orch-kernel` in S3.
+- [n/a] Hardcoded domain vocabulary: none exists yet. The automated check arrives in S3 with the lookup tables.
+- [x] Guards G1 and G2 green in CI on all three operating systems
+- [x] DECISIONS.md updated · AGENT.md §9 updated
+
+### Post-sprint update pass (AGENT §2.4): proposed, awaiting approval
+- **Deviations:** the planned `ErrorSink` trait became a `tracing`-layer seam. Added a `method_not_allowed` error code. Added a separate `release-server` profile. `deny.toml` landed with CI (T0.5). Two G1 edges were added (`cli → core`, `orchestrator → core, api`). All are recorded in DECISIONS.md.
+- **Learned:** current crates are well past the spec's pins (ed25519-dalek 3, sha2 0.11, rand 0.10, sqlx 0.9, reqwest 0.13, askama 0.16, eframe 0.38, toml 1.x). The only newer releases of postcard (2.0) and rustls (0.24) are pre-releases, so S1 stays on their stable lines. `tower_governor`'s `per_second(n)` means one request every n seconds. Signed commits stall when the gpg-agent passphrase cache expires.
+- **S1 must account for:** (1) `spawn-core` identity is a human-eyes path. (2) The Windows key-file ACL needs Win32 calls, which conflicts with `unsafe_code = "deny"`. Choose between a vetted safe wrapper crate and a documented, scoped `unsafe` exception, and get the user's decision. (3) Drafts of G3 (key-file permissions part) and G9 (protocol N-1) need review before implementation. (4) Check ed25519-dalek 3 / rand_core 0.10 compatibility first.
+- **S3 must account for:** API TLS before tokens ship. Axum extractor rejections (bad JSON or query) mapped to the `validation_failed` envelope. A vocabulary-hardcoding check.
+
+### Proposed S1 tasks (`spawn-proto` + `spawn-core`), awaiting approval
+- **T1.1** `spawn-proto` messages: `NodeToServer`, `ServerToNode`, tray⇄agent IPC enums, typed ids, `PROTO_VER` and N-1 negotiation.
+- **T1.2** `spawn-proto` framing: length-prefixed postcard codec with a maximum frame size and typed decode errors. Proptest round trips. G9 drafted for review.
+- **T1.3** `spawn-core` identity: ed25519 keygen, load and save, SHA-256 fingerprint and its display format, secrets zeroized in memory.
+- **T1.4** `spawn-core` key-file protection: unix 0600, Windows ACL limited to SYSTEM and Administrators. The G3 key-file draft is reviewed first. Human-eyes path.
