@@ -53,7 +53,7 @@ jobs:
 
   # Release-blocking guards (PLAN.md §7). Owned by the user: never weaken.
   guards:
-    name: guards G1+G2 (${{ matrix.os }})
+    name: guards (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -68,3 +68,7 @@ jobs:
         run: cargo test -p spawn-architecture-tests --locked
       - name: G2 agent size (at most 4,000,000 bytes)
         run: cargo xtask size-check
+      - name: G3 node key file secret hygiene
+        run: cargo test -p spawn-core --test g3_key_file --locked
+      - name: G9 protocol compatibility
+        run: cargo test -p spawn-proto --test g9_compat --locked
