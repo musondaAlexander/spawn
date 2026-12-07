@@ -1,0 +1,57 @@
+# cargo-deny configuration (schema: cargo-deny 0.22). Run: `cargo deny check`.
+# Crate-boundary bans for the agent are added with guard G1 (tests/architecture).
+
+[graph]
+# Every target we ship (SPAWN.md §12), so platform-specific deps are checked too.
+targets = [
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "armv7-unknown-linux-musleabihf",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+]
+all-features = true
+
+[output]
+feature-depth = 1
+
+[advisories]
+# Every RUSTSEC advisory (vulnerability, unmaintained, unsound) fails the check
+# unless explicitly ignored here with a reason.
+ignore = []
+
+[licenses]
+# Permissive licenses only; anything else needs a recorded decision.
+allow = [
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.9
+exceptions = []
+
+[licenses.private]
+# Our own crates are publish = false and LicenseRef-Proprietary.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+# Wildcard versions are banned; internal path dependencies are exempt.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
