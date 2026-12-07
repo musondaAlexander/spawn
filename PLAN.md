@@ -186,3 +186,14 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 - A2: Toolchain pinned to 1.97.1. Bumps are deliberate and recorded.
 - A3: License stays "Proprietary" (spec §13).
 - A4: Linux is tested locally through Docker. macOS is tested only in CI.
+
+---
+
+## Session status (2026-12-07)
+
+- **Current sprint:** S0 Foundation.
+- **Done and pushed:** T0.1 repo + living docs (`086d547`), D6 remote (`0c52333`), T0.2 workspace skeleton (`acaf34c`), T0.3 error envelope + exit codes + observability (`527e369`), T0.5 CI + cargo-deny (`af621d5`). T0.5 ran before T0.4 because T0.4 is waiting on review.
+- **Waiting for user review (uncommitted):** T0.4 guard drafts: G1 `tests/architecture/tests/g1_boundaries.rs` and G2 `xtask/src/main.rs`. Both pass locally, and G1 was shown to fail on an injected `axum` dependency in the agent. After approval: commit them, add G1/G2 CI jobs, update §4 to match the G1 table, then run the S0 Definition of Done.
+- **Questions for the review:** (1) G2 limit: 4,000,000 bytes (decimal) or 4 MiB? (2) G1 lets `spawn-cli → spawn-core` (shared telemetry) and `spawn-orchestrator → spawn-core, spawn-api`, which §4 doesn't list yet. Approve? (3) G2 measures the host-target build on each CI OS. The musl/ARM release targets get checked in the release workflow (S5/S14).
+- **S3 must account for:** API TLS before tokens ship. Axum extractor rejections (bad JSON or query) mapped to the `validation_failed` envelope.
+- **Next task after S0:** S1, `spawn-proto` + `spawn-core` (check `ed25519-dalek 3` / `rand_core 0.10` compatibility first; `postcard` and `rustls` stable lines).
