@@ -40,7 +40,15 @@ jobs:
       - name: Install pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --locked
+      - name: cargo test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked 2>&1 | tee test.log || {
+            # Surface failures as annotations (readable without log access).
+            grep -E "panicked|GUARD|assertion|left:|right:" test.log | head -30 | sed 's/^/::error title=test::/'
+            exit 1
+          }
 
   deny:
     name: cargo-deny
@@ -69,6 +77,12 @@ jobs:
       - name: G2 agent size (at most 4,000,000 bytes)
         run: cargo xtask size-check
       - name: G3 node key file secret hygiene
-        run: cargo test -p spawn-core --test g3_key_file --locked
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p spawn-core --test g3_key_file --locked 2>&1 | tee g3.log || {
+            grep -E "panicked|GUARD|assertion|left:|right:" g3.log | head -30 | sed 's/^/::error title=G3::/'
+            exit 1
+          }
       - name: G9 protocol compatibility
         run: cargo test -p spawn-proto --test g9_compat --locked
