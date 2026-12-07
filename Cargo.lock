@@ -2226,6 +2226,15 @@ version = "0.1.0"
 [[package]]
 name = "spawn-orch-audit"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "spawn-orch-kernel",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
 
 [[package]]
 name = "spawn-orch-kernel"
@@ -2298,9 +2307,11 @@ dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
  "spawn-core",
+ "spawn-orch-audit",
  "spawn-orch-kernel",
  "spawn-orch-relay",
  "spawn-orch-web",
+ "tempfile",
  "tokio",
  "tracing",
 ]

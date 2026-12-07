@@ -189,7 +189,7 @@ async fn main() -> anyhow::Result<()> {
 
 /// Every module's migrations. Each module owns its tables (PLAN.md §4).
 fn migrations() -> Vec<Migrator> {
-    vec![]
+    vec![spawn_orch_audit::migrator()]
 }
 
 /// Resolves on Ctrl-C, or SIGTERM on Unix (systemd stop).
@@ -221,4 +221,19 @@ async fn shutdown_signal() {
         () = terminate => {},
     }
     tracing::info!("shutdown signal received");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every module's migrations apply together to a fresh store, twice
+    /// (versions are unique across modules and re-running is a no-op).
+    #[tokio::test]
+    async fn all_module_migrations_apply_to_a_fresh_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("spawn.db")).await.unwrap();
+        db.migrate(migrations()).await.unwrap();
+        db.migrate(migrations()).await.unwrap();
+    }
 }
