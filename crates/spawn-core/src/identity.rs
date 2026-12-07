@@ -473,7 +473,7 @@ mod windows_acl_regression {
             .env("SPAWN_ACL_PATH", path)
             .env_remove("PSModulePath")
             .output()
-            .unwrap();
+            .expect("cannot run Windows PowerShell");
         assert!(output.status.success(), "{output:?}");
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
