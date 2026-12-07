@@ -194,7 +194,7 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 ## Session status (2026-12-07)
 
 - **Current sprint:** S2 Transport: **exit criterion met.** Windows agent → Windows orchestrator, and Linux agent (Docker, glibc build, 2.1 MB) → Windows orchestrator, both connect with pinned TLS and key authentication, using the real binaries. G3 caught a real Windows Server key-file ACL defect (explicit Administrators ACEs), fixed in `5658002` with a regression test.
-- **S5 must account for:** graceful agent shutdown on SIGTERM (systemd), not only Ctrl-C. Linux release builds use musl (spec §12); the S2 check used a glibc build.
+- **S5 must account for:** graceful agent shutdown on SIGTERM (systemd), not only Ctrl-C. The installer must give the orchestrator data directory (database and key) an owner-only ACL on Windows. Linux release builds use musl (spec §12); the S2 check used a glibc build.
 - **Commits:** T0.1 `086d547` · D6 `0c52333` · T0.2 `acaf34c` · T0.3 `527e369` · T0.5 `af621d5` · T0.4 guards G1/G2 `337954f` (signed). T0.5 ran before T0.4 because the guard drafts were waiting on review.
 
 ### S0 Definition of Done (AGENT §2.3)

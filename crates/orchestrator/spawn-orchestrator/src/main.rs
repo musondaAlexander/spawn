@@ -17,12 +17,17 @@ use spawn_core::{
     identity::NodeIdentity,
     telemetry::{self, LogFormat},
 };
+use spawn_orch_kernel::{Db, Migrator};
 use spawn_orch_relay::{Relay, RelayConfig};
 use spawn_orch_web::{ReadinessCheck, WebConfig, WebState};
 use tokio::sync::watch;
 
 /// How often rate-limiter and metrics housekeeping runs.
 const UPKEEP_INTERVAL: Duration = Duration::from_secs(5);
+/// How often `/readyz` re-checks that the database answers.
+const DB_PING_INTERVAL: Duration = Duration::from_secs(5);
+/// How long a database ping may take before the check fails.
+const DB_PING_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Spawn orchestrator server.
 #[derive(Debug, Parser)]
@@ -37,7 +42,7 @@ struct Args {
     #[arg(long, env = "SPAWN_QUIC_LISTEN", default_value = "0.0.0.0:4433")]
     quic_listen: SocketAddr,
 
-    /// Directory for the orchestrator key and (from S3) the database.
+    /// Directory for the orchestrator key and the database (`spawn.db`).
     #[arg(long, env = "SPAWN_DATA_DIR", default_value = "data")]
     data_dir: PathBuf,
 }
@@ -55,6 +60,42 @@ impl ReadinessCheck for RelayAccepting {
             Ok(())
         } else {
             Err("relay is not accepting connections".into())
+        }
+    }
+}
+
+/// `/readyz` check: the database answered its last ping.
+struct DatabaseReachable(Arc<AtomicBool>);
+
+impl ReadinessCheck for DatabaseReachable {
+    fn name(&self) -> &'static str {
+        "database"
+    }
+
+    fn status(&self) -> Result<(), String> {
+        if self.0.load(Ordering::Relaxed) {
+            Ok(())
+        } else {
+            Err("database did not answer its last ping".into())
+        }
+    }
+}
+
+/// Pings the database every [`DB_PING_INTERVAL`] and records the result.
+async fn watch_database(db: Db, reachable: Arc<AtomicBool>) {
+    let mut tick = tokio::time::interval(DB_PING_INTERVAL);
+    loop {
+        tick.tick().await;
+        let ok = matches!(
+            tokio::time::timeout(DB_PING_TIMEOUT, db.ping()).await,
+            Ok(Ok(()))
+        );
+        if reachable.swap(ok, Ordering::Relaxed) != ok {
+            if ok {
+                tracing::info!("database reachable again");
+            } else {
+                tracing::error!("database ping failed");
+            }
         }
     }
 }
@@ -85,12 +126,24 @@ async fn main() -> anyhow::Result<()> {
     .context("writing orchestrator.fingerprint")?;
     tracing::info!(%fingerprint, created, "orchestrator identity loaded");
 
+    let db_path = args.data_dir.join("spawn.db");
+    let db = Db::open(&db_path).await?;
+    db.migrate(migrations())
+        .await
+        .context("migrating the database")?;
+    tracing::info!(path = %db_path.display(), "database ready");
+    let db_reachable = Arc::new(AtomicBool::new(true));
+    tokio::spawn(watch_database(db.clone(), Arc::clone(&db_reachable)));
+
     let relay = Relay::bind(&identity, RelayConfig::new(args.quic_listen))
         .context("starting the node relay")?;
     tracing::info!(listen = %relay.local_addr()?, "relay listening (QUIC)");
     tracing::warn!("interim (until S3): any node key that completes the TLS handshake is accepted");
 
-    let checks: Vec<Arc<dyn ReadinessCheck>> = vec![Arc::new(RelayAccepting(relay.accepting()))];
+    let checks: Vec<Arc<dyn ReadinessCheck>> = vec![
+        Arc::new(DatabaseReachable(db_reachable)),
+        Arc::new(RelayAccepting(relay.accepting())),
+    ];
     let (app, upkeep) =
         spawn_orch_web::router(WebState::new(metrics_handle, checks), &WebConfig::default())?;
     tokio::spawn(async move {
@@ -129,8 +182,14 @@ async fn main() -> anyhow::Result<()> {
     }
     let _ = stop.send(());
     let _ = tokio::join!(relay_task, http_task);
+    db.close().await;
     tracing::info!("orchestrator stopped");
     Ok(())
+}
+
+/// Every module's migrations. Each module owns its tables (PLAN.md §4).
+fn migrations() -> Vec<Migrator> {
+    vec![]
 }
 
 /// Resolves on Ctrl-C, or SIGTERM on Unix (systemd stop).
