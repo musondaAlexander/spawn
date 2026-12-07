@@ -1,0 +1,21 @@
+[package]
+name = "spawn-tray"
+description = "Spawn per-user tray app (talks to the agent over local IPC)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "spawn-tray"
+path = "src/main.rs"
+
+[dependencies]
+spawn-core.workspace = true
+spawn-proto.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,99 @@
+[workspace]
+resolver = "3"
+members = [
+  # Shared
+  "crates/spawn-proto",
+  "crates/spawn-core",
+  "crates/spawn-api",
+  # Binaries
+  "crates/spawn-agent",
+  "crates/spawn-tray",
+  "crates/spawn-cli",
+  # Orchestrator modules (one crate per module, see PLAN.md §4)
+  "crates/orchestrator/spawn-orch-kernel",
+  "crates/orchestrator/spawn-orch-audit",
+  "crates/orchestrator/spawn-orch-registry",
+  "crates/orchestrator/spawn-orch-policy",
+  "crates/orchestrator/spawn-orch-relay",
+  "crates/orchestrator/spawn-orch-scheduler",
+  "crates/orchestrator/spawn-orch-artifacts",
+  "crates/orchestrator/spawn-orch-tickets",
+  "crates/orchestrator/spawn-orch-web",
+  "crates/orchestrator/spawn-orchestrator",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+rust-version = "1.97"
+license = "LicenseRef-Proprietary"
+repository = "https://github.com/musondaAlexander/spawn"
+publish = false
+
+[workspace.dependencies]
+# Internal crates
+spawn-proto          = { path = "crates/spawn-proto" }
+spawn-core           = { path = "crates/spawn-core" }
+spawn-api            = { path = "crates/spawn-api" }
+spawn-orch-kernel    = { path = "crates/orchestrator/spawn-orch-kernel" }
+spawn-orch-audit     = { path = "crates/orchestrator/spawn-orch-audit" }
+spawn-orch-registry  = { path = "crates/orchestrator/spawn-orch-registry" }
+spawn-orch-policy    = { path = "crates/orchestrator/spawn-orch-policy" }
+spawn-orch-relay     = { path = "crates/orchestrator/spawn-orch-relay" }
+spawn-orch-scheduler = { path = "crates/orchestrator/spawn-orch-scheduler" }
+spawn-orch-artifacts = { path = "crates/orchestrator/spawn-orch-artifacts" }
+spawn-orch-tickets   = { path = "crates/orchestrator/spawn-orch-tickets" }
+spawn-orch-web       = { path = "crates/orchestrator/spawn-orch-web" }
+
+# External (versions verified against crates.io on 2026-12-07; add others per sprint)
+anyhow             = "1.0.105"
+axum               = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "matched-path"] }
+clap               = { version = "4.6.10", features = ["derive", "env"] }
+metrics            = "0.25.1"
+metrics-exporter-prometheus = { version = "0.19.0", default-features = false }
+schemars           = "1.2.3"
+serde              = { version = "1.0.229", features = ["derive"] }
+serde_json         = "1.0.157"
+thiserror          = "2.0.21"
+tokio              = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
+tower              = { version = "0.5.3", features = ["util"] }
+tower-http         = { version = "0.7.1", features = ["request-id", "trace", "util"] }
+tower_governor     = { version = "0.8.0", default-features = false, features = ["axum"] }
+tracing            = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "std", "registry", "ansi"] }
+
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# Selected pedantic / restriction lints (CI runs clippy with -D warnings)
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+semicolon_if_nothing_returned = "warn"
+uninlined_format_args = "warn"
+redundant_closure_for_method_calls = "warn"
+explicit_iter_loop = "warn"
+needless_pass_by_value = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+manual_let_else = "warn"
+
+# Spec §12: size-optimised; this is what ships the agent (≤ 4 MB guard).
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Server profile for the orchestrator: a panic in one request must not abort
+# every node session, so unwind and optimise for speed (see DECISIONS.md).
+[profile.release-server]
+inherits = "release"
+opt-level = 3
+panic = "unwind"

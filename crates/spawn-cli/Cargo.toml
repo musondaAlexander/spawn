@@ -1,0 +1,20 @@
+[package]
+name = "spawn-cli"
+description = "The spawn CLI used by technicians and Claude Code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "spawn"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+spawn-api.workspace = true
+
+[lints]
+workspace = true

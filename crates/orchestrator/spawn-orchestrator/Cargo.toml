@@ -1,0 +1,27 @@
+[package]
+name = "spawn-orchestrator"
+description = "Spawn orchestrator server binary (wiring only)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "spawn-orchestrator"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+metrics.workspace = true
+metrics-exporter-prometheus.workspace = true
+spawn-core.workspace = true
+spawn-orch-web.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
