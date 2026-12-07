@@ -356,11 +356,10 @@ mod platform {
             .join("icacls.exe")
     }
 
-    /// Removes inherited ACEs and grants access only to SYSTEM and the owner.
-    pub(super) fn restrict(path: &Path) -> Result<(), IdentityError> {
+    fn run_icacls(path: &Path, args: &[&str]) -> Result<(), IdentityError> {
         let output = Command::new(icacls())
             .arg(path)
-            .args(["/inheritance:r", "/grant:r", GRANTS[0], GRANTS[1]])
+            .args(args)
             .output()
             .map_err(|err| IdentityError::Permissions {
                 path: path.to_path_buf(),
@@ -372,12 +371,26 @@ mod platform {
             Err(IdentityError::Permissions {
                 path: path.to_path_buf(),
                 detail: format!(
-                    "icacls exited with {}: {}",
+                    "icacls {} exited with {}: {}",
+                    args.first().copied().unwrap_or_default(),
                     output.status,
                     String::from_utf8_lossy(&output.stderr).trim()
                 ),
             })
         }
+    }
+
+    /// Makes the DACL exactly "SYSTEM + owner, not inherited".
+    ///
+    /// `/grant:r` alone only replaces grants for the named SIDs: any *explicit*
+    /// ACE already on the file survives. Files created by an elevated admin on
+    /// Windows Server carry explicit Administrators/Administrator ACEs (found
+    /// by guard G3 on the CI runner). So: `/reset` first (drops every explicit
+    /// ACE, leaving only inherited ones), then remove inheritance and grant.
+    /// This runs while the file is still empty, before the secret is written.
+    pub(super) fn restrict(path: &Path) -> Result<(), IdentityError> {
+        run_icacls(path, &["/reset"])?;
+        run_icacls(path, &["/inheritance:r", "/grant:r", GRANTS[0], GRANTS[1]])
     }
 
     /// Windows ACLs are set at creation and verified by guard G3; there is no
@@ -432,5 +445,70 @@ mod tests {
         let fp = Fingerprint([0xAB; 32]);
         assert_eq!(fp.short(), "abab-abab-abab-abab");
         assert_eq!(fp.to_string(), format!("SHA256:{}", "ab".repeat(32)));
+    }
+}
+
+/// Regression for the G3 failure on the Windows Server CI runner: explicit
+/// ACEs present at creation must not survive `restrict`.
+#[cfg(all(test, windows))]
+mod windows_acl_regression {
+    use std::{collections::BTreeSet, path::Path, process::Command};
+
+    fn system32(tool: &str) -> std::path::PathBuf {
+        std::env::var_os("SystemRoot")
+            .map_or_else(|| r"C:\Windows".into(), std::path::PathBuf::from)
+            .join("System32")
+            .join(tool)
+    }
+
+    fn aces(path: &Path) -> (String, BTreeSet<String>) {
+        let script = "$ErrorActionPreference = 'Stop'; \
+            $acl = (New-Object System.IO.FileInfo $env:SPAWN_ACL_PATH).GetAccessControl(); \
+            'protected=' + $acl.AreAccessRulesProtected; \
+            foreach ($r in $acl.GetAccessRules($true, $true, \
+                [System.Security.Principal.SecurityIdentifier])) { \
+              $r.IdentityReference.Value + '|' + $r.IsInherited }";
+        let output = Command::new(system32(r"WindowsPowerShell\v1.0\powershell.exe"))
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("SPAWN_ACL_PATH", path)
+            .env_remove("PSModulePath")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+        let first = lines.next().unwrap_or_default().to_owned();
+        (first, lines.map(str::to_owned).collect())
+    }
+
+    #[test]
+    fn explicit_aces_present_at_creation_are_removed() {
+        let dir = std::env::temp_dir().join(format!("spawn-acl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("key.tmp");
+        std::fs::write(&file, b"").unwrap();
+
+        // Simulate Windows Server: explicit Administrators (full) and Users (read).
+        let injected = Command::new(system32("icacls.exe"))
+            .arg(&file)
+            .args(["/grant", "*S-1-5-32-544:F", "*S-1-5-32-545:R"])
+            .output()
+            .unwrap();
+        assert!(injected.status.success());
+        assert!(
+            aces(&file).1.contains("S-1-5-32-544|False"),
+            "injection failed"
+        );
+
+        super::platform::restrict(&file).unwrap();
+        let (protected, aces) = aces(&file);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(protected, "protected=True");
+        let expected: BTreeSet<String> = ["S-1-3-4|False", "S-1-5-18|False"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(aces, expected);
     }
 }
