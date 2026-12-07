@@ -195,12 +195,12 @@ Starting is cheap with an agent; finishing is the scarce resource. These rules p
 | Static analyzer | `cargo clippy --workspace --all-targets -- -D warnings` with `[workspace.lints]` · `cargo-deny` (advisories, licenses, bans, sources) |
 | Test framework | `cargo test` / `cargo-nextest` · `proptest` · `insta` (JSON snapshots) · docker-compose e2e · `cargo-fuzz` (frame decoder) |
 | Module system | Cargo workspace; one crate per module; orchestrator modules under `crates/orchestrator/` |
-| Boundary enforcement | `tests/architecture` (`cargo_metadata` dependency-graph assertions) · `cargo-deny` bans/wrappers · Rust visibility |
+| Boundary enforcement | Guard G1 `tests/architecture` (`cargo_metadata` dependency-graph assertions: internal edges, transitive server/GUI bans, restricted direct deps) · Rust visibility |
 | Auth mechanism | Nodes: per-node ed25519 keys + pinned orchestrator cert over TLS 1.3 (rustls) · API: scoped bearer tokens, SHA-256 hashed at rest · Dashboard: session + TOTP (first factor: D5 open) · Human-only actions: server-side step-up (D4 open) |
 | Error tracking | Self-hosted: `tracing` JSON logs to stderr; `ERROR` events are the error stream; 5xx counts in `spawn_http_requests_total`. Seam: an extra `tracing` layer (none by default) |
 | Queue/job monitoring | Prometheus `/metrics` (connected nodes, queue depth, job latency, denials); `/healthz`, `/readyz` |
 | Guard tests (list) | G1 boundary · G2 agent footprint · G3 secret hygiene · G4 audit chain · G5 node state machine · G6 policy tiers · G7 authorization · G8 approval/ticket state machines · G9 protocol N-1 · G10 prompt-injection drill (see PLAN.md §7) |
-| Human-eyes paths (list) | `crates/spawn-core` (identity) · `spawn-orch-registry` (tokens/scopes/users) · `spawn-orch-web` auth middleware · `spawn-orch-policy` + `policies/` · `spawn-orch-audit` · `migrations/` · `installers/` · `spawn-agent` exec/ipc/update · `tests/architecture` + guard tests · `.github/workflows` |
+| Human-eyes paths (list) | `crates/spawn-core` (identity) · `spawn-orch-registry` (tokens/scopes/users) · `spawn-orch-web` auth middleware · `spawn-orch-policy` + `policies/` · `spawn-orch-audit` · `migrations/` · `installers/` · `spawn-agent` exec/ipc/update · `tests/architecture` + `xtask` (G1, G2) + all guard tests · `.github/workflows` |
 
 ---
 

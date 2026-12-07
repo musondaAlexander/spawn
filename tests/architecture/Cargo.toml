@@ -1,0 +1,15 @@
+[package]
+name = "spawn-architecture-tests"
+description = "Release-blocking guard G1: crate boundary rules (AGENT.md §4.3)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+cargo_metadata = "0.23.1"
+
+[lints]
+workspace = true

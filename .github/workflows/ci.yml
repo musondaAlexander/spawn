@@ -51,5 +51,20 @@ jobs:
         with:
           command: check advisories bans licenses sources
 
-  # Guard G1 (crate boundaries) and G2 (agent ≤ 4 MB) jobs are added once the
-  # drafts are approved (PLAN.md §7, AGENT.md §3.1).
+  # Release-blocking guards (PLAN.md §7). Owned by the user: never weaken.
+  guards:
+    name: guards G1+G2 (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: G1 crate boundaries
+        run: cargo test -p spawn-architecture-tests --locked
+      - name: G2 agent size (at most 4,000,000 bytes)
+        run: cargo xtask size-check

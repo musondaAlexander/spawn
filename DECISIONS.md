@@ -51,3 +51,6 @@ The spec's shared release profile sets `panic = "abort"`, which is right for the
 
 ### 2026-12-07: API served over plain HTTP on loopback until S3
 Sprint 0 has no credentials on the wire, so the orchestrator binds `127.0.0.1:8080` over plain HTTP by default (`SPAWN_LISTEN`). TLS for the HTTPS API must be in place before scoped API tokens ship in S3.
+
+### 2026-12-07: Guards G1 and G2 approved and frozen
+The user approved the drafts as proposed. **G1** (`tests/architecture/tests/g1_boundaries.rs`) is the single source of truth for crate boundaries. It adds two edges that PLAN.md §4 now lists: `spawn-cli → spawn-core` (shared stderr telemetry) and `spawn-orchestrator → spawn-core, spawn-api`. cargo-deny is not used for boundary bans, to avoid keeping two lists. **G2** (`cargo xtask size-check`) limits the release agent to **4,000,000 bytes** (the strict decimal reading of "4 MB"). It runs on the host target of each CI OS, and the musl/ARM release targets get the same check in the release workflow (S5/S14). Neither guard may be changed or loosened without the user's explicit sign-off (AGENT §3.1).

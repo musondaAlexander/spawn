@@ -20,6 +20,9 @@ members = [
   "crates/orchestrator/spawn-orch-tickets",
   "crates/orchestrator/spawn-orch-web",
   "crates/orchestrator/spawn-orchestrator",
+  # Tooling and release-blocking guards (G1: tests/architecture, G2: xtask size-check)
+  "xtask",
+  "tests/architecture",
 ]
 
 [workspace.package]

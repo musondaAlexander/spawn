@@ -29,5 +29,6 @@ A Rust workspace for remote support and multi-machine build orchestration.
 - Test:   `cargo test --workspace`
 - Lint:   `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings`
 - Deny:   `cargo deny check`
-- Size:   `cargo run -p xtask -- size-check`
+- Size:   `cargo xtask size-check` (guard G2)
+- Guards: `cargo test -p spawn-architecture-tests` (guard G1)
 - E2E:    `docker compose -f tests/e2e/compose.yml up --build --abort-on-container-exit`

@@ -28,7 +28,7 @@ macOS can only be tested in CI (there is no local Mac).
 | Static analyzer | `clippy -D warnings` with `[workspace.lints]` (clippy::all plus selected pedantic; `unsafe_code = "deny"` by default and allowed per module only with a recorded reason) · `cargo-deny` (advisories, licenses, bans, sources) |
 | Test framework | `cargo test` / `cargo-nextest` · `proptest` (protocol round trips) · `insta` (snapshots of `--json` output, so the schema stays stable) · Docker-compose e2e · `cargo-fuzz` on the frame decoder (later, Linux CI) |
 | Module system | Cargo workspace crates. Orchestrator modules each get their own crate (see §4 and **Q1**). |
-| Boundary enforcement | Architecture test using `cargo_metadata` that asserts the allowed internal dependency graph · `cargo-deny` `bans` + `wrappers` to keep heavy crates (axum, sqlx, egui, …) out of `spawn-agent` · Rust visibility (`pub(crate)`) inside crates |
+| Boundary enforcement | Guard G1 (`tests/architecture`): `cargo_metadata` assertions on the allowed internal graph, transitive bans (no server or GUI crates in the agent, CLI or shared crates), and restricted direct deps (`axum` only in web, `sqlx` only in data-owning modules) · Rust visibility (`pub(crate)`) inside crates |
 | Auth mechanism | Nodes: ed25519 keypair per node, TLS 1.3 (rustls) with the orchestrator certificate pinned in the agent, node key pinned in the registry · API: scoped bearer tokens (SHA-256 hashed at rest) · Dashboard: session cookie + TOTP (`totp-rs`), first factor still open (D5) |
 | Error tracking | **Self-hosted:** structured JSON logs (`tracing`). `ERROR` events form the error stream, and external sinks plug in as an extra `tracing` layer. Nothing leaves the box by default. Sentry can be added behind a feature flag later (BACKLOG). |
 | Health checks | Orchestrator `/healthz` (liveness) and `/readyz` (DB reachable, QUIC listener up) |
@@ -71,7 +71,7 @@ Each row below is a proposed resolution. None will be applied without your appro
 | `spawn-api` | HTTPS request/response types, error envelope, exit codes, JSON schemas | none |
 | `spawn-agent` (bin) | transport, exec, pty, files, health, logs, IPC server, update | proto, core |
 | `spawn-tray` (bin) | egui tray UI over IPC | proto, core |
-| `spawn-cli` (bin `spawn`) | CLI, API client, `--json` output, exit codes | api |
+| `spawn-cli` (bin `spawn`) | CLI, API client, `--json` output, exit codes | api, core (shared telemetry) |
 | `spawn-orch-kernel` | ids, clock, DB pool + migration runner, in-process domain event bus | none |
 | `spawn-orch-audit` | `audit` table, hash chain, verify | kernel |
 | `spawn-orch-registry` | sites, nodes, tags, enrol tokens, users, API tokens and scopes, name resolution | kernel, audit |
@@ -81,7 +81,9 @@ Each row below is a proposed resolution. None will be applied without your appro
 | `spawn-orch-artifacts` | content-addressed file cache | kernel |
 | `spawn-orch-tickets` | tickets, notes, consent grants | kernel, audit, registry |
 | `spawn-orch-web` | axum API + dashboard (`askama` + htmx) | kernel, api, and the **public service interfaces** of the modules above |
-| `spawn-orchestrator` (bin) | wiring and configuration only | all orch crates |
+| `spawn-orchestrator` (bin) | wiring and configuration only | core, api, all orch crates |
+| `xtask` (bin) | developer tasks; guard G2 `size-check` | none |
+| `spawn-architecture-tests` | guard G1 | none |
 
 **Rules (enforced by G1):**
 - The agent and tray never depend on `spawn-orch-*`, axum, sqlx or askama. The tray is the only crate allowed to use egui.
@@ -152,8 +154,8 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 
 | ID | Guard | Drafted in |
 |---|---|---|
-| G1 | **Boundary:** internal dependency graph matches §4. The agent has no heavy or orchestrator dependencies. | S0 |
-| G2 | **Footprint:** agent release binary ≤ 4 MB (later also idle RSS ≤ 10 MB, S7) | S0 |
+| G1 | **Boundary:** internal dependency graph matches §4. The agent has no heavy or orchestrator dependencies. (`tests/architecture/tests/g1_boundaries.rs`) | S0 ✅ approved and frozen 2026-12-07 |
+| G2 | **Footprint:** agent release binary ≤ 4,000,000 bytes, checked on each CI OS for the host target. The musl/ARM targets get the same check in the release workflow (S5/S14). Idle RSS ≤ 10 MB is added in S7. (`cargo xtask size-check`) | S0 ✅ approved and frozen 2026-12-07 |
 | G3 | **Secret hygiene:** private keys and enrolment/API tokens never appear in logs, `--json` output, API responses or audit details. Only hashes and fingerprints are stored. Key file permissions are owner-only. | S1 / S3 |
 | G4 | **Audit chain:** any modification, deletion, reordering or insertion fails `audit --verify` | S10 |
 | G5 | **Node state machine:** only the allowed transitions work. Revoked is terminal (re-enrolment creates a new pending approval). A revoked node can't connect. | S3 |

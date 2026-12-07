@@ -1,5 +1,5 @@
 # cargo-deny configuration (schema: cargo-deny 0.22). Run: `cargo deny check`.
-# Crate-boundary bans for the agent are added with guard G1 (tests/architecture).
+# Crate-boundary rules are enforced by guard G1 (tests/architecture), not here.
 
 [graph]
 # Every target we ship (SPAWN.md §12), so platform-specific deps are checked too.
