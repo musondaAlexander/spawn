@@ -54,3 +54,15 @@ Sprint 0 has no credentials on the wire, so the orchestrator binds `127.0.0.1:80
 
 ### 2026-12-07: Guards G1 and G2 approved and frozen
 The user approved the drafts as proposed. **G1** (`tests/architecture/tests/g1_boundaries.rs`) is the single source of truth for crate boundaries. It adds two edges that PLAN.md §4 now lists: `spawn-cli → spawn-core` (shared stderr telemetry) and `spawn-orchestrator → spawn-core, spawn-api`. cargo-deny is not used for boundary bans, to avoid keeping two lists. **G2** (`cargo xtask size-check`) limits the release agent to **4,000,000 bytes** (the strict decimal reading of "4 MB"). It runs on the host target of each CI OS, and the musl/ARM release targets get the same check in the release workflow (S5/S14). Neither guard may be changed or loosened without the user's explicit sign-off (AGENT §3.1).
+
+### 2026-12-07: Windows key-file protection through icacls with well-known SIDs (S1)
+The node key file is locked down on Windows by running `%SystemRoot%\System32\icacls.exe` (by absolute path, so a planted `icacls` on PATH is never used) with `/inheritance:r /grant:r *S-1-5-18:F *S-1-3-4:F`, so only SYSTEM and the file's owner have access. This is safe Rust with no new crate, and it works on any Windows language because it uses SIDs. The ACL is applied to an empty temporary file before the secret is written, then the file is renamed into place (the ACL moves with it). **Rejected:** a scoped `unsafe` exception for Win32 ACL calls, and adding a third-party ACL crate. On Unix, the file is created with mode `0600`, and loading refuses any group- or other-accessible file, as `ssh` does. Windows can't cheaply re-check the ACL on load in safe Rust, so guard G3 verifies it.
+
+### 2026-12-07: Protocol on postcard 1.x; tray IPC messages deferred to S12
+`spawn-proto` uses postcard 1.2 (2.0 is still a release candidate) with u32 big-endian length-prefixed frames, a 1 MiB frame limit checked before allocating, and rejection of trailing bytes. Because postcard is not self-describing, enum variants are append-only (docs/protocol.md). The tray⇄agent IPC enums move from S1 to S12, where they are first used: building them now would be speculative.
+
+### 2026-12-07: Per-crate tokio features
+Workspace `tokio` declares no features, and each crate enables only what it uses. `spawn-proto` needs only `io-util`, so the agent does not pick up runtime features it doesn't need.
+
+### 2026-12-07: Guards G3 (key-file part) and G9 approved and frozen
+The user approved both drafts. Mutation testing during drafting found two real gaps, which were fixed before approval. G9's first draft did not notice reordered enum values, so a test now pins every enum value's wire index. G3's first Windows check failed falsely, because a PowerShell 7 parent breaks module loading in Windows PowerShell 5.1; it now reads the ACL through .NET as SIDs, clears `PSModulePath`, and fails loudly on any script error. Both are release-blocking in CI on all three OSes.

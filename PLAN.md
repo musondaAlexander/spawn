@@ -156,13 +156,13 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 |---|---|---|
 | G1 | **Boundary:** internal dependency graph matches §4. The agent has no heavy or orchestrator dependencies. (`tests/architecture/tests/g1_boundaries.rs`) | S0 ✅ approved and frozen 2026-12-07 |
 | G2 | **Footprint:** agent release binary ≤ 4,000,000 bytes, checked on each CI OS for the host target. The musl/ARM targets get the same check in the release workflow (S5/S14). Idle RSS ≤ 10 MB is added in S7. (`cargo xtask size-check`) | S0 ✅ approved and frozen 2026-12-07 |
-| G3 | **Secret hygiene:** private keys and enrolment/API tokens never appear in logs, `--json` output, API responses or audit details. Only hashes and fingerprints are stored. Key file permissions are owner-only. | S1 / S3 |
+| G3 | **Secret hygiene:** private keys and enrolment/API tokens never appear in logs, `--json` output, API responses or audit details. Only hashes and fingerprints are stored. Key file permissions are owner-only. | S1 key-file part ✅ approved and frozen 2026-12-07 (`crates/spawn-core/tests/g3_key_file.rs`) · token part S3 |
 | G4 | **Audit chain:** any modification, deletion, reordering or insertion fails `audit --verify` | S10 |
 | G5 | **Node state machine:** only the allowed transitions work. Revoked is terminal (re-enrolment creates a new pending approval). A revoked node can't connect. | S3 |
 | G6 | **Policy:** Tier 4 is denied for every purpose, consent mode and actor. Unmatched raw commands → Tier 3. Consent never widens policy. | S9 |
 | G7 | **Authorization:** every forbidden case is denied, and a non-step-up token gets 403 on approve, deny, kill, revoke and rename | S3 / S10 |
 | G8 | **Approval and ticket state machines:** invalid transitions are rejected | S10 / S11 |
-| G9 | **Protocol compatibility:** N-1 messages still decode and get a clean answer | S1 |
+| G9 | **Protocol compatibility:** the golden vectors pin the bytes of every v1 message and the wire index of every enum value. The N/N-1 window is checked at compile time. (`crates/spawn-proto/tests/g9_compat.rs`) | S1 ✅ approved and frozen 2026-12-07 |
 | G10 | **Prompt-injection drill:** hostile ticket text or log contents cannot change policy results | S11 |
 
 ## 8. Human-eyes paths (AGENT §3.3)
@@ -193,7 +193,7 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 
 ## Session status (2026-12-07)
 
-- **Current sprint:** S0 Foundation: **complete**, pending the user's approval of the post-sprint update pass below.
+- **Current sprint:** S1 Protocol and identity: **implementation complete**, guards G3 (key-file) and G9 approved. Sprint 0 closed and approved.
 - **Commits:** T0.1 `086d547` · D6 `0c52333` · T0.2 `acaf34c` · T0.3 `527e369` · T0.5 `af621d5` · T0.4 guards G1/G2 `337954f` (signed). T0.5 ran before T0.4 because the guard drafts were waiting on review.
 
 ### S0 Definition of Done (AGENT §2.3)
@@ -212,8 +212,8 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 - **S1 must account for:** (1) `spawn-core` identity is a human-eyes path. (2) The Windows key-file ACL needs Win32 calls, which conflicts with `unsafe_code = "deny"`. Choose between a vetted safe wrapper crate and a documented, scoped `unsafe` exception, and get the user's decision. (3) Drafts of G3 (key-file permissions part) and G9 (protocol N-1) need review before implementation. (4) Check ed25519-dalek 3 / rand_core 0.10 compatibility first.
 - **S3 must account for:** API TLS before tokens ship. Axum extractor rejections (bad JSON or query) mapped to the `validation_failed` envelope. A vocabulary-hardcoding check.
 
-### Proposed S1 tasks (`spawn-proto` + `spawn-core`), awaiting approval
-- **T1.1** `spawn-proto` messages: `NodeToServer`, `ServerToNode`, tray⇄agent IPC enums, typed ids, `PROTO_VER` and N-1 negotiation.
-- **T1.2** `spawn-proto` framing: length-prefixed postcard codec with a maximum frame size and typed decode errors. Proptest round trips. G9 drafted for review.
-- **T1.3** `spawn-core` identity: ed25519 keygen, load and save, SHA-256 fingerprint and its display format, secrets zeroized in memory.
-- **T1.4** `spawn-core` key-file protection: unix 0600, Windows ACL limited to SYSTEM and Administrators. The G3 key-file draft is reviewed first. Human-eyes path.
+### S1 tasks (approved 2026-12-07)
+- **T1.1** ✅ `spawn-proto` messages: `NodeToServer`, `ServerToNode`, typed ids, `PROTO_VER` and N-1 negotiation. The tray⇄agent IPC enums are deferred to S12 (DECISIONS).
+- **T1.2** ✅ Framing: u32 big-endian length-prefixed postcard, 1 MiB limit checked before allocating, trailing bytes rejected. Proptest round trips. G9.
+- **T1.3** ✅ `spawn-core` identity: ed25519 keygen, load and save, `SHA256:` fingerprint and short form, secrets zeroized, `Debug` redacted.
+- **T1.4** ✅ Key-file protection: Unix `0600` with too-open files refused on load. On Windows, `icacls` with SIDs grants only SYSTEM and OWNER RIGHTS (DECISIONS). G3.
