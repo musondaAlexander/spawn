@@ -2167,10 +2167,12 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "quinn",
+ "sha2",
  "spawn-core",
  "spawn-orch-relay",
  "spawn-proto",
  "sysinfo",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -2257,11 +2259,26 @@ version = "0.1.0"
 [[package]]
 name = "spawn-orch-registry"
 version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "serde_json",
+ "sha2",
+ "spawn-orch-audit",
+ "spawn-orch-kernel",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
 
 [[package]]
 name = "spawn-orch-relay"
 version = "0.1.0"
 dependencies = [
+ "governor",
  "metrics",
  "quinn",
  "spawn-core",
@@ -2306,9 +2323,11 @@ dependencies = [
  "clap",
  "metrics",
  "metrics-exporter-prometheus",
+ "spawn-agent",
  "spawn-core",
  "spawn-orch-audit",
  "spawn-orch-kernel",
+ "spawn-orch-registry",
  "spawn-orch-relay",
  "spawn-orch-web",
  "tempfile",

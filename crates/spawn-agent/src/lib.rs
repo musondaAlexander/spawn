@@ -4,6 +4,7 @@
 mod backoff;
 pub mod config;
 mod health;
+pub mod host;
 pub mod transport;
 
 pub use config::{AgentConfig, ConfigError};

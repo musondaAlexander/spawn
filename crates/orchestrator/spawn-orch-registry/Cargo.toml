@@ -8,5 +8,24 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+getrandom.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+spawn-orch-audit.workspace = true
+spawn-orch-kernel.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+spawn-orch-audit.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
 [lints]
 workspace = true

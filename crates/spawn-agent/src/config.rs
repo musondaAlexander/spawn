@@ -4,7 +4,9 @@
 use std::{path::PathBuf, time::Duration};
 
 use spawn_core::identity::Fingerprint;
-use spawn_proto::NodeId;
+use spawn_proto::{EnrollToken, NodeId};
+
+use crate::host;
 
 /// Usage text for `--help` and configuration errors.
 pub const USAGE: &str = "\
@@ -13,9 +15,15 @@ usage: spawn-agent [options]
   --orchestrator HOST:PORT          orchestrator QUIC address   [SPAWN_ORCHESTRATOR]
   --orchestrator-fingerprint FP     pinned key, SHA256:<hex>     [SPAWN_ORCHESTRATOR_FP]
   --key-file PATH                   node key file                [SPAWN_KEY_FILE]
-  --node-id ID                      node id from enrolment       [SPAWN_NODE_ID]
+  --enroll TOKEN                    one-time enrolment token     [SPAWN_ENROLL_TOKEN]
+                                    (ignored once the node has enrolled)
   --print-fingerprint               create/load the key, print its fingerprint, exit
-  --version | --help";
+  --version | --help
+
+The node id is kept in node.id next to the key file.
+
+exit codes: 0 stopped, 1 error, 2 bad configuration, 3 revoked,
+            4 enrolment refused (bad, expired or used token)";
 
 /// Agent settings.
 #[derive(Debug, Clone)]
@@ -26,8 +34,13 @@ pub struct AgentConfig {
     pub orchestrator_fingerprint: Fingerprint,
     /// Node key file.
     pub key_file: PathBuf,
-    /// Node id (empty until enrolment exists, S3).
+    /// Node id from enrolment; empty until the node has enrolled.
+    /// [`run`](crate::run) loads it from `node_id_file` when that is set.
     pub node_id: NodeId,
+    /// Where the node id is persisted; `None` keeps it in memory only.
+    pub node_id_file: Option<PathBuf>,
+    /// One-time enrolment token, used only while `node_id` is empty.
+    pub enroll_token: Option<EnrollToken>,
     /// Heartbeat interval.
     pub heartbeat: Duration,
     /// Reconnect backoff floor.
@@ -49,6 +62,8 @@ impl AgentConfig {
             orchestrator_fingerprint,
             key_file,
             node_id: NodeId::from(""),
+            node_id_file: None,
+            enroll_token: None,
             heartbeat: Duration::from_secs(30),
             backoff_min: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),
@@ -114,7 +129,7 @@ pub fn parse(
     let mut orchestrator = env("SPAWN_ORCHESTRATOR");
     let mut fingerprint = env("SPAWN_ORCHESTRATOR_FP");
     let mut key_file = env("SPAWN_KEY_FILE").map(PathBuf::from);
-    let mut node_id = env("SPAWN_NODE_ID");
+    let mut enroll_token = env("SPAWN_ENROLL_TOKEN");
     let mut print_fingerprint = false;
 
     let mut args = args.into_iter();
@@ -129,7 +144,7 @@ pub fn parse(
                 fingerprint = Some(value("--orchestrator-fingerprint")?);
             }
             "--key-file" => key_file = Some(PathBuf::from(value("--key-file")?)),
-            "--node-id" => node_id = Some(value("--node-id")?),
+            "--enroll" => enroll_token = Some(value("--enroll")?),
             "--print-fingerprint" => print_fingerprint = true,
             "--version" | "-V" => return Ok(Command::Version),
             "--help" | "-h" => return Ok(Command::Help),
@@ -154,9 +169,11 @@ pub fn parse(
         .map_err(|_| ConfigError::BadFingerprint)?;
 
     let mut config = AgentConfig::new(orchestrator, fingerprint, key_file);
-    if let Some(id) = node_id {
-        config.node_id = NodeId::from(id);
-    }
+    config.node_id_file = Some(host::node_id_file(&config.key_file));
+    config.enroll_token = enroll_token
+        .map(|token| token.trim().to_owned())
+        .filter(|token| !token.is_empty())
+        .map(EnrollToken::new);
     Ok(Command::Run(config))
 }
 
@@ -187,6 +204,27 @@ mod tests {
         assert_eq!(config.orchestrator, "flag:4433");
         assert_eq!(config.key_file, PathBuf::from("k"));
         assert_eq!(config.heartbeat, Duration::from_secs(30));
+        assert_eq!(config.node_id_file, Some(PathBuf::from("node.id")));
+        assert!(config.enroll_token.is_none());
+    }
+
+    #[test]
+    fn enrolment_token_comes_from_flag_or_environment_and_is_redacted() {
+        let token = "se_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        for (list, env_token) in [(vec!["--enroll", token], None), (vec![], Some(token))] {
+            let cmd = parse(args(&list), |name| match name {
+                "SPAWN_ORCHESTRATOR" => Some("o:4433".into()),
+                "SPAWN_ORCHESTRATOR_FP" => Some(FP.into()),
+                "SPAWN_ENROLL_TOKEN" => env_token.map(str::to_owned),
+                _ => None,
+            })
+            .unwrap();
+            let Command::Run(config) = cmd else {
+                panic!("expected run")
+            };
+            assert_eq!(config.enroll_token.as_ref().unwrap().expose(), token);
+            assert!(!format!("{config:?}").contains(token));
+        }
     }
 
     #[test]

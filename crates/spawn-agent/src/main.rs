@@ -1,6 +1,6 @@
 //! `spawn-agent`: the node service (SPAWN.md §4.1). Wiring only.
 //!
-//! S2: runs in the foreground with flags/env (see `--help`); service
+//! Runs in the foreground with flags/env (see `--help`); service
 //! registration and installers arrive in S5.
 
 use std::{process::ExitCode, sync::Arc};
@@ -87,6 +87,7 @@ fn run(config: config::AgentConfig) -> ExitCode {
     match runtime.block_on(spawn_agent::run(config, identity, status, shutdown)) {
         Ok(Stop::Shutdown) => ExitCode::SUCCESS,
         Ok(Stop::Revoked) => ExitCode::from(3),
+        Ok(Stop::EnrollRefused) => ExitCode::from(4),
         Err(err) => {
             tracing::error!(%err, "agent stopped");
             ExitCode::FAILURE

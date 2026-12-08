@@ -1,4 +1,5 @@
-//! `spawn-orchestrator`: wiring only; all behaviour lives in `spawn-orch-*` crates.
+//! `spawn-orchestrator`: wiring only; all behaviour lives in `spawn-orch-*`
+//! crates, and the glue between them in this crate's library.
 
 use std::{
     net::SocketAddr,
@@ -17,9 +18,14 @@ use spawn_core::{
     identity::NodeIdentity,
     telemetry::{self, LogFormat},
 };
-use spawn_orch_kernel::{Db, Migrator};
+use spawn_orch_kernel::{Db, EventBus, SystemClock};
+use spawn_orch_registry::Registry;
 use spawn_orch_relay::{Relay, RelayConfig};
 use spawn_orch_web::{ReadinessCheck, WebConfig, WebState};
+use spawn_orchestrator::{
+    RegistryDirectory, SEEN_FLUSH_INTERVAL, disconnect_revoked, flush_seen, keep_seen_fresh,
+    migrations,
+};
 use tokio::sync::watch;
 
 /// How often rate-limiter and metrics housekeeping runs.
@@ -135,10 +141,22 @@ async fn main() -> anyhow::Result<()> {
     let db_reachable = Arc::new(AtomicBool::new(true));
     tokio::spawn(watch_database(db.clone(), Arc::clone(&db_reachable)));
 
-    let relay = Relay::bind(&identity, RelayConfig::new(args.quic_listen))
+    let events = EventBus::new();
+    let registry = Registry::new(db.clone(), Arc::new(SystemClock), events.clone());
+    let directory = Arc::new(RegistryDirectory::new(registry.clone()));
+    let relay = Relay::bind(&identity, RelayConfig::new(args.quic_listen), directory)
         .context("starting the node relay")?;
     tracing::info!(listen = %relay.local_addr()?, "relay listening (QUIC)");
-    tracing::warn!("interim (until S3): any node key that completes the TLS handshake is accepted");
+    let sessions = relay.sessions();
+    let revocations = {
+        let (events, sessions) = (events.clone(), Arc::clone(&sessions));
+        tokio::spawn(async move { disconnect_revoked(&events, sessions).await })
+    };
+    let seen = tokio::spawn(keep_seen_fresh(
+        registry.clone(),
+        Arc::clone(&sessions),
+        SEEN_FLUSH_INTERVAL,
+    ));
 
     let checks: Vec<Arc<dyn ReadinessCheck>> = vec![
         Arc::new(DatabaseReachable(db_reachable)),
@@ -182,14 +200,12 @@ async fn main() -> anyhow::Result<()> {
     }
     let _ = stop.send(());
     let _ = tokio::join!(relay_task, http_task);
+    seen.abort();
+    revocations.abort();
+    flush_seen(&registry, &sessions).await;
     db.close().await;
     tracing::info!("orchestrator stopped");
     Ok(())
-}
-
-/// Every module's migrations. Each module owns its tables (PLAN.md §4).
-fn migrations() -> Vec<Migrator> {
-    vec![spawn_orch_audit::migrator()]
 }
 
 /// Resolves on Ctrl-C, or SIGTERM on Unix (systemd stop).

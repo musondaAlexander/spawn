@@ -47,6 +47,8 @@ spawn-orch-scheduler = { path = "crates/orchestrator/spawn-orch-scheduler" }
 spawn-orch-artifacts = { path = "crates/orchestrator/spawn-orch-artifacts" }
 spawn-orch-tickets   = { path = "crates/orchestrator/spawn-orch-tickets" }
 spawn-orch-web       = { path = "crates/orchestrator/spawn-orch-web" }
+# Test-only: the orchestrator's end-to-end tests run a real agent.
+spawn-agent          = { path = "crates/spawn-agent" }
 
 # External (versions verified against crates.io on 2026-12-07; add others per sprint)
 anyhow             = "1.0.105"
@@ -54,6 +56,7 @@ axum               = { version = "0.8.9", default-features = false, features = [
 clap               = { version = "4.6.10", features = ["derive", "env"] }
 ed25519-dalek      = { version = "3.0.0", default-features = false, features = ["zeroize", "pkcs8", "alloc"] }
 getrandom          = "0.4.4"
+governor           = { version = "0.10.4", default-features = false, features = ["std"] }
 metrics            = "0.25.1"
 metrics-exporter-prometheus = { version = "0.19.0", default-features = false }
 postcard           = { version = "1.2.0", default-features = false, features = ["use-std"] }

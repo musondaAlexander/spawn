@@ -1,4 +1,6 @@
-//! Agent ⇄ relay over real QUIC on loopback (S2 exit criteria, in-process).
+//! Agent ⇄ relay over real QUIC on loopback (S2 and S3 exit criteria,
+//! in-process). The registry is replaced by an in-memory [`TestDirectory`];
+//! the orchestrator crate tests the real wiring.
 
 #![allow(
     clippy::unwrap_used,
@@ -6,20 +8,137 @@
 )]
 
 use std::{
+    collections::HashMap,
     net::SocketAddr,
+    num::NonZeroU32,
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use spawn_agent::{AgentConfig, Status, Stop};
+use spawn_agent::{AgentConfig, Status, Stop, host};
 use spawn_core::{identity::NodeIdentity, tls};
-use spawn_orch_relay::{Relay, RelayConfig, Sessions};
-use spawn_proto::{Arch, Digest, NodeId, NodeToServer, Os, close, write_frame};
+use spawn_orch_relay::{
+    Admission, Denied, EnrollDenied, EnrollInfo, EnrolledNode, HelloInfo, NodeDirectory, Relay,
+    RelayConfig, Sessions,
+};
+use spawn_proto::{
+    Arch, Digest, EnrollToken, NodeId, NodeToServer, Os, PublicKeyBytes, close, write_frame,
+};
 use tokio::{
     sync::{oneshot, watch},
     task::JoinHandle,
 };
+
+const TOKEN: &str = "se_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    Pending,
+    Active,
+    Revoked,
+}
+
+#[derive(Debug, Clone)]
+struct Entry {
+    node_id: NodeId,
+    state: State,
+    hostname: String,
+    hw_fp: Digest,
+}
+
+/// In-memory stand-in for the registry.
+#[derive(Default)]
+struct TestDirectory {
+    /// Admit any key, named after its fingerprint (the S2 behaviour).
+    open: bool,
+    /// Unused enrolment tokens.
+    tokens: Mutex<Vec<String>>,
+    nodes: Mutex<HashMap<PublicKeyBytes, Entry>>,
+}
+
+impl TestDirectory {
+    fn open() -> Arc<Self> {
+        Arc::new(Self {
+            open: true,
+            ..Self::default()
+        })
+    }
+
+    fn with_token(token: &str) -> Arc<Self> {
+        Arc::new(Self {
+            tokens: Mutex::new(vec![token.to_owned()]),
+            ..Self::default()
+        })
+    }
+
+    fn entry(&self, key: &PublicKeyBytes) -> Option<Entry> {
+        self.nodes.lock().unwrap().get(key).cloned()
+    }
+
+    fn set_state(&self, key: &PublicKeyBytes, state: State) {
+        self.nodes.lock().unwrap().get_mut(key).unwrap().state = state;
+    }
+}
+
+impl NodeDirectory for TestDirectory {
+    async fn admit(&self, key: PublicKeyBytes, _hello: HelloInfo) -> Result<Admission, Denied> {
+        if self.open {
+            let short = spawn_core::identity::Fingerprint::of(&key).short();
+            return Ok(Admission {
+                node_id: NodeId::from(format!("n_{}", &key.to_hex()[..8])),
+                display_name: format!("node {short}"),
+            });
+        }
+        match self.entry(&key) {
+            Some(Entry {
+                node_id,
+                state: State::Active,
+                hostname,
+                ..
+            }) => Ok(Admission {
+                node_id,
+                display_name: hostname,
+            }),
+            Some(Entry {
+                state: State::Revoked,
+                ..
+            }) => Err(Denied::Revoked),
+            _ => Err(Denied::NotEnrolled),
+        }
+    }
+
+    async fn enroll(
+        &self,
+        key: PublicKeyBytes,
+        request: EnrollInfo,
+    ) -> Result<EnrolledNode, EnrollDenied> {
+        let mut nodes = self.nodes.lock().unwrap();
+        if nodes.contains_key(&key) {
+            return Err(EnrollDenied::Refused);
+        }
+        let mut tokens = self.tokens.lock().unwrap();
+        let Some(index) = tokens.iter().position(|t| t == request.token.expose()) else {
+            return Err(EnrollDenied::Refused);
+        };
+        tokens.remove(index);
+        let node_id = NodeId::from(format!("n_{:08x}", nodes.len() + 1));
+        nodes.insert(
+            key,
+            Entry {
+                node_id: node_id.clone(),
+                state: State::Pending,
+                hostname: request.hostname.clone(),
+                hw_fp: request.hw_fp,
+            },
+        );
+        Ok(EnrolledNode {
+            node_id,
+            display_name: request.hostname,
+            pending: true,
+        })
+    }
+}
 
 struct RunningRelay {
     addr: SocketAddr,
@@ -30,7 +149,11 @@ struct RunningRelay {
 
 impl RunningRelay {
     fn start(identity: &NodeIdentity, listen: SocketAddr) -> Self {
-        let relay = Relay::bind(identity, RelayConfig::new(listen)).unwrap();
+        Self::with(identity, RelayConfig::new(listen), TestDirectory::open())
+    }
+
+    fn with(identity: &NodeIdentity, config: RelayConfig, directory: Arc<TestDirectory>) -> Self {
+        let relay = Relay::bind(identity, config, directory).unwrap();
         let addr = relay.local_addr().unwrap();
         let sessions = relay.sessions();
         let (stop, stopped) = oneshot::channel::<()>();
@@ -71,7 +194,10 @@ fn fast_config(orchestrator: SocketAddr, pin: &NodeIdentity) -> AgentConfig {
 }
 
 fn start_agent(config: AgentConfig) -> RunningAgent {
-    let identity = Arc::new(NodeIdentity::generate().unwrap());
+    start_agent_with(config, Arc::new(NodeIdentity::generate().unwrap()))
+}
+
+fn start_agent_with(config: AgentConfig, identity: Arc<NodeIdentity>) -> RunningAgent {
     let (status_tx, status) = watch::channel(Status::default());
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(spawn_agent::run(
@@ -95,6 +221,44 @@ impl RunningAgent {
     async fn shutdown(self) -> Stop {
         let _ = self.stop.send(());
         self.task.await.unwrap()
+    }
+
+    /// Waits for the agent to stop by itself.
+    async fn stopped(self) -> Stop {
+        tokio::time::timeout(Duration::from_secs(10), self.task)
+            .await
+            .expect("agent did not stop")
+            .unwrap()
+    }
+}
+
+/// Opens a raw connection and sends one first message; returns the close code.
+async fn raw_attempt(relay: SocketAddr, pin: &NodeIdentity, first: &NodeToServer) -> u64 {
+    let client = NodeIdentity::generate().unwrap();
+    let mut endpoint = quinn::Endpoint::client(loopback()).unwrap();
+    endpoint.set_default_client_config(tls::client_config(&client, pin.fingerprint()).unwrap());
+    let connection = endpoint
+        .connect(relay, tls::SERVER_NAME)
+        .unwrap()
+        .await
+        .unwrap();
+    let (mut send, _recv) = connection.open_bi().await.unwrap();
+    write_frame(&mut send, first).await.unwrap();
+    match connection.closed().await {
+        quinn::ConnectionError::ApplicationClosed(reason) => reason.error_code.into_inner(),
+        other => panic!("expected an application close, got {other}"),
+    }
+}
+
+fn enroll_message(token: &str) -> NodeToServer {
+    NodeToServer::Enroll {
+        proto_ver: spawn_proto::PROTO_VER,
+        token: EnrollToken::new(token.to_owned()),
+        agent_ver: "0.0.0".into(),
+        os: Os::current(),
+        arch: Arch::current(),
+        hw_fp: Digest::from([0; 32]),
+        hostname: "raw".into(),
     }
 }
 
@@ -170,17 +334,6 @@ async fn unsupported_protocol_version_gets_a_clean_refusal() {
     let orchestrator = NodeIdentity::generate().unwrap();
     let relay = RunningRelay::start(&orchestrator, loopback());
 
-    let client = NodeIdentity::generate().unwrap();
-    let mut endpoint = quinn::Endpoint::client(loopback()).unwrap();
-    endpoint.set_default_client_config(
-        tls::client_config(&client, orchestrator.fingerprint()).unwrap(),
-    );
-    let connection = endpoint
-        .connect(relay.addr, tls::SERVER_NAME)
-        .unwrap()
-        .await
-        .unwrap();
-    let (mut send, _recv) = connection.open_bi().await.unwrap();
     let hello = NodeToServer::Hello {
         node_id: NodeId::from(""),
         proto_ver: 99,
@@ -189,17 +342,8 @@ async fn unsupported_protocol_version_gets_a_clean_refusal() {
         arch: Arch::current(),
         hw_fp: Digest::from([0; 32]),
     };
-    write_frame(&mut send, &hello).await.unwrap();
-
-    match connection.closed().await {
-        quinn::ConnectionError::ApplicationClosed(reason) => {
-            assert_eq!(
-                reason.error_code.into_inner(),
-                u64::from(close::UNSUPPORTED_VERSION)
-            );
-        }
-        other => panic!("expected an application close, got {other}"),
-    }
+    let code = raw_attempt(relay.addr, &orchestrator, &hello).await;
+    assert_eq!(code, u64::from(close::UNSUPPORTED_VERSION));
     assert!(relay.sessions.is_empty());
     relay.shutdown().await;
 }
@@ -233,4 +377,162 @@ async fn agent_reconnects_after_orchestrator_restart() {
 
     agent.shutdown().await;
     second.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_enrols_waits_for_approval_then_connects() {
+    let orchestrator = NodeIdentity::generate().unwrap();
+    let directory = TestDirectory::with_token(TOKEN);
+    let relay = RunningRelay::with(
+        &orchestrator,
+        RelayConfig::new(loopback()),
+        Arc::clone(&directory),
+    );
+    let state = tempfile::tempdir().unwrap();
+    let node_id_file = host::node_id_file(&state.path().join("node.key"));
+    let mut config = fast_config(relay.addr, &orchestrator);
+    config.node_id_file = Some(node_id_file.clone());
+    config.enroll_token = Some(EnrollToken::new(TOKEN.to_owned()));
+    let agent = start_agent(config);
+    let key = agent.identity.public_key();
+
+    eventually("enrolled as pending", || directory.entry(&key).is_some()).await;
+    let entry = directory.entry(&key).unwrap();
+    assert_eq!(entry.state, State::Pending);
+    assert_eq!(entry.hostname, host::hostname());
+    assert_eq!(entry.hw_fp, host::hardware_fingerprint());
+    eventually("node id saved", || {
+        host::load_node_id(&node_id_file).unwrap() == Some(entry.node_id.clone())
+    })
+    .await;
+    assert!(
+        directory.tokens.lock().unwrap().is_empty(),
+        "token not used up"
+    );
+
+    // Pending nodes are refused and keep polling.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(relay.sessions.is_empty());
+    assert!(!agent.status.borrow().connected);
+
+    directory.set_state(&key, State::Active);
+    eventually("connected after approval", || {
+        relay.sessions.get(&key).is_some() && agent.status.borrow().connected
+    })
+    .await;
+    let session = relay.sessions.get(&key).unwrap();
+    assert_eq!(session.node_id, entry.node_id);
+    assert_eq!(
+        agent.status.borrow().display_name.as_deref(),
+        Some(entry.hostname.as_str())
+    );
+
+    assert_eq!(agent.shutdown().await, Stop::Shutdown);
+    relay.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enrolled_agent_ignores_its_token_after_a_restart() {
+    let orchestrator = NodeIdentity::generate().unwrap();
+    let directory = TestDirectory::with_token(TOKEN);
+    let relay = RunningRelay::with(
+        &orchestrator,
+        RelayConfig::new(loopback()),
+        Arc::clone(&directory),
+    );
+    let state = tempfile::tempdir().unwrap();
+    let identity = Arc::new(NodeIdentity::generate().unwrap());
+    let key = identity.public_key();
+    let mut config = fast_config(relay.addr, &orchestrator);
+    config.node_id_file = Some(host::node_id_file(&state.path().join("node.key")));
+    config.enroll_token = Some(EnrollToken::new(TOKEN.to_owned()));
+
+    let first = start_agent_with(config.clone(), Arc::clone(&identity));
+    eventually("enrolled", || directory.entry(&key).is_some()).await;
+    eventually("node id saved", || {
+        config
+            .node_id_file
+            .as_deref()
+            .is_some_and(|path| host::load_node_id(path).unwrap().is_some())
+    })
+    .await;
+    first.shutdown().await;
+    directory.set_state(&key, State::Active);
+
+    // Same key, same (now used) token: must connect, not re-enrol and stop.
+    let second = start_agent_with(config, identity);
+    eventually("reconnected", || relay.sessions.get(&key).is_some()).await;
+    assert_eq!(second.shutdown().await, Stop::Shutdown);
+    relay.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_token_stops_the_agent() {
+    let orchestrator = NodeIdentity::generate().unwrap();
+    let directory = TestDirectory::with_token(TOKEN);
+    let relay = RunningRelay::with(
+        &orchestrator,
+        RelayConfig::new(loopback()),
+        Arc::clone(&directory),
+    );
+    let mut config = fast_config(relay.addr, &orchestrator);
+    config.enroll_token = Some(EnrollToken::new(format!("se_{}", "ff".repeat(32))));
+    let agent = start_agent(config);
+
+    assert_eq!(agent.stopped().await, Stop::EnrollRefused);
+    assert!(directory.nodes.lock().unwrap().is_empty());
+    assert_eq!(directory.tokens.lock().unwrap().len(), 1, "token consumed");
+    relay.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoked_node_is_refused_and_the_agent_stops() {
+    let orchestrator = NodeIdentity::generate().unwrap();
+    let directory = TestDirectory::with_token(TOKEN);
+    let relay = RunningRelay::with(
+        &orchestrator,
+        RelayConfig::new(loopback()),
+        Arc::clone(&directory),
+    );
+    let mut config = fast_config(relay.addr, &orchestrator);
+    config.enroll_token = Some(EnrollToken::new(TOKEN.to_owned()));
+    let agent = start_agent(config);
+    let key = agent.identity.public_key();
+    eventually("enrolled", || directory.entry(&key).is_some()).await;
+    directory.set_state(&key, State::Revoked);
+
+    assert_eq!(agent.stopped().await, Stop::Revoked);
+    assert!(relay.sessions.is_empty());
+    relay.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enrolment_attempts_are_rate_limited_per_source_address() {
+    let orchestrator = NodeIdentity::generate().unwrap();
+    let mut config = RelayConfig::new(loopback());
+    config.enroll_burst = NonZeroU32::new(2).unwrap();
+    config.enroll_replenish = Duration::from_secs(3600);
+    let relay = RunningRelay::with(&orchestrator, config, TestDirectory::with_token(TOKEN));
+    let bad = enroll_message(&format!("se_{}", "ff".repeat(32)));
+
+    for _ in 0..2 {
+        let code = raw_attempt(relay.addr, &orchestrator, &bad).await;
+        assert_eq!(code, u64::from(close::ENROLL_REFUSED));
+    }
+    // Over the limit, even a good token is turned away without a lookup.
+    let code = raw_attempt(relay.addr, &orchestrator, &enroll_message(TOKEN)).await;
+    assert_eq!(code, u64::from(close::UNAVAILABLE));
+
+    // Connections with Hello are not limited.
+    let hello = NodeToServer::Hello {
+        node_id: NodeId::from(""),
+        proto_ver: spawn_proto::PROTO_VER,
+        agent_ver: "0.0.0".into(),
+        os: Os::current(),
+        arch: Arch::current(),
+        hw_fp: Digest::from([0; 32]),
+    };
+    let code = raw_attempt(relay.addr, &orchestrator, &hello).await;
+    assert_eq!(code, u64::from(close::NOT_ENROLLED));
+    relay.shutdown().await;
 }

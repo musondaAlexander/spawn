@@ -1,0 +1,138 @@
+//! `spawn-orchestrator` library: the glue between modules, so integration
+//! tests can run the real wiring in-process. `main.rs` adds the process
+//! concerns (flags, signals, serving). No behaviour of its own lives here:
+//! only adapters between module interfaces.
+
+use std::{sync::Arc, time::Duration};
+
+use spawn_orch_kernel::{EventBus, Migrator, Timestamp};
+use spawn_orch_registry::{
+    Connect, EnrollRefused, Enrolment, NodeStatus, Refusal, Registry, Secret,
+};
+use spawn_orch_relay::{
+    Admission, Denied, EnrollDenied, EnrollInfo, EnrolledNode, HelloInfo, NodeDirectory, NodeId,
+    PublicKeyBytes, Sessions,
+};
+use tokio::sync::broadcast::error::RecvError;
+
+/// How often connected nodes' `last_seen` is copied into the registry.
+pub const SEEN_FLUSH_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Every module's migrations. Each module owns its tables (PLAN.md §4).
+#[must_use]
+pub fn migrations() -> Vec<Migrator> {
+    vec![
+        spawn_orch_audit::migrator(),
+        spawn_orch_registry::migrator(),
+    ]
+}
+
+/// The relay's [`NodeDirectory`], answered by the registry.
+pub struct RegistryDirectory {
+    registry: Registry,
+}
+
+impl RegistryDirectory {
+    /// Wraps the registry.
+    #[must_use]
+    pub fn new(registry: Registry) -> Self {
+        Self { registry }
+    }
+}
+
+impl NodeDirectory for RegistryDirectory {
+    async fn admit(&self, key: PublicKeyBytes, hello: HelloInfo) -> Result<Admission, Denied> {
+        let connect = Connect {
+            hw_fp: hello.hw_fp.0,
+            os: hello.os.as_str().to_owned(),
+            arch: hello.arch.as_str().to_owned(),
+            agent_ver: hello.agent_ver,
+        };
+        match self.registry.admit(&key.0, &connect).await {
+            Ok(admitted) => Ok(Admission {
+                node_id: NodeId::from(admitted.node_id),
+                display_name: admitted.display_name,
+            }),
+            Err(Refusal::NotEnrolled) => Err(Denied::NotEnrolled),
+            Err(Refusal::Revoked) => Err(Denied::Revoked),
+            Err(Refusal::Unavailable) => Err(Denied::Unavailable),
+        }
+    }
+
+    async fn enroll(
+        &self,
+        key: PublicKeyBytes,
+        request: EnrollInfo,
+    ) -> Result<EnrolledNode, EnrollDenied> {
+        let enrolment = Enrolment {
+            token: Secret::new(request.token.expose().to_owned()),
+            public_key: key.0,
+            hw_fp: request.hw_fp.0,
+            hostname: request.hostname,
+            os: request.os.as_str().to_owned(),
+            arch: request.arch.as_str().to_owned(),
+            agent_ver: request.agent_ver,
+        };
+        match self.registry.enroll(enrolment).await {
+            Ok(enrolled) => Ok(EnrolledNode {
+                node_id: NodeId::from(enrolled.node_id),
+                display_name: enrolled.display_name,
+                pending: enrolled.status == NodeStatus::Pending,
+            }),
+            Err(EnrollRefused::Unavailable) => Err(EnrollDenied::Unavailable),
+            Err(EnrollRefused::Token | EnrollRefused::KeyInUse | EnrollRefused::Invalid) => {
+                Err(EnrollDenied::Refused)
+            }
+        }
+    }
+}
+
+/// Copies connected nodes' `last_seen` into the registry once.
+pub async fn flush_seen(registry: &Registry, sessions: &Sessions) {
+    let seen: Vec<(String, Timestamp)> = sessions
+        .snapshot()
+        .into_iter()
+        .map(|session| {
+            (
+                session.node_id.0,
+                Timestamp::from_system_time(session.last_seen),
+            )
+        })
+        .collect();
+    if let Err(err) = registry.record_seen(&seen).await {
+        tracing::warn!(%err, "cannot record last_seen");
+    }
+}
+
+/// Runs [`flush_seen`] every `every`, forever.
+pub async fn keep_seen_fresh(registry: Registry, sessions: Arc<Sessions>, every: Duration) {
+    let mut tick = tokio::time::interval(every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tick.tick().await;
+    loop {
+        tick.tick().await;
+        flush_seen(&registry, &sessions).await;
+    }
+}
+
+/// Disconnects nodes the moment they are revoked. Subscribe before the
+/// relay starts. If events were missed, every node is made to reconnect, so
+/// the registry checks each one again.
+pub async fn disconnect_revoked(events: &EventBus, sessions: Arc<Sessions>) {
+    let mut events = events.subscribe();
+    loop {
+        match events.recv().await {
+            Ok(event) if event.kind == "node.revoked" => {
+                if sessions.revoke(&NodeId::from(event.subject.as_str())) {
+                    tracing::info!(node = %event.subject, "revoked node disconnected");
+                }
+            }
+            Ok(_) => {}
+            Err(RecvError::Lagged(missed)) => {
+                tracing::warn!(missed, "missed domain events; re-admitting every node");
+                sessions.readmit_all();
+            }
+            Err(RecvError::Closed) => return,
+        }
+    }
+}

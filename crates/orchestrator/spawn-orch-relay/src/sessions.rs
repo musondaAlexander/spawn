@@ -1,5 +1,5 @@
-//! In-memory table of connected nodes, keyed by public key.
-//! Persistence of `last_seen` moves to the registry in S3.
+//! In-memory table of connected nodes, keyed by public key. The
+//! orchestrator copies `last_seen` into the registry periodically.
 
 use std::{
     collections::HashMap,
@@ -19,7 +19,7 @@ pub struct SessionInfo {
     pub public_key: PublicKeyBytes,
     /// Its fingerprint.
     pub fingerprint: Fingerprint,
-    /// Node id the agent reported (empty until enrolment exists, S3).
+    /// The registry's node id.
     pub node_id: NodeId,
     /// Agent version.
     pub agent_ver: String,
@@ -104,6 +104,34 @@ impl Sessions {
             state.by_key.remove(key);
         }
         gauge(state.by_key.len());
+    }
+
+    /// Closes the connection of a node that was just revoked, with
+    /// [`close::REVOKED`] so its agent stops. Returns whether it was connected.
+    pub fn revoke(&self, node_id: &NodeId) -> bool {
+        let state = self.lock();
+        let mut found = false;
+        for entry in state
+            .by_key
+            .values()
+            .filter(|entry| &entry.info.node_id == node_id)
+        {
+            entry
+                .connection
+                .close(VarInt::from_u32(close::REVOKED), b"revoked");
+            found = true;
+        }
+        found
+    }
+
+    /// Closes every connection so each node is admitted again. Used when
+    /// revocation events may have been missed.
+    pub fn readmit_all(&self) {
+        for entry in self.lock().by_key.values() {
+            entry
+                .connection
+                .close(VarInt::from_u32(close::NORMAL), b"re-admission");
+        }
     }
 
     /// Snapshot of all connected nodes.
