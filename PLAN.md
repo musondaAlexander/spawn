@@ -191,9 +191,9 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 
 ---
 
-## Session status (2026-12-07)
+## Session status (2026-12-08)
 
-- **Current sprint:** S3 store + registry + enrolment, **in progress** (see "S3 progress" below). S2 Transport: **exit criterion met.** Windows agent → Windows orchestrator, and Linux agent (Docker, glibc build, 2.1 MB) → Windows orchestrator, both connect with pinned TLS and key authentication, using the real binaries. G3 caught a real Windows Server key-file ACL defect (explicit Administrators ACEs), fixed in `5658002` with a regression test.
+- **Current sprint:** S3 store + registry + enrolment, **complete; the first build runs end to end** (see "S3 progress", the Definition of Done and the update pass awaiting approval below). Next: S4 after approval. S2 Transport: **exit criterion met.** Windows agent → Windows orchestrator, and Linux agent (Docker, glibc build, 2.1 MB) → Windows orchestrator, both connect with pinned TLS and key authentication, using the real binaries. G3 caught a real Windows Server key-file ACL defect (explicit Administrators ACEs), fixed in `5658002` with a regression test.
 - **S5 must account for:** graceful agent shutdown on SIGTERM (systemd), not only Ctrl-C. The installer must give the orchestrator data directory (database and key) an owner-only ACL on Windows. Linux release builds use musl (spec §12); the S2 check used a glibc build.
 - **Commits:** T0.1 `086d547` · D6 `0c52333` · T0.2 `acaf34c` · T0.3 `527e369` · T0.5 `af621d5` · T0.4 guards G1/G2 `337954f` (signed). T0.5 ran before T0.4 because the guard drafts were waiting on review.
 
@@ -248,4 +248,20 @@ Goal: only enrolled, approved machines can connect, and they show up with human 
 - **Approved 2026-12-07 (DECISIONS), committed with the tasks that make them pass:** draft guards G5 `crates/orchestrator/spawn-orch-registry/tests/g5_node_states.rs`; G3 token part `…/spawn-orch-registry/tests/g3_tokens.rs`, `…/spawn-orch-web/tests/g3_api_responses.rs` and `crates/spawn-proto/tests/g3_redaction.rs`; G7 `…/spawn-orch-web/tests/g7_authz.rs`. They are written against the planned registry API, so these crates' tests won't compile until T3.3/T3.4 land.
 - **T3.3** ✅ registry (nodes, tags, sites, users, scoped API tokens, enrolment tokens), enrolment over QUIC (`Enroll`/`Enrolled`), relay admission through the registry, a per-IP enrolment rate limit, immediate disconnect on revocation, `last_seen` flushing, agent `--enroll`, and the end-to-end test (agent → pending → approve → connected → revoked → stopped). Guards G5, G3 (token part, strengthened with sign-off) and the proto G3 redaction test pass. The agent release build is 1.77 MB (G2).
 - **T3.4** ✅ HTTPS API (TLS 1.3 with the orchestrator key, default `127.0.0.1:8443`). Authentication comes before routing. Routes: `whoami`, `nodes/pending`, `enroll-tokens`, `nodes/{id}/approve` and `/deny`, with schemas in `docs/json-schemas/` and docs in `docs/api.md`. The CLI pins the key, reads the token from `SPAWN_TOKEN`, and implements `whoami`, `enroll-token` and `node pending|approve|deny` with `--json`. Orchestrator `admin create-token | revoke-token | add-site`, and the spawn-core duration parser. Guards G7 and G3 (API part) pass unmodified; 5 of 6 deliberate regressions were caught, and the sixth is harmless because the registry's shape check also refuses it.
-- **Next:** the first release build and end-to-end run, then the S3 Definition of Done and the post-sprint update pass.
+- **First build (2026-12-08):** release binaries (agent 1.80 MB Windows / 2.16 MB Linux; CLI 1.85 / 2.23 MB; orchestrator 8.4 MB) ran end to end: (1) Windows agent → Windows orchestrator: admin token created while the server ran, CLI over pinned HTTPS, enrol → pending (same fingerprint as `--print-fingerprint`) → approve → connected; (2) Linux agent in Docker → Windows orchestrator, approved with the Linux CLI from another container. Neither token appeared in any log. Steps are in `docs/quickstart.md`.
+- **Vocabulary check:** `tests/architecture/tests/vocabulary.rs` (not a guard) fails if a seeded device type or purpose appears as a string literal in product code; checked against a planted literal.
+
+### S3 Definition of Done (AGENT §2.3)
+- [x] All tasks complete and committed at checkpoints: `e25f8df`, `a7dec65`, `5a0a5d1`, `2f44118`, `7e82525`, plus this close-out
+- [x] Full test suite green locally on Windows (Linux and macOS through CI on push)
+- [x] fmt and `clippy -D warnings` clean · cargo-deny clean (advisories from the local cache: GitHub was unreachable)
+- [x] New interfaces documented: `docs/api.md`, `docs/protocol.md` (enrolment, admission, close codes 7 and 8), `docs/quickstart.md`, 11 new JSON schemas
+- [x] Domain events: `node.enrolled`, `node.approved`, `node.denied`, `node.revoked`, `node.identity_flagged`, `enroll_token.created`, `api_token.issued`, `api_token.revoked`, `user.created` and `site.created`; `node.revoked` disconnects the node at once
+- [x] No domain vocabulary hardcoded: the automated check above
+- [x] Guards G1, G2, G3 (key file, proto, registry and API parts), G5, G7 and G9 green
+- [x] DECISIONS.md updated · AGENT.md needs no change
+
+### S3 post-sprint update pass (AGENT §2.4): proposed, awaiting approval
+- **Deviations:** `--node-id` was replaced by `--enroll` and a `node.id` file. The orchestrator crate became a library plus binary. The relay re-exports the protocol types in its interface (G1 keeps `spawn-proto` out of the orchestrator). The API and probes share one HTTPS listener with no plain-HTTP port. Authentication runs before the API rate limit (G7). G3 (token part) gained three cases, with sign-off. The vocabulary check was added at the end of the sprint rather than in T3.1.
+- **Learned:** serde error messages echo submitted values, so the API reports body errors by position only. `serde(flatten)` cannot be combined with `deny_unknown_fields`. axum's `tap_io` is what gives a custom TLS listener `ConnectInfo<SocketAddr>`. The network here can drop for long stretches (crates.io and GitHub). The offline `cargo deny` uses the cached advisory database, and work that needs new crates has to wait.
+- **S4 must account for:** a pending agent polls at maximum backoff, so it can take about a minute to connect after approval (a push "approved" signal could shorten that). `spawn node revoke` and listing active nodes (`spawn ls`) are not in the CLI yet. The `jobs` and `job_results` tables belong to the scheduler. CI has not yet run the new HTTPS/CLI tests on Linux and macOS (no push yet).
