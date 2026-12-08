@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SiteAdded",
+  "description": "`spawn-orchestrator admin add-site --json`.",
+  "type": "object",
+  "properties": {
+    "name": {
+      "description": "Site name.",
+      "type": "string"
+    },
+    "site_id": {
+      "description": "Site id.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "site_id",
+    "name"
+  ]
+}

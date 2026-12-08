@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CreateEnrollToken",
+  "description": "`POST /api/v1/enroll-tokens` request.",
+  "type": "object",
+  "properties": {
+    "prefill": {
+      "description": "Node details for a pre-filled token: the node is active as soon as it\nenrols, so this also needs the `node:approve` scope.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NodeDetails"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reason": {
+      "description": "Optional note for the audit log.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ttl_s": {
+      "description": "Lifetime in seconds, 60 to 2 592 000 (30 days). Default 86 400 (24 h).",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "NodeDetails": {
+      "description": "How a node is named and classified (pre-filled tokens and approval).",
+      "type": "object",
+      "properties": {
+        "alias": {
+          "description": "Alias (`a-z`, `0-9`, `-`); derived from the display name if absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "device_type": {
+          "description": "Device type from the managed list (e.g. `laptop`, `server`).",
+          "type": "string",
+          "default": ""
+        },
+        "display_name": {
+          "description": "Display name, e.g. `JAMES LAWLESS FRONT DESK LAPTOP`.",
+          "type": "string",
+          "default": ""
+        },
+        "owner": {
+          "description": "Owner (person).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "purpose": {
+          "description": "Purpose from the managed list (e.g. `support`, `dev`).",
+          "type": "string",
+          "default": ""
+        },
+        "role": {
+          "description": "Role, e.g. `Front Desk`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "site_id": {
+          "description": "Site id from the managed list.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tags": {
+          "description": "Free `key=value` tags. `os` and `arch` are reserved.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

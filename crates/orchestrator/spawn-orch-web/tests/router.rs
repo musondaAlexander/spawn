@@ -19,6 +19,8 @@ use axum::{
 };
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use serde_json::{Value, json};
+use spawn_orch_kernel::{Db, EventBus, SystemClock};
+use spawn_orch_registry::{IssueApiToken, Registry, Role};
 use spawn_orch_web::{BuildError, ReadinessCheck, WebConfig, WebState, router};
 use tower::ServiceExt;
 
@@ -35,21 +37,70 @@ fn metrics_handle() -> PrometheusHandle {
         .clone()
 }
 
-fn app_with(config: &WebConfig, checks: Vec<Arc<dyn ReadinessCheck>>) -> Router {
-    let (router, _upkeep) = router(WebState::new(metrics_handle(), checks), config).unwrap();
-    router
+/// A router over a fresh store, and a valid (viewer) API token for it.
+struct TestApp {
+    app: Router,
+    token: String,
+    _dir: tempfile::TempDir,
 }
 
-fn app() -> Router {
-    app_with(&WebConfig::default(), Vec::new())
+async fn registry() -> (Registry, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(&dir.path().join("spawn.db")).await.unwrap();
+    db.migrate([
+        spawn_orch_audit::migrator(),
+        spawn_orch_registry::migrator(),
+    ])
+    .await
+    .unwrap();
+    (
+        Registry::new(db, Arc::new(SystemClock), EventBus::new()),
+        dir,
+    )
+}
+
+async fn app_with(config: &WebConfig, checks: Vec<Arc<dyn ReadinessCheck>>) -> TestApp {
+    let (registry, dir) = registry().await;
+    let token = registry
+        .issue_api_token(IssueApiToken {
+            user: "router-test".into(),
+            role: Role::Viewer,
+            scopes: None,
+            ttl: None,
+        })
+        .await
+        .unwrap()
+        .secret
+        .expose()
+        .to_owned();
+    let (router, _upkeep) =
+        router(WebState::new(metrics_handle(), checks, registry), config).unwrap();
+    TestApp {
+        app: router,
+        token,
+        _dir: dir,
+    }
+}
+
+async fn app() -> Router {
+    app_with(&WebConfig::default(), Vec::new()).await.app
 }
 
 async fn send(app: &Router, method: Method, uri: &str) -> (StatusCode, HeaderMap, Value, String) {
-    let mut request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .body(Body::empty())
-        .unwrap();
+    send_with(app, method, uri, None).await
+}
+
+async fn send_with(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    token: Option<&str>,
+) -> (StatusCode, HeaderMap, Value, String) {
+    let mut request = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let mut request = request.body(Body::empty()).unwrap();
     request
         .extensions_mut()
         .insert(ConnectInfo(SocketAddr::from(([192, 0, 2, 10], 40_000))));
@@ -86,7 +137,7 @@ impl ReadinessCheck for FailingCheck {
 
 #[tokio::test]
 async fn healthz_is_ok_and_carries_a_request_id() {
-    let (status, headers, body, _) = send(&app(), Method::GET, "/healthz").await;
+    let (status, headers, body, _) = send(&app().await, Method::GET, "/healthz").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"status": "ok"}));
     assert!(!request_id(&headers).is_empty());
@@ -94,14 +145,16 @@ async fn healthz_is_ok_and_carries_a_request_id() {
 
 #[tokio::test]
 async fn readyz_is_ready_when_all_checks_pass() {
-    let (status, _, body, _) = send(&app(), Method::GET, "/readyz").await;
+    let (status, _, body, _) = send(&app().await, Method::GET, "/readyz").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"status": "ready"}));
 }
 
 #[tokio::test]
 async fn readyz_lists_failing_check_names_but_never_reasons() {
-    let app = app_with(&WebConfig::default(), vec![Arc::new(FailingCheck)]);
+    let app = app_with(&WebConfig::default(), vec![Arc::new(FailingCheck)])
+        .await
+        .app;
     let (status, headers, body, text) = send(&app, Method::GET, "/readyz").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["error"]["code"], "unavailable");
@@ -113,7 +166,7 @@ async fn readyz_lists_failing_check_names_but_never_reasons() {
 
 #[tokio::test]
 async fn unknown_route_returns_not_found_envelope_with_request_id() {
-    let (status, headers, body, _) = send(&app(), Method::GET, "/nope").await;
+    let (status, headers, body, _) = send(&app().await, Method::GET, "/nope").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(
         body,
@@ -127,7 +180,7 @@ async fn unknown_route_returns_not_found_envelope_with_request_id() {
 
 #[tokio::test]
 async fn wrong_method_returns_method_not_allowed_envelope() {
-    let (status, _, body, _) = send(&app(), Method::POST, "/healthz").await;
+    let (status, _, body, _) = send(&app().await, Method::POST, "/healthz").await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(body["error"]["code"], "method_not_allowed");
 }
@@ -138,12 +191,13 @@ async fn api_rate_limit_returns_rate_limited_envelope() {
         api_replenish: Duration::from_secs(60),
         api_burst: 2,
     };
-    let app = app_with(&config, Vec::new());
+    let TestApp { app, token, _dir } = app_with(&config, Vec::new()).await;
+    let token = Some(token.as_str());
     for _ in 0..2 {
-        let (status, _, _, _) = send(&app, Method::GET, "/api/v1/anything").await;
+        let (status, _, _, _) = send_with(&app, Method::GET, "/api/v1/anything", token).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
-    let (status, headers, body, _) = send(&app, Method::GET, "/api/v1/anything").await;
+    let (status, headers, body, _) = send_with(&app, Method::GET, "/api/v1/anything", token).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(body["error"]["code"], "rate_limited");
     assert!(body["error"]["details"]["retry_after_s"].is_u64());
@@ -157,7 +211,7 @@ async fn probes_are_not_rate_limited() {
         api_replenish: Duration::from_secs(60),
         api_burst: 1,
     };
-    let app = app_with(&config, Vec::new());
+    let app = app_with(&config, Vec::new()).await.app;
     for _ in 0..5 {
         let (status, _, _, _) = send(&app, Method::GET, "/healthz").await;
         assert_eq!(status, StatusCode::OK);
@@ -166,7 +220,7 @@ async fn probes_are_not_rate_limited() {
 
 #[tokio::test]
 async fn metrics_expose_http_counters_by_route_template() {
-    let app = app();
+    let app = app().await;
     send(&app, Method::GET, "/healthz").await;
     let (status, headers, _, text) = send(&app, Method::GET, "/metrics").await;
     assert_eq!(status, StatusCode::OK);
@@ -180,12 +234,16 @@ async fn metrics_expose_http_counters_by_route_template() {
     assert!(text.contains(r#"route="/healthz""#), "{text}");
 }
 
-#[test]
-fn zero_rate_limit_is_rejected() {
+#[tokio::test]
+async fn zero_rate_limit_is_rejected() {
     let config = WebConfig {
         api_replenish: Duration::from_secs(1),
         api_burst: 0,
     };
-    let result = router(WebState::new(metrics_handle(), Vec::new()), &config);
+    let (registry, _dir) = registry().await;
+    let result = router(
+        WebState::new(metrics_handle(), Vec::new(), registry),
+        &config,
+    );
     assert!(matches!(result, Err(BuildError::InvalidRateLimit)));
 }

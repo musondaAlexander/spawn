@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ApiTokenRevoked",
+  "description": "`spawn-orchestrator admin revoke-token --json`.",
+  "type": "object",
+  "properties": {
+    "token_id": {
+      "description": "The revoked token's id.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "token_id"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EnrollTokenCreated",
+  "description": "`POST /api/v1/enroll-tokens` response (201). The only response that ever\ncarries the token.",
+  "type": "object",
+  "properties": {
+    "expires_at": {
+      "description": "Expiry.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "prefilled": {
+      "description": "Whether the node will be active as soon as it enrols.",
+      "type": "boolean"
+    },
+    "token": {
+      "description": "The one-time token for `spawn-agent --enroll`. Shown once.",
+      "type": "string"
+    },
+    "token_id": {
+      "description": "Token id (for audit).",
+      "type": "string"
+    }
+  },
+  "required": [
+    "token_id",
+    "token",
+    "expires_at",
+    "prefilled"
+  ]
+}

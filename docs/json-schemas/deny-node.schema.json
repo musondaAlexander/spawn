@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DenyNode",
+  "description": "`POST /api/v1/nodes/{id}/deny` request.",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "description": "Why (mandatory, audited).",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

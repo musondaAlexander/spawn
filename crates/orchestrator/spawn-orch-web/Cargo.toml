@@ -15,6 +15,7 @@ metrics-exporter-prometheus.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 spawn-api.workspace = true
+spawn-orch-registry.workspace = true
 thiserror.workspace = true
 tower.workspace = true
 tower-http.workspace = true
@@ -22,7 +23,12 @@ tower_governor.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+spawn-orch-audit.workspace = true
+spawn-orch-kernel.workspace = true
+sqlx.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

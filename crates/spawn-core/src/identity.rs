@@ -179,7 +179,7 @@ impl NodeIdentity {
 
     /// PKCS#8 DER of the secret key, for building TLS credentials inside this
     /// crate only (the secret never leaves `spawn-core`).
-    #[cfg(feature = "transport")]
+    #[cfg(feature = "tls")]
     pub(crate) fn pkcs8_der(&self) -> Option<Zeroizing<Vec<u8>>> {
         use ed25519_dalek::pkcs8::EncodePrivateKey as _;
         self.key

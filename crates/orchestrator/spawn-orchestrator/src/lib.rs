@@ -3,6 +3,9 @@
 //! concerns (flags, signals, serving). No behaviour of its own lives here:
 //! only adapters between module interfaces.
 
+pub mod admin;
+pub mod https;
+
 use std::{sync::Arc, time::Duration};
 
 use spawn_orch_kernel::{EventBus, Migrator, Timestamp};

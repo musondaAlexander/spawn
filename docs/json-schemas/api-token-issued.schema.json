@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ApiTokenIssued",
+  "description": "`spawn-orchestrator admin create-token --json`. The only output that\never carries the token.",
+  "type": "object",
+  "properties": {
+    "expires_at": {
+      "description": "Expiry; `null` means never.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
+    "role": {
+      "description": "The user's role.",
+      "type": "string"
+    },
+    "scopes": {
+      "description": "Scopes granted.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "token": {
+      "description": "The bearer token (`st_…`). Shown once.",
+      "type": "string"
+    },
+    "token_id": {
+      "description": "Token id (for revocation and audit).",
+      "type": "string"
+    },
+    "user": {
+      "description": "User name.",
+      "type": "string"
+    },
+    "user_id": {
+      "description": "User id.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "token_id",
+    "token",
+    "user_id",
+    "user",
+    "role",
+    "scopes"
+  ]
+}

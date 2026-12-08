@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Node",
+  "description": "A node (response of approve).",
+  "type": "object",
+  "properties": {
+    "agent_ver": {
+      "description": "Agent version.",
+      "type": "string"
+    },
+    "alias": {
+      "description": "Alias.",
+      "type": "string"
+    },
+    "approved_at": {
+      "description": "Approval time.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
+    "arch": {
+      "description": "Architecture.",
+      "type": "string"
+    },
+    "created_at": {
+      "description": "Enrolment time.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "device_type": {
+      "description": "Device type.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "display_name": {
+      "description": "Display name.",
+      "type": "string"
+    },
+    "fingerprint": {
+      "description": "Key fingerprint.",
+      "type": "string"
+    },
+    "hostname": {
+      "description": "Host name.",
+      "type": "string"
+    },
+    "identity_flag": {
+      "description": "The hardware fingerprint changed since enrolment: verify identity.",
+      "type": "boolean"
+    },
+    "last_seen": {
+      "description": "Last heartbeat.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
+    "node_id": {
+      "description": "Node id.",
+      "type": "string"
+    },
+    "os": {
+      "description": "OS.",
+      "type": "string"
+    },
+    "owner": {
+      "description": "Owner.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "purpose": {
+      "description": "Purpose.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "role": {
+      "description": "Role.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "site_id": {
+      "description": "Site id.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "description": "`pending`, `active` or `revoked`.",
+      "type": "string"
+    },
+    "tags": {
+      "description": "Tags, including `os` and `arch`.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "node_id",
+    "display_name",
+    "alias",
+    "hostname",
+    "os",
+    "arch",
+    "agent_ver",
+    "status",
+    "fingerprint",
+    "identity_flag",
+    "created_at",
+    "tags"
+  ]
+}

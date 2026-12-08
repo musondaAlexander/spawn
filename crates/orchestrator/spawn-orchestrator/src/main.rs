@@ -12,19 +12,20 @@ use std::{
 };
 
 use anyhow::Context;
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use metrics_exporter_prometheus::PrometheusBuilder;
 use spawn_core::{
     identity::NodeIdentity,
     telemetry::{self, LogFormat},
 };
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
-use spawn_orch_registry::Registry;
+use spawn_orch_registry::{Registry, Role, Scope};
 use spawn_orch_relay::{Relay, RelayConfig};
 use spawn_orch_web::{ReadinessCheck, WebConfig, WebState};
 use spawn_orchestrator::{
-    RegistryDirectory, SEEN_FLUSH_INTERVAL, disconnect_revoked, flush_seen, keep_seen_fresh,
-    migrations,
+    RegistryDirectory, SEEN_FLUSH_INTERVAL,
+    admin::{self, AdminAction},
+    disconnect_revoked, flush_seen, https, keep_seen_fresh, migrations,
 };
 use tokio::sync::watch;
 
@@ -39,9 +40,10 @@ const DB_PING_TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Debug, Parser)]
 #[command(name = "spawn-orchestrator", version)]
 struct Args {
-    /// Address for the HTTP API and probes. Plain HTTP until API TLS lands
-    /// (S3): keep it on loopback or behind a TLS-terminating proxy.
-    #[arg(long, env = "SPAWN_LISTEN", default_value = "127.0.0.1:8080")]
+    /// Address for the HTTPS API and probes (TLS 1.3 with the orchestrator
+    /// key; the CLI pins its fingerprint). Use 0.0.0.0:8443 to let
+    /// technicians reach it from their workstations.
+    #[arg(long, env = "SPAWN_LISTEN", default_value = "127.0.0.1:8443")]
     listen: SocketAddr,
 
     /// UDP address for node QUIC connections (mutually authenticated TLS 1.3).
@@ -49,8 +51,73 @@ struct Args {
     quic_listen: SocketAddr,
 
     /// Directory for the orchestrator key and the database (`spawn.db`).
-    #[arg(long, env = "SPAWN_DATA_DIR", default_value = "data")]
+    #[arg(long, env = "SPAWN_DATA_DIR", default_value = "data", global = true)]
     data_dir: PathBuf,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Local administration on the orchestrator host (no API token needed;
+    /// every action is audited as `system`).
+    Admin {
+        /// Emit machine-readable JSON (see docs/json-schemas).
+        #[arg(long, global = true)]
+        json: bool,
+
+        #[command(subcommand)]
+        action: AdminCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AdminCommand {
+    /// Issue an API token for a user (created if new). Printed once.
+    CreateToken {
+        /// User name.
+        #[arg(long)]
+        user: String,
+        /// Role: admin, technician or viewer.
+        #[arg(long)]
+        role: Role,
+        /// Scope to grant (repeatable). Default: the role's defaults, which
+        /// never include node:approve or node:revoke.
+        #[arg(long = "scope")]
+        scopes: Vec<Scope>,
+        /// Lifetime, e.g. 90d, 12h or `never`.
+        #[arg(long, default_value = "90d", value_parser = parse_ttl)]
+        ttl: Ttl,
+    },
+    /// Revoke an API token by its id (`t_…`).
+    RevokeToken {
+        /// Token id.
+        token_id: String,
+        /// Why (mandatory, audited).
+        #[arg(long)]
+        reason: String,
+    },
+    /// Add a site to the managed list.
+    AddSite {
+        /// Site id (a-z, 0-9 and '-').
+        site_id: String,
+        /// Display name.
+        name: String,
+    },
+}
+
+/// A token lifetime: a duration, or never.
+#[derive(Debug, Clone, Copy)]
+struct Ttl(Option<Duration>);
+
+fn parse_ttl(text: &str) -> Result<Ttl, String> {
+    if text == "never" {
+        return Ok(Ttl(None));
+    }
+    spawn_core::time::parse_duration(text)
+        .map(|ttl| Ttl(Some(ttl)))
+        .map_err(|err| err.to_string())
 }
 
 /// `/readyz` check: the relay is accepting node connections.
@@ -107,8 +174,76 @@ async fn watch_database(db: Db, reachable: Arc<AtomicBool>) {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let args = Args::parse();
+async fn main() -> anyhow::Result<std::process::ExitCode> {
+    let mut args = Args::parse();
+    if let Some(Command::Admin { json, action }) = args.command.take() {
+        return Ok(run_admin(&args.data_dir, json, action).await);
+    }
+    serve(args).await?;
+    Ok(std::process::ExitCode::SUCCESS)
+}
+
+/// Runs one `admin` subcommand against the store in `data_dir`.
+async fn run_admin(
+    data_dir: &std::path::Path,
+    json: bool,
+    command: AdminCommand,
+) -> std::process::ExitCode {
+    let action = match command {
+        AdminCommand::CreateToken {
+            user,
+            role,
+            scopes,
+            ttl,
+        } => AdminAction::CreateToken {
+            user,
+            role,
+            scopes,
+            ttl: ttl.0,
+        },
+        AdminCommand::RevokeToken { token_id, reason } => {
+            AdminAction::RevokeToken { token_id, reason }
+        }
+        AdminCommand::AddSite { site_id, name } => AdminAction::AddSite { site_id, name },
+    };
+    let result = async {
+        let db = Db::open(&data_dir.join("spawn.db"))
+            .await
+            .map_err(|err| format!("cannot open the database: {err}"))?;
+        db.migrate(migrations())
+            .await
+            .map_err(|err| format!("cannot migrate the database: {err}"))?;
+        let registry = Registry::new(db.clone(), Arc::new(SystemClock), EventBus::new());
+        let outcome = admin::run(&registry, action).await;
+        db.close().await;
+        Ok::<_, String>(outcome)
+    }
+    .await;
+
+    let error = match result {
+        Ok(Ok(output)) => {
+            if json {
+                println!("{}", output.json);
+            } else {
+                println!("{}", output.text);
+            }
+            return std::process::ExitCode::SUCCESS;
+        }
+        Ok(Err(err)) => err,
+        Err(message) => spawn_api::ApiError::new(spawn_api::ErrorCode::Internal, message),
+    };
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&error).unwrap_or_else(|_| "{}".to_owned())
+        );
+    } else {
+        eprintln!("spawn-orchestrator: {}", error.error.message);
+    }
+    error.code().exit_code().into()
+}
+
+async fn serve(args: Args) -> anyhow::Result<()> {
     telemetry::init(
         "spawn-orchestrator",
         env!("CARGO_PKG_VERSION"),
@@ -162,8 +297,10 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(DatabaseReachable(db_reachable)),
         Arc::new(RelayAccepting(relay.accepting())),
     ];
-    let (app, upkeep) =
-        spawn_orch_web::router(WebState::new(metrics_handle, checks), &WebConfig::default())?;
+    let (app, upkeep) = spawn_orch_web::router(
+        WebState::new(metrics_handle, checks, registry.clone()),
+        &WebConfig::default(),
+    )?;
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(UPKEEP_INTERVAL);
         loop {
@@ -179,18 +316,12 @@ async fn main() -> anyhow::Result<()> {
 
     let relay_task = tokio::spawn(relay.run(wait(stopped.clone())));
 
-    let listener = tokio::net::TcpListener::bind(args.listen)
+    let tcp = tokio::net::TcpListener::bind(args.listen)
         .await
         .with_context(|| format!("binding {}", args.listen))?;
-    tracing::info!(listen = %args.listen, "HTTP API listening");
-    let mut http_task = tokio::spawn(
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(wait(stopped))
-        .into_future(),
-    );
+    let tls = spawn_core::tls::https_server_config(&identity).context("configuring HTTPS")?;
+    tracing::info!(listen = %args.listen, %fingerprint, "HTTPS API listening");
+    let mut http_task = tokio::spawn(https::serve(tcp, tls, app, wait(stopped)));
 
     tokio::select! {
         () = shutdown_signal() => {}

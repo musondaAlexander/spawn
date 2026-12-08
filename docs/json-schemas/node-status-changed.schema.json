@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NodeStatusChanged",
+  "description": "Response of a lifecycle change without a node body (deny).",
+  "type": "object",
+  "properties": {
+    "node_id": {
+      "description": "Node id.",
+      "type": "string"
+    },
+    "status": {
+      "description": "The new status.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "node_id",
+    "status"
+  ]
+}

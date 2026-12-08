@@ -1,12 +1,15 @@
-//! QUIC/TLS configuration shared by the agent and the relay (feature `transport`).
-//! HUMAN-EYES PATH (AGENT.md §3.3): this is the node authentication boundary.
+//! TLS configuration (feature `tls`): the HTTPS API and the CLI, and with
+//! feature `transport` the node QUIC connection between agent and relay.
+//! HUMAN-EYES PATH (AGENT.md §3.3): this is the authentication boundary.
 //!
 //! Both ends present self-signed certificates that merely wrap their ed25519
 //! identity keys. Trust never comes from a CA or from certificate fields; it
 //! comes from the **public key**:
 //! - the agent pins the orchestrator's key fingerprint (set at install time);
 //! - the relay accepts any well-formed ed25519 client certificate, and the
-//!   registry (S3) decides whether that key belongs to an enrolled node.
+//!   registry decides whether that key belongs to an enrolled node;
+//! - the CLI pins the same orchestrator key for the HTTPS API, where callers
+//!   authenticate with bearer tokens instead of client certificates.
 //!
 //! Possession of the private key is proven by the TLS 1.3 `CertificateVerify`
 //! signature, which rustls checks against the same SPKI we extract here (both
@@ -14,13 +17,18 @@
 
 use std::{sync::Arc, time::Duration};
 
+#[cfg(feature = "transport")]
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use rustls::{
-    CertificateError, DigitallySignedStruct, DistinguishedName, Error as TlsProtoError,
-    PeerIncompatible, SignatureScheme,
+    CertificateError, DigitallySignedStruct, Error as TlsProtoError, PeerIncompatible,
+    SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     crypto::{CryptoProvider, WebPkiSupportedAlgorithms, verify_tls13_signature},
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
+};
+#[cfg(feature = "transport")]
+use rustls::{
+    DistinguishedName,
     server::danger::{ClientCertVerified, ClientCertVerifier},
 };
 use spawn_proto::PublicKeyBytes;
@@ -31,6 +39,8 @@ use crate::identity::{Fingerprint, NodeIdentity};
 pub const SERVER_NAME: &str = "spawn-orchestrator";
 /// ALPN protocol identifier for protocol v1.
 pub const ALPN: &[u8] = b"spawn/1";
+/// ALPN protocol identifier for the HTTPS API.
+pub const HTTPS_ALPN: &[u8] = b"http/1.1";
 /// Client-side QUIC keep-alive, so NAT bindings stay open between heartbeats.
 pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// A connection with no traffic for this long is considered dead.
@@ -79,6 +89,7 @@ pub fn public_key_of(cert: &CertificateDer<'_>) -> Option<PublicKeyBytes> {
 }
 
 /// The authenticated public key of a connection's peer.
+#[cfg(feature = "transport")]
 #[must_use]
 pub fn peer_public_key(connection: &quinn::Connection) -> Option<PublicKeyBytes> {
     let identity = connection.peer_identity()?;
@@ -102,10 +113,51 @@ fn credentials(
     Ok((cert.der().clone(), PrivateKeyDer::Pkcs8(key_der)))
 }
 
+/// HTTPS server configuration for the orchestrator API: TLS 1.3 only, the
+/// orchestrator's own key, no client certificates (callers use bearer
+/// tokens).
+///
+/// # Errors
+/// [`TlsError`] if the certificate or configuration cannot be built.
+pub fn https_server_config(identity: &NodeIdentity) -> Result<rustls::ServerConfig, TlsError> {
+    let (cert, key) = credentials(identity)?;
+    let mut tls = rustls::ServerConfig::builder_with_provider(provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(config_err)?
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key)
+        .map_err(config_err)?;
+    tls.alpn_protocols = vec![HTTPS_ALPN.to_vec()];
+    Ok(tls)
+}
+
+/// HTTPS client configuration for the CLI: TLS 1.3 only, and the server must
+/// prove possession of the pinned orchestrator key. Host names and CAs play
+/// no part, so the API can be reached by IP address or any name.
+///
+/// # Errors
+/// [`TlsError`] if the configuration cannot be built.
+pub fn https_client_config(orchestrator: Fingerprint) -> Result<rustls::ClientConfig, TlsError> {
+    let provider = provider();
+    let verifier = Arc::new(PinnedServer {
+        pinned: orchestrator,
+        algorithms: provider.signature_verification_algorithms,
+    });
+    let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(config_err)?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![HTTPS_ALPN.to_vec()];
+    Ok(tls)
+}
+
 /// QUIC server configuration for the orchestrator relay.
 ///
 /// # Errors
 /// [`TlsError`] if the certificate or configuration cannot be built.
+#[cfg(feature = "transport")]
 pub fn server_config(identity: &NodeIdentity) -> Result<quinn::ServerConfig, TlsError> {
     let provider = provider();
     let verifier = Arc::new(AnyEd25519Client {
@@ -132,6 +184,7 @@ pub fn server_config(identity: &NodeIdentity) -> Result<quinn::ServerConfig, Tls
 ///
 /// # Errors
 /// [`TlsError`] if the certificate or configuration cannot be built.
+#[cfg(feature = "transport")]
 pub fn client_config(
     identity: &NodeIdentity,
     orchestrator: Fingerprint,
@@ -218,11 +271,13 @@ impl ServerCertVerifier for PinnedServer {
 
 /// Relay side: any well-formed ed25519 client certificate; the registry
 /// authorises the key after the handshake.
+#[cfg(feature = "transport")]
 #[derive(Debug)]
 struct AnyEd25519Client {
     algorithms: WebPkiSupportedAlgorithms,
 }
 
+#[cfg(feature = "transport")]
 impl ClientCertVerifier for AnyEd25519Client {
     fn root_hint_subjects(&self) -> &[DistinguishedName] {
         &[]
@@ -283,10 +338,20 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "transport")]
     #[test]
     fn configs_build() {
         let id = NodeIdentity::generate().unwrap();
         server_config(&id).unwrap();
         client_config(&id, id.fingerprint()).unwrap();
+    }
+
+    #[test]
+    fn https_configs_are_tls13_only() {
+        let id = NodeIdentity::generate().unwrap();
+        let server = https_server_config(&id).unwrap();
+        let client = https_client_config(id.fingerprint()).unwrap();
+        assert_eq!(server.alpn_protocols, vec![HTTPS_ALPN.to_vec()]);
+        assert_eq!(client.alpn_protocols, vec![HTTPS_ALPN.to_vec()]);
     }
 }

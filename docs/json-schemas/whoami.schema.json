@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WhoAmI",
+  "description": "`GET /api/v1/whoami`: the caller behind the bearer token.",
+  "type": "object",
+  "properties": {
+    "expires_at": {
+      "description": "When the token expires, if it does.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
+    "role": {
+      "description": "Current role: `admin`, `technician` or `viewer`.",
+      "type": "string"
+    },
+    "scopes": {
+      "description": "Effective scopes: the token's scopes that the role still allows.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "token_id": {
+      "description": "The token used for this request.",
+      "type": "string"
+    },
+    "user": {
+      "description": "User name.",
+      "type": "string"
+    },
+    "user_id": {
+      "description": "User id (the audit actor).",
+      "type": "string"
+    }
+  },
+  "required": [
+    "user_id",
+    "user",
+    "role",
+    "scopes",
+    "token_id"
+  ]
+}

@@ -14,8 +14,20 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+reqwest.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 spawn-api.workspace = true
+spawn-core = { workspace = true, features = ["tls"] }
+
+[dev-dependencies]
+metrics-exporter-prometheus.workspace = true
+spawn-orch-kernel.workspace = true
+spawn-orch-registry.workspace = true
+spawn-orch-web.workspace = true
+spawn-orchestrator.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
 
 [lints]
 workspace = true

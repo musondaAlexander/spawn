@@ -2,9 +2,12 @@
 //!
 //! - [`telemetry`]: structured logging setup used by every binary.
 //! - [`identity`]: the node's ed25519 keypair and its owner-only key file.
-//! - `tls` (feature `transport`): QUIC/TLS configs with public-key pinning.
+//! - [`time`]: human durations (`90d`) and UTC timestamps.
+//! - `tls` (feature `tls`): HTTPS configs with public-key pinning; with
+//!   feature `transport`, also the node QUIC configs.
 
 pub mod identity;
 pub mod telemetry;
-#[cfg(feature = "transport")]
+pub mod time;
+#[cfg(feature = "tls")]
 pub mod tls;

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PendingNodes",
+  "description": "`GET /api/v1/nodes/pending` response, oldest first.",
+  "type": "object",
+  "properties": {
+    "nodes": {
+      "description": "The pending nodes.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PendingNode"
+      }
+    }
+  },
+  "required": [
+    "nodes"
+  ],
+  "$defs": {
+    "PendingNode": {
+      "description": "A node waiting for approval.",
+      "type": "object",
+      "properties": {
+        "agent_ver": {
+          "description": "Agent version.",
+          "type": "string"
+        },
+        "arch": {
+          "description": "Architecture.",
+          "type": "string"
+        },
+        "enrolled_at": {
+          "description": "When it enrolled.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "fingerprint": {
+          "description": "Key fingerprint `SHA256:<hex>`: compare with what the agent printed.",
+          "type": "string"
+        },
+        "hostname": {
+          "description": "Host name the agent reported.",
+          "type": "string"
+        },
+        "last_seen": {
+          "description": "Last connection attempt.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "node_id": {
+          "description": "Node id.",
+          "type": "string"
+        },
+        "os": {
+          "description": "OS.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "hostname",
+        "fingerprint",
+        "os",
+        "arch",
+        "agent_ver",
+        "enrolled_at"
+      ]
+    }
+  }
+}

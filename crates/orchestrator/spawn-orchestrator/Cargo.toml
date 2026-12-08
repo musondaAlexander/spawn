@@ -21,13 +21,17 @@ axum.workspace = true
 clap.workspace = true
 metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
-spawn-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+spawn-api.workspace = true
+spawn-core = { workspace = true, features = ["tls"] }
 spawn-orch-audit.workspace = true
 spawn-orch-kernel.workspace = true
 spawn-orch-registry.workspace = true
 spawn-orch-relay.workspace = true
 spawn-orch-web.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+tokio-rustls.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

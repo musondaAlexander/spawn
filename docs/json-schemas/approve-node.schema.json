@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ApproveNode",
+  "description": "`POST /api/v1/nodes/{id}/approve` request.",
+  "type": "object",
+  "properties": {
+    "alias": {
+      "description": "Alias; derived from the display name if absent.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "device_type": {
+      "description": "Device type from the managed list.",
+      "type": "string",
+      "default": ""
+    },
+    "display_name": {
+      "description": "Display name.",
+      "type": "string",
+      "default": ""
+    },
+    "owner": {
+      "description": "Owner (person).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "purpose": {
+      "description": "Purpose from the managed list.",
+      "type": "string",
+      "default": ""
+    },
+    "reason": {
+      "description": "Why (mandatory, audited).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "role": {
+      "description": "Role.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "site_id": {
+      "description": "Site id from the managed list.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "tags": {
+      "description": "Free tags; replace any set earlier (`os` and `arch` are kept).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false
+}

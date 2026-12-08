@@ -6,6 +6,7 @@
 
 pub mod error;
 pub mod exit;
+pub mod node;
 pub mod probe;
 
 pub use error::{ApiError, ErrorBody, ErrorCode};
@@ -20,5 +21,43 @@ pub fn json_schemas() -> Vec<(&'static str, schemars::Schema)> {
     vec![
         ("error.schema.json", schemars::schema_for!(ApiError)),
         ("probe.schema.json", schemars::schema_for!(ProbeResponse)),
+        ("whoami.schema.json", schemars::schema_for!(node::WhoAmI)),
+        (
+            "create-enroll-token.schema.json",
+            schemars::schema_for!(node::CreateEnrollToken),
+        ),
+        (
+            "enroll-token-created.schema.json",
+            schemars::schema_for!(node::EnrollTokenCreated),
+        ),
+        (
+            "pending-nodes.schema.json",
+            schemars::schema_for!(node::PendingNodes),
+        ),
+        (
+            "approve-node.schema.json",
+            schemars::schema_for!(node::ApproveNode),
+        ),
+        (
+            "deny-node.schema.json",
+            schemars::schema_for!(node::DenyNode),
+        ),
+        ("node.schema.json", schemars::schema_for!(node::Node)),
+        (
+            "node-status-changed.schema.json",
+            schemars::schema_for!(node::NodeStatusChanged),
+        ),
+        (
+            "api-token-issued.schema.json",
+            schemars::schema_for!(node::ApiTokenIssued),
+        ),
+        (
+            "api-token-revoked.schema.json",
+            schemars::schema_for!(node::ApiTokenRevoked),
+        ),
+        (
+            "site-added.schema.json",
+            schemars::schema_for!(node::SiteAdded),
+        ),
     ]
 }

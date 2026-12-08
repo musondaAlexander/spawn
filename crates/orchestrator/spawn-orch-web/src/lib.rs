@@ -4,15 +4,22 @@
 //! Every error leaving this router uses the `spawn-api` envelope, including
 //! unknown routes, wrong methods, rate limiting and handler panics.
 
+mod api;
 mod error;
 mod probes;
 mod telemetry;
 
 use std::{sync::Arc, time::Duration};
 
-use axum::{Router, body::Body, middleware, routing::get};
+use axum::{
+    Router,
+    body::Body,
+    middleware,
+    routing::{get, post},
+};
 use metrics_exporter_prometheus::PrometheusHandle;
 use spawn_api::{ApiError, ErrorCode};
+use spawn_orch_registry::Registry;
 use tower::ServiceBuilder;
 use tower_governor::{GovernorError, GovernorLayer, governor::GovernorConfigBuilder};
 use tower_http::{
@@ -55,15 +62,22 @@ pub enum BuildError {
 pub struct WebState {
     metrics: PrometheusHandle,
     readiness: Arc<[Arc<dyn ReadinessCheck>]>,
+    registry: Registry,
 }
 
 impl WebState {
-    /// Creates state from the Prometheus handle and the readiness checks to run.
+    /// Creates state from the Prometheus handle, the readiness checks to run,
+    /// and the registry that authenticates and authorises API calls.
     #[must_use]
-    pub fn new(metrics: PrometheusHandle, readiness: Vec<Arc<dyn ReadinessCheck>>) -> Self {
+    pub fn new(
+        metrics: PrometheusHandle,
+        readiness: Vec<Arc<dyn ReadinessCheck>>,
+        registry: Registry,
+    ) -> Self {
         Self {
             metrics,
             readiness: readiness.into(),
+            registry,
         }
     }
 }
@@ -113,10 +127,22 @@ pub fn router(state: WebState, config: &WebConfig) -> Result<(Router, Upkeep), B
         ],
     };
 
-    // Versioned API surface. Routes arrive with their modules (S3+).
+    // Versioned API surface. Layers run outermost-last: authentication
+    // comes first, before routing and before the rate limit, so every
+    // request (even to an unknown route) without a valid token gets 401.
     let api_v1 = Router::new()
+        .route("/whoami", get(api::whoami))
+        .route("/nodes/pending", get(api::pending_nodes))
+        .route("/enroll-tokens", post(api::create_enroll_token))
+        .route("/nodes/{id}/approve", post(api::approve_node))
+        .route("/nodes/{id}/deny", post(api::deny_node))
         .fallback(error::not_found)
-        .layer(GovernorLayer::<_, _, Body>::new(governor).error_handler(rate_limit_error));
+        .method_not_allowed_fallback(error::method_not_allowed)
+        .layer(GovernorLayer::<_, _, Body>::new(governor).error_handler(rate_limit_error))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            api::authenticate,
+        ));
 
     let router = Router::new()
         .route("/healthz", get(probes::healthz))
