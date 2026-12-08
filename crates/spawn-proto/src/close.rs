@@ -15,6 +15,12 @@ pub const REVOKED: u32 = 4;
 pub const SHUTDOWN: u32 = 5;
 /// A newer connection from the same node replaced this one.
 pub const SUPERSEDED: u32 = 6;
+/// Enrolment refused: the token is unknown, expired or used, or the key
+/// already belongs to a node. The agent must not retry with the same token.
+pub const ENROLL_REFUSED: u32 = 7;
+/// The orchestrator cannot serve the node right now (storage error, or too
+/// many enrolment attempts from this address); retry with backoff.
+pub const UNAVAILABLE: u32 = 8;
 
 #[cfg(test)]
 mod tests {
@@ -29,8 +35,10 @@ mod tests {
                 super::REVOKED,
                 super::SHUTDOWN,
                 super::SUPERSEDED,
+                super::ENROLL_REFUSED,
+                super::UNAVAILABLE,
             ],
-            [0, 1, 2, 3, 4, 5, 6]
+            [0, 1, 2, 3, 4, 5, 6, 7, 8]
         );
     }
 }

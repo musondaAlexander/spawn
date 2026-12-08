@@ -16,6 +16,18 @@ pub enum Os {
 }
 
 impl Os {
+    /// Lower-case name (`windows`, `linux`, `macos`, `other`), as stored
+    /// by the registry and used for the automatic `os` tag.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Windows => "windows",
+            Self::Linux => "linux",
+            Self::Macos => "macos",
+            Self::Other => "other",
+        }
+    }
+
     /// The OS this binary was built for.
     #[must_use]
     pub fn current() -> Self {
@@ -42,6 +54,18 @@ pub enum Arch {
 }
 
 impl Arch {
+    /// Lower-case name (`x86_64`, `aarch64`, `arm`, `other`), as stored by
+    /// the registry and used for the automatic `arch` tag.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Aarch64 => "aarch64",
+            Self::Arm => "arm",
+            Self::Other => "other",
+        }
+    }
+
     /// The architecture this binary was built for.
     #[must_use]
     pub fn current() -> Self {

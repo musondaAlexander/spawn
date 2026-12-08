@@ -14,6 +14,7 @@ pub mod close;
 mod framing;
 mod ids;
 mod messages;
+mod token;
 mod types;
 mod version;
 
@@ -21,5 +22,6 @@ pub use bytes::{Digest, FixedBytes, PublicKeyBytes, SignatureBytes};
 pub use framing::{FrameError, MAX_FRAME_LEN, decode, encode, read_frame, write_frame};
 pub use ids::{JobId, NodeId, RequestId};
 pub use messages::{NodeToServer, ServerToNode};
+pub use token::EnrollToken;
 pub use types::{Arch, HealthSummary, Os, OutputStream, Shell};
 pub use version::{MIN_PROTO_VER, PROTO_VER, UnsupportedVersion, negotiate};

@@ -19,8 +19,8 @@
 use std::{collections::BTreeMap, fmt::Write as _, path::PathBuf};
 
 use spawn_proto::{
-    Arch, FixedBytes, HealthSummary, JobId, MIN_PROTO_VER, NodeId, NodeToServer, Os, OutputStream,
-    PROTO_VER, RequestId, ServerToNode, Shell, decode, negotiate,
+    Arch, EnrollToken, FixedBytes, HealthSummary, JobId, MIN_PROTO_VER, NodeId, NodeToServer, Os,
+    OutputStream, PROTO_VER, RequestId, ServerToNode, Shell, decode, negotiate,
 };
 
 #[derive(Debug, PartialEq)]
@@ -154,6 +154,27 @@ fn examples() -> Vec<(&'static str, Msg)> {
                 url: "https://spawn.example/dl/spawn-agent-0.2.0".into(),
                 sha256: FixedBytes([0xE2; 32]),
                 sig: FixedBytes([0x77; 64]),
+            }),
+        ),
+        // S3 (appended; protocol v1 stays open until the first release).
+        (
+            "n2s.enroll",
+            Msg::Up(NodeToServer::Enroll {
+                proto_ver: 1,
+                token: EnrollToken::new(format!("se_{}", "0123456789abcdef".repeat(4))),
+                agent_ver: "0.1.0".into(),
+                os: Os::Linux,
+                arch: Arch::Aarch64,
+                hw_fp: FixedBytes([0xB2; 32]),
+                hostname: "build-01".into(),
+            }),
+        ),
+        (
+            "s2n.enrolled",
+            Msg::Down(ServerToNode::Enrolled {
+                node_id: NodeId::from("n_7f3a9c21"),
+                display_name: "build-01".into(),
+                pending: true,
             }),
         ),
     ]

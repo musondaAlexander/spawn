@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     bytes::{Digest, PublicKeyBytes, SignatureBytes},
     ids::{JobId, NodeId, RequestId},
+    token::EnrollToken,
     types::{Arch, HealthSummary, Os, OutputStream, Shell},
 };
 
@@ -69,6 +70,24 @@ pub enum NodeToServer {
         new_pub: PublicKeyBytes,
         /// Signature over `new_pub` by the current key.
         sig_by_old: SignatureBytes,
+    },
+    /// First message of an enrolment connection, instead of `Hello` (S3).
+    /// The node's public key is the one in its TLS client certificate.
+    Enroll {
+        /// Protocol version the agent speaks.
+        proto_ver: u16,
+        /// One-time enrolment token. Secret: never logged.
+        token: EnrollToken,
+        /// Agent build version.
+        agent_ver: String,
+        /// Operating system.
+        os: Os,
+        /// CPU architecture.
+        arch: Arch,
+        /// Hardware fingerprint (see `Hello`).
+        hw_fp: Digest,
+        /// The machine's host name, shown while the node is pending.
+        hostname: String,
     },
 }
 
@@ -153,5 +172,15 @@ pub enum ServerToNode {
         sha256: Digest,
         /// Release-key signature over `sha256`.
         sig: SignatureBytes,
+    },
+    /// Reply to `Enroll`: the node exists. The orchestrator then closes the
+    /// connection; the agent reconnects with `Hello`.
+    Enrolled {
+        /// The permanent node id.
+        node_id: NodeId,
+        /// Display name (the host name while pending).
+        display_name: String,
+        /// `true` if an admin must approve the node before it is admitted.
+        pending: bool,
     },
 }
