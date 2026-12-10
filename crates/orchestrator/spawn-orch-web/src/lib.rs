@@ -63,6 +63,7 @@ pub struct WebState {
     metrics: PrometheusHandle,
     readiness: Arc<[Arc<dyn ReadinessCheck>]>,
     registry: Registry,
+    join: Option<spawn_api::node::JoinInfo>,
 }
 
 impl WebState {
@@ -78,7 +79,16 @@ impl WebState {
             metrics,
             readiness: readiness.into(),
             registry,
+            join: None,
         }
+    }
+
+    /// Adds how nodes reach this orchestrator, returned with new enrolment
+    /// tokens so setup files and agent commands can be built from them.
+    #[must_use]
+    pub fn with_join(mut self, join: spawn_api::node::JoinInfo) -> Self {
+        self.join = Some(join);
+        self
     }
 }
 

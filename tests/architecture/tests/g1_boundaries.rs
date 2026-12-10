@@ -77,6 +77,9 @@ const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
         &[
             "spawn-core",
             "spawn-api",
+            // One control program: the server includes the client commands
+            // (user decision 2026-12-10). spawn-cli itself stays server-free.
+            "spawn-cli",
             "spawn-orch-kernel",
             "spawn-orch-audit",
             "spawn-orch-registry",

@@ -24,7 +24,10 @@ use std::sync::Arc;
 use spawn_orch_kernel::{Clock, DomainEvent, EventBus, Migrator, Timestamp, ids};
 use sqlx::SqliteConnection;
 
-pub use enrol::{Enrolled, Enrolment, IssuedEnrollToken, NewEnrollToken, Prefill};
+pub use enrol::{
+    Enrolled, Enrolment, IssuedEnrollToken, MAX_INSTALLER_USES, NewEnrollToken, NewInstallerToken,
+    Prefill,
+};
 pub use error::{AuthError, EnrollRefused, Refusal, RegistryError};
 pub use model::{InvalidTransition, NodeEvent, NodeStatus, Role, Scope, UnknownValue};
 pub use nodes::{Admitted, Approval, Connect, Node, PendingNode, fingerprint};

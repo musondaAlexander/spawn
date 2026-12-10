@@ -38,21 +38,25 @@ The orchestrator serves `/api/v1` and the probes (`/healthz`, `/readyz`, `/metri
 
 - Request bodies refuse unknown fields. Times are Unix seconds (UTC).
 - Enrolment tokens live 24 h unless `ttl_s` says otherwise (60 s to 30 days).
+- `max_uses` above 1 (at most 1000) makes an **installer token** for node setup files. It can never be pre-filled, so every node it enrols is pending until approved. It stops at `max_uses` enrolments or at expiry.
+- The response carries `join` (the addresses nodes should dial, and the key fingerprint), so clients can build agent commands and node setup files.
 - `reason` is mandatory for approve and deny, and is audited.
 - An invalid lifecycle change (for example, approving an active node) is `409 conflict`.
 - Errors use the envelope in [api-errors.md](api-errors.md).
 
 ## CLI
+The `spawn` command is part of Spawn Control. On the control machine it needs no setup: the installer writes the user's `client.conf` (`%APPDATA%\Spawn` or `~/.config/spawn`, readable only by that user) with the URL, fingerprint and an admin token. Elsewhere, set the environment; this wins over the file:
 ```sh
 export SPAWN_URL=https://10.0.0.5:8443
-export SPAWN_FINGERPRINT=SHA256:…   # from data/orchestrator.fingerprint
-export SPAWN_TOKEN=st_…             # from `spawn-orchestrator admin create-token`
+export SPAWN_FINGERPRINT=SHA256:…   # from orchestrator.fingerprint in the control data folder
+export SPAWN_TOKEN=st_…             # from `spawn admin create-token`
 spawn whoami
-spawn enroll-token --ttl 24h                       # generic: the node waits for approval
-spawn node pending                                 # compare fingerprints with the agent's
+spawn node-installer                               # node setup files (installer token, 30 days, 100 uses)
+spawn enroll-token --ttl 24h                       # one generic token: the node waits for approval
+spawn node pending                                 # compare fingerprints with the node's
 spawn node approve n_… --name "BUILD 01" --device-type server --purpose dev --reason "racked today"
 spawn node deny n_… --reason "unknown machine"
 ```
-The token is read only from the environment, so it never lands in shell history or the process list. Every command supports `--json`.
+The token is never accepted as a flag, so it stays out of shell history and the process list. Every command supports `--json`.
 
 Exit codes: 0 ok, 1 failed (including `unauthorized`, `forbidden`, `conflict` and an unreachable orchestrator or wrong key), 2 usage or `validation_failed`.

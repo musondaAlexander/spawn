@@ -4,6 +4,15 @@
   "description": "`POST /api/v1/enroll-tokens` request.",
   "type": "object",
   "properties": {
+    "max_uses": {
+      "description": "How many nodes the token may enrol (default 1). Above 1 it is an\ninstaller token for node setup files: never pre-filled, so every\nnode it enrols waits for approval. At most 1000.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    },
     "prefill": {
       "description": "Node details for a pre-filled token: the node is active as soon as it\nenrols, so this also needs the `node:approve` scope.",
       "anyOf": [

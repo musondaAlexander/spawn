@@ -1,0 +1,386 @@
+//! The control service itself: relay, registry, HTTPS API. Run in the
+//! foreground (`spawn serve`) or by the service manager (`spawn service`).
+
+use std::{
+    net::{SocketAddr, UdpSocket},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use anyhow::Context;
+use metrics_exporter_prometheus::PrometheusBuilder;
+use spawn_api::node::JoinInfo;
+use spawn_core::{conf::Conf, identity::NodeIdentity, paths};
+use spawn_orch_kernel::{Db, EventBus, SystemClock};
+use spawn_orch_registry::Registry;
+use spawn_orch_relay::{Relay, RelayConfig};
+use spawn_orch_web::{ReadinessCheck, WebConfig, WebState};
+use tokio::sync::watch;
+
+use crate::{
+    RegistryDirectory, SEEN_FLUSH_INTERVAL, disconnect_revoked, flush_seen, https, keep_seen_fresh,
+    migrations,
+};
+
+/// How often rate-limiter and metrics housekeeping runs.
+const UPKEEP_INTERVAL: Duration = Duration::from_secs(5);
+/// How often `/readyz` re-checks that the database answers.
+const DB_PING_INTERVAL: Duration = Duration::from_secs(5);
+/// How long a database ping may take before the check fails.
+const DB_PING_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The control service's settings file, in its data directory.
+pub const CONTROL_CONF: &str = "control.conf";
+/// Default HTTPS API address: this machine only.
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:8443";
+/// Default node (QUIC) address: all interfaces, so nodes can reach it.
+pub const DEFAULT_QUIC_LISTEN: &str = "0.0.0.0:4433";
+
+/// Resolved service settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServeConfig {
+    /// Key, database, settings and logs.
+    pub data_dir: PathBuf,
+    /// HTTPS API address.
+    pub listen: SocketAddr,
+    /// Node QUIC address.
+    pub quic_listen: SocketAddr,
+    /// Addresses nodes are told to dial (`host:port`).
+    pub advertise: Vec<String>,
+}
+
+impl ServeConfig {
+    /// Flags and environment first, then `control.conf` in the data
+    /// directory, then defaults. Advertised addresses are detected if unset.
+    ///
+    /// # Errors
+    /// If `control.conf` is malformed.
+    pub fn resolve(
+        data_dir: Option<PathBuf>,
+        listen: Option<SocketAddr>,
+        quic_listen: Option<SocketAddr>,
+        advertise: Vec<String>,
+    ) -> anyhow::Result<Self> {
+        let data_dir = data_dir.unwrap_or_else(paths::control_data_dir);
+        let conf = Conf::load(&data_dir.join(CONTROL_CONF))?.unwrap_or_default();
+        let address = |given: Option<SocketAddr>, key: &str, default: &str| -> anyhow::Result<_> {
+            match given {
+                Some(address) => Ok(address),
+                None => conf
+                    .get(key)
+                    .unwrap_or(default)
+                    .parse()
+                    .with_context(|| format!("{CONTROL_CONF}: invalid {key}")),
+            }
+        };
+        let listen = address(listen, "listen", DEFAULT_LISTEN)?;
+        let quic_listen = address(quic_listen, "quic_listen", DEFAULT_QUIC_LISTEN)?;
+        let mut advertise = if advertise.is_empty() {
+            conf.list("advertise")
+        } else {
+            advertise
+        };
+        if advertise.is_empty() {
+            advertise = detect_advertise(quic_listen);
+        }
+        Ok(Self {
+            data_dir,
+            listen,
+            quic_listen,
+            advertise,
+        })
+    }
+
+    /// The `https://` URL a CLI on this machine uses.
+    #[must_use]
+    pub fn local_url(&self) -> String {
+        let port = self.listen.port();
+        if self.listen.ip().is_unspecified() || self.listen.ip().is_loopback() {
+            format!("https://127.0.0.1:{port}")
+        } else {
+            format!("https://{}", self.listen)
+        }
+    }
+}
+
+/// Addresses nodes can probably reach this machine on: the address of the
+/// interface with the default route, then the host name.
+#[must_use]
+pub fn detect_advertise(quic_listen: SocketAddr) -> Vec<String> {
+    let port = quic_listen.port();
+    let mut out = Vec::new();
+    if !quic_listen.ip().is_unspecified() && !quic_listen.ip().is_loopback() {
+        out.push(quic_listen.to_string());
+    } else if let Some(ip) = UdpSocket::bind("0.0.0.0:0")
+        .and_then(|socket| {
+            // Connecting a UDP socket sends nothing; it only picks a route.
+            socket.connect("192.0.2.1:9")?;
+            socket.local_addr()
+        })
+        .ok()
+        .map(|addr| addr.ip())
+        .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+    {
+        out.push(format!("{ip}:{port}"));
+    }
+    let host = std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty());
+    if let Some(host) = host {
+        out.push(format!("{host}:{port}"));
+    }
+    if out.is_empty() {
+        out.push(format!("127.0.0.1:{port}"));
+    }
+    out
+}
+
+/// Loads (or creates) the control key and writes its public fingerprint
+/// next to it.
+///
+/// # Errors
+/// If the key cannot be loaded, created or the fingerprint written.
+pub fn load_identity(data_dir: &Path) -> anyhow::Result<(NodeIdentity, bool)> {
+    let key_file = data_dir.join("orchestrator.key");
+    let (identity, created) = NodeIdentity::load_or_create(&key_file)
+        .with_context(|| format!("loading the control key {}", key_file.display()))?;
+    std::fs::write(
+        data_dir.join("orchestrator.fingerprint"),
+        format!("{}\n", identity.fingerprint()),
+    )
+    .context("writing orchestrator.fingerprint")?;
+    Ok((identity, created))
+}
+
+/// `/readyz` check: the relay is accepting node connections.
+struct RelayAccepting(Arc<AtomicBool>);
+
+impl ReadinessCheck for RelayAccepting {
+    fn name(&self) -> &'static str {
+        "relay"
+    }
+
+    fn status(&self) -> Result<(), String> {
+        if self.0.load(Ordering::Relaxed) {
+            Ok(())
+        } else {
+            Err("relay is not accepting connections".into())
+        }
+    }
+}
+
+/// `/readyz` check: the database answered its last ping.
+struct DatabaseReachable(Arc<AtomicBool>);
+
+impl ReadinessCheck for DatabaseReachable {
+    fn name(&self) -> &'static str {
+        "database"
+    }
+
+    fn status(&self) -> Result<(), String> {
+        if self.0.load(Ordering::Relaxed) {
+            Ok(())
+        } else {
+            Err("database did not answer its last ping".into())
+        }
+    }
+}
+
+/// Pings the database every [`DB_PING_INTERVAL`] and records the result.
+async fn watch_database(db: Db, reachable: Arc<AtomicBool>) {
+    let mut tick = tokio::time::interval(DB_PING_INTERVAL);
+    loop {
+        tick.tick().await;
+        let ok = matches!(
+            tokio::time::timeout(DB_PING_TIMEOUT, db.ping()).await,
+            Ok(Ok(()))
+        );
+        if reachable.swap(ok, Ordering::Relaxed) != ok {
+            if ok {
+                tracing::info!("database reachable again");
+            } else {
+                tracing::error!("database ping failed");
+            }
+        }
+    }
+}
+
+/// Runs the control service until `shutdown` resolves.
+///
+/// # Errors
+/// If any part fails to start.
+pub async fn serve(
+    config: ServeConfig,
+    shutdown: impl Future<Output = ()> + Send,
+) -> anyhow::Result<()> {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let metrics_handle = recorder.handle();
+    metrics::set_global_recorder(recorder)
+        .map_err(|_| anyhow::anyhow!("a metrics recorder is already installed"))?;
+
+    std::fs::create_dir_all(&config.data_dir)
+        .with_context(|| format!("creating {}", config.data_dir.display()))?;
+    let (identity, created) = load_identity(&config.data_dir)?;
+    let fingerprint = identity.fingerprint();
+    tracing::info!(%fingerprint, created, "control identity loaded");
+
+    let db_path = config.data_dir.join("spawn.db");
+    let db = Db::open(&db_path).await?;
+    db.migrate(migrations())
+        .await
+        .context("migrating the database")?;
+    tracing::info!(path = %db_path.display(), "database ready");
+    let db_reachable = Arc::new(AtomicBool::new(true));
+    tokio::spawn(watch_database(db.clone(), Arc::clone(&db_reachable)));
+
+    let events = EventBus::new();
+    let registry = Registry::new(db.clone(), Arc::new(SystemClock), events.clone());
+    let directory = Arc::new(RegistryDirectory::new(registry.clone()));
+    let relay = Relay::bind(&identity, RelayConfig::new(config.quic_listen), directory)
+        .context("starting the node relay")?;
+    tracing::info!(listen = %relay.local_addr()?, advertise = ?config.advertise, "relay listening (QUIC)");
+    let sessions = relay.sessions();
+    let revocations = {
+        let (events, sessions) = (events.clone(), Arc::clone(&sessions));
+        tokio::spawn(async move { disconnect_revoked(&events, sessions).await })
+    };
+    let seen = tokio::spawn(keep_seen_fresh(
+        registry.clone(),
+        Arc::clone(&sessions),
+        SEEN_FLUSH_INTERVAL,
+    ));
+
+    let checks: Vec<Arc<dyn ReadinessCheck>> = vec![
+        Arc::new(DatabaseReachable(db_reachable)),
+        Arc::new(RelayAccepting(relay.accepting())),
+    ];
+    let state = WebState::new(metrics_handle, checks, registry.clone()).with_join(JoinInfo {
+        addresses: config.advertise.clone(),
+        fingerprint: fingerprint.to_string(),
+    });
+    let (app, upkeep) = spawn_orch_web::router(state, &WebConfig::default())?;
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(UPKEEP_INTERVAL);
+        loop {
+            tick.tick().await;
+            upkeep.run();
+        }
+    });
+
+    let (stop, stopped) = watch::channel(());
+    let wait = |mut rx: watch::Receiver<()>| async move {
+        let _ = rx.changed().await;
+    };
+
+    let relay_task = tokio::spawn(relay.run(wait(stopped.clone())));
+
+    let tcp = tokio::net::TcpListener::bind(config.listen)
+        .await
+        .with_context(|| format!("binding {}", config.listen))?;
+    let tls = spawn_core::tls::https_server_config(&identity).context("configuring HTTPS")?;
+    tracing::info!(listen = %config.listen, %fingerprint, "HTTPS API listening");
+    let mut http_task = tokio::spawn(https::serve(tcp, tls, app, wait(stopped)));
+
+    tokio::select! {
+        () = shutdown => {}
+        result = &mut http_task => {
+            tracing::error!(?result, "HTTP server stopped unexpectedly");
+        }
+    }
+    let _ = stop.send(());
+    let _ = tokio::join!(relay_task, http_task);
+    seen.abort();
+    revocations.abort();
+    flush_seen(&registry, &sessions).await;
+    db.close().await;
+    tracing::info!("control service stopped");
+    Ok(())
+}
+
+/// Resolves on Ctrl-C, or SIGTERM on Unix (systemd stop).
+pub async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(err) = tokio::signal::ctrl_c().await {
+            tracing::error!(%err, "cannot listen for Ctrl-C");
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(err) => {
+                tracing::error!(%err, "cannot listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
+    tracing::info!("shutdown signal received");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_come_from_flags_then_file_then_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let defaults = ServeConfig::resolve(Some(dir.path().into()), None, None, vec![]).unwrap();
+        assert_eq!(defaults.listen.to_string(), DEFAULT_LISTEN);
+        assert_eq!(defaults.quic_listen.to_string(), DEFAULT_QUIC_LISTEN);
+        assert!(!defaults.advertise.is_empty());
+        assert_eq!(defaults.local_url(), "https://127.0.0.1:8443");
+
+        std::fs::write(
+            dir.path().join(CONTROL_CONF),
+            "listen = 0.0.0.0:9443\nadvertise = 10.0.0.5:4433, ctl:4433\n",
+        )
+        .unwrap();
+        let file = ServeConfig::resolve(Some(dir.path().into()), None, None, vec![]).unwrap();
+        assert_eq!(file.listen.port(), 9443);
+        assert_eq!(file.advertise, vec!["10.0.0.5:4433", "ctl:4433"]);
+        assert_eq!(file.local_url(), "https://127.0.0.1:9443");
+
+        let flags = ServeConfig::resolve(
+            Some(dir.path().into()),
+            Some("127.0.0.1:1".parse().unwrap()),
+            None,
+            vec!["x:1".into()],
+        )
+        .unwrap();
+        assert_eq!(flags.listen.port(), 1);
+        assert_eq!(flags.advertise, vec!["x:1"]);
+    }
+
+    #[test]
+    fn detected_addresses_carry_the_node_port() {
+        let found = detect_advertise("0.0.0.0:4433".parse().unwrap());
+        assert!(found.iter().all(|address| address.ends_with(":4433")));
+    }
+
+    /// Every module's migrations apply together to a fresh store, twice
+    /// (versions are unique across modules and re-running is a no-op).
+    #[tokio::test]
+    async fn all_module_migrations_apply_to_a_fresh_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("spawn.db")).await.unwrap();
+        db.migrate(migrations()).await.unwrap();
+        db.migrate(migrations()).await.unwrap();
+    }
+}

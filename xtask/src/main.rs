@@ -1,9 +1,12 @@
 //! Spawn developer tasks: `cargo xtask <task>`.
 //!
 //! - `size-check`: GUARD G2, the agent footprint (SPAWN.md §1, §12).
+//! - `dist`: builds and assembles the control setup file (see `dist.rs`).
 //!
 //! G2 is RELEASE-BLOCKING and OWNED BY THE USER (AGENT.md §3.1). Do not change
 //! [`AGENT_MAX_BYTES`] or how the binary is built without explicit sign-off.
+
+mod dist;
 
 use std::{
     env,
@@ -17,8 +20,9 @@ const AGENT_MAX_BYTES: u64 = 4_000_000;
 fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
         Some("size-check") => size_check(),
+        Some("dist") => dist::run(&env::args().skip(2).collect::<Vec<_>>()),
         _ => {
-            eprintln!("usage: cargo xtask size-check");
+            eprintln!("usage: cargo xtask size-check | dist [--no-linux]");
             ExitCode::from(2)
         }
     }

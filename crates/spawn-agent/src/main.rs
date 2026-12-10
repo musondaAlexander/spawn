@@ -1,22 +1,29 @@
 //! `spawn-agent`: the node service (SPAWN.md §4.1). Wiring only.
 //!
-//! Runs in the foreground with flags/env (see `--help`); service
-//! registration and installers arrive in S5.
+//! A node setup file is this program with a join code appended: running it
+//! with no arguments (double-click) installs the agent as a service.
 
 use std::{process::ExitCode, sync::Arc};
 
 use spawn_agent::{
-    Status, Stop,
-    config::{self, Command, USAGE},
+    AgentConfig, Status, Stop,
+    config::{self, Command, Defaults, USAGE},
+    setup,
 };
 use spawn_core::{
     identity::NodeIdentity,
-    telemetry::{self, LogFormat},
+    install,
+    telemetry::{self, LogFormat, LogOutput},
 };
 use tokio::sync::watch;
 
 fn main() -> ExitCode {
-    let command = match config::parse(std::env::args().skip(1), |name| std::env::var(name).ok()) {
+    let defaults = Defaults::platform();
+    let command = match config::parse(
+        std::env::args().skip(1),
+        |name| std::env::var(name).ok(),
+        &defaults,
+    ) {
         Ok(command) => command,
         Err(err) => {
             eprintln!("spawn-agent: {err}\n\n{USAGE}");
@@ -43,15 +50,148 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::Run(config) => run(config),
+        Command::DoubleClick => {
+            let code = if setup::own_join_code().is_some() {
+                install::with_admin_rights(&["install"], None, setup::install)
+            } else {
+                println!("{}\n", setup::status());
+                println!(
+                    "This is the plain agent program. To add this machine to Spawn, run the\n\
+                     node setup file from your control machine (`spawn node-installer` makes it).\n\n\
+                     {USAGE}"
+                );
+                0
+            };
+            install::pause();
+            exit(code)
+        }
+        Command::Install {
+            pause,
+            elevated_request,
+        } => {
+            let code = install::with_admin_rights(
+                &["install"],
+                elevated_request.as_deref(),
+                setup::install,
+            );
+            if pause {
+                install::pause();
+            }
+            exit(code)
+        }
+        Command::Uninstall {
+            purge,
+            pause,
+            elevated_request,
+        } => {
+            let args: &[&str] = if purge {
+                &["uninstall", "--purge"]
+            } else {
+                &["uninstall"]
+            };
+            let code = install::with_admin_rights(
+                args,
+                elevated_request.as_deref(),
+                |invoker, progress| setup::uninstall(invoker, progress, purge),
+            );
+            if pause {
+                install::pause();
+            }
+            exit(code)
+        }
+        Command::Status => {
+            println!("{}", setup::status());
+            ExitCode::SUCCESS
+        }
+        Command::Service => service(&defaults),
+        Command::Run(config) => {
+            if let Err(err) =
+                telemetry::init("spawn-agent", env!("CARGO_PKG_VERSION"), LogFormat::Json)
+            {
+                eprintln!("spawn-agent: {err}");
+                return ExitCode::FAILURE;
+            }
+            exit(run_agent(*config, ctrl_c_or_term()))
+        }
     }
 }
 
-fn run(config: config::AgentConfig) -> ExitCode {
-    if let Err(err) = telemetry::init("spawn-agent", env!("CARGO_PKG_VERSION"), LogFormat::Json) {
+fn exit(code: i32) -> ExitCode {
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
+/// Runs under the service manager with the installed settings.
+fn service(defaults: &Defaults) -> ExitCode {
+    let output = if cfg!(windows) {
+        LogOutput::File(spawn_core::paths::agent_data_dir().join("agent.log"))
+    } else {
+        LogOutput::Stderr
+    };
+    if let Err(err) = telemetry::init_to(
+        "spawn-agent",
+        env!("CARGO_PKG_VERSION"),
+        LogFormat::Json,
+        &output,
+    ) {
         eprintln!("spawn-agent: {err}");
         return ExitCode::FAILURE;
     }
+    let config = match config::installed(defaults) {
+        Ok(config) => config,
+        Err(err) => {
+            tracing::error!(%err, "cannot read the installed settings");
+            return ExitCode::from(2);
+        }
+    };
+
+    #[cfg(windows)]
+    {
+        let result = install::run_service(spawn_core::paths::AGENT_SERVICE, move |stop| {
+            let shutdown = async {
+                let _ = tokio::task::spawn_blocking(move || stop.wait()).await;
+            };
+            u32::try_from(run_agent(config.clone(), shutdown)).unwrap_or(1)
+        });
+        match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                tracing::error!(%err, "cannot run as a service");
+                eprintln!("spawn-agent: {err}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    exit(run_agent(config, ctrl_c_or_term()))
+}
+
+/// Ctrl-C, or SIGTERM on Unix (systemd stop).
+async fn ctrl_c_or_term() {
+    #[cfg(unix)]
+    {
+        let term = async {
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(mut signal) => {
+                    signal.recv().await;
+                }
+                Err(_) => std::future::pending::<()>().await,
+            }
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            () = term => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+    tracing::info!("shutdown requested");
+}
+
+/// Loads the identity and runs the agent; returns the exit code
+/// (0 stopped, 1 error, 3 revoked, 4 enrolment refused).
+fn run_agent(config: AgentConfig, shutdown: impl Future<Output = ()>) -> i32 {
     let identity = match NodeIdentity::load_or_create(&config.key_file) {
         Ok((identity, created)) => {
             tracing::info!(
@@ -60,11 +200,15 @@ fn run(config: config::AgentConfig) -> ExitCode {
                 key_file = %config.key_file.display(),
                 "node identity loaded"
             );
+            let public = config.key_file.with_file_name(setup::FINGERPRINT_FILE);
+            if let Err(err) = std::fs::write(&public, format!("{}\n", identity.fingerprint())) {
+                tracing::warn!(%err, file = %public.display(), "cannot write the fingerprint file");
+            }
             Arc::new(identity)
         }
         Err(err) => {
             tracing::error!(%err, "cannot load node identity");
-            return ExitCode::FAILURE;
+            return 1;
         }
     };
 
@@ -75,22 +219,17 @@ fn run(config: config::AgentConfig) -> ExitCode {
         Ok(runtime) => runtime,
         Err(err) => {
             tracing::error!(%err, "cannot start runtime");
-            return ExitCode::FAILURE;
+            return 1;
         }
     };
     let (status, _) = watch::channel(Status::default());
-    let shutdown = async {
-        let _ = tokio::signal::ctrl_c().await;
-        tracing::info!("shutdown requested");
-    };
-
     match runtime.block_on(spawn_agent::run(config, identity, status, shutdown)) {
-        Ok(Stop::Shutdown) => ExitCode::SUCCESS,
-        Ok(Stop::Revoked) => ExitCode::from(3),
-        Ok(Stop::EnrollRefused) => ExitCode::from(4),
+        Ok(Stop::Shutdown) => 0,
+        Ok(Stop::Revoked) => 3,
+        Ok(Stop::EnrollRefused) => 4,
         Err(err) => {
             tracing::error!(%err, "agent stopped");
-            ExitCode::FAILURE
+            1
         }
     }
 }

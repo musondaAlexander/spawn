@@ -8,7 +8,7 @@
 ## Project
 A Rust workspace for remote support and multi-machine build orchestration.
 - Shared crates: `spawn-proto` (node wire + IPC messages), `spawn-core` (identity, telemetry), `spawn-api` (HTTPS types, error envelope, exit codes)
-- Binaries: `spawn-agent`, `spawn-tray`, `spawn-cli` (bin `spawn`), `spawn-orchestrator`
+- Binaries: `spawn` (Spawn Control: the control service plus the CLI commands from the `spawn-cli` library, built by `spawn-orchestrator`), `spawn-agent` (node), `spawn-tray` (S12). Both self-install; `cargo xtask dist` assembles `Spawn Control Setup.exe`
 - Orchestrator modules, one crate each, under `crates/orchestrator/`: `spawn-orch-{kernel,audit,registry,policy,relay,scheduler,artifacts,tickets,web}`
 
 ## Rules
@@ -30,5 +30,6 @@ A Rust workspace for remote support and multi-machine build orchestration.
 - Lint:   `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings`
 - Deny:   `cargo deny check`
 - Size:   `cargo xtask size-check` (guard G2)
+- Dist:   `cargo xtask dist` (release setup file in `dist/`)
 - Guards: `cargo test -p spawn-architecture-tests` (guard G1)
 - E2E:    `docker compose -f tests/e2e/compose.yml up --build --abort-on-container-exit`

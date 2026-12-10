@@ -1,4 +1,4 @@
-//! The real `spawn` binary against an in-process orchestrator over HTTPS:
+//! The real `spawn` program against an in-process control service over HTTPS:
 //! key pinning, bearer tokens, the S3 commands, `--json` output and exit
 //! codes.
 
@@ -74,10 +74,15 @@ async fn spawn_cli(env: &[(&str, &str)], args: &[&str]) -> (i32, Value) {
         .collect();
     let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
     tokio::task::spawn_blocking(move || {
+        // An empty settings folder, so this machine's client.conf (if Spawn
+        // Control is installed here) never leaks into the test.
+        let settings = tempfile::tempdir().unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_spawn"))
             .env_remove("SPAWN_URL")
             .env_remove("SPAWN_FINGERPRINT")
             .env_remove("SPAWN_TOKEN")
+            .env("APPDATA", settings.path())
+            .env("XDG_CONFIG_HOME", settings.path())
             .envs(env)
             .arg("--json")
             .args(&args)

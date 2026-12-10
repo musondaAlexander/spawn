@@ -1,6 +1,6 @@
 [package]
 name = "spawn-orchestrator"
-description = "Spawn orchestrator server binary (wiring only)."
+description = "Spawn Control: the control service and the spawn command in one program."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [[bin]]
-name = "spawn-orchestrator"
+name = "spawn"
 path = "src/main.rs"
 
 [dependencies]
@@ -24,7 +24,8 @@ metrics-exporter-prometheus.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 spawn-api.workspace = true
-spawn-core = { workspace = true, features = ["tls"] }
+spawn-cli.workspace = true
+spawn-core = { workspace = true, features = ["install", "tls"] }
 spawn-orch-audit.workspace = true
 spawn-orch-kernel.workspace = true
 spawn-orch-registry.workspace = true

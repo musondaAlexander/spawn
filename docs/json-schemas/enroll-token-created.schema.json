@@ -9,6 +9,23 @@
       "type": "integer",
       "format": "int64"
     },
+    "join": {
+      "description": "How nodes reach this orchestrator, when the server knows.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JoinInfo"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "max_uses": {
+      "description": "How many nodes it may enrol.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
     "prefilled": {
       "description": "Whether the node will be active as soon as it enrols.",
       "type": "boolean"
@@ -26,6 +43,30 @@
     "token_id",
     "token",
     "expires_at",
-    "prefilled"
-  ]
+    "prefilled",
+    "max_uses"
+  ],
+  "$defs": {
+    "JoinInfo": {
+      "description": "How nodes reach this orchestrator, for setup files and agent commands.",
+      "type": "object",
+      "properties": {
+        "addresses": {
+          "description": "Addresses (`host:port`) nodes should dial, in order of preference.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fingerprint": {
+          "description": "The orchestrator key fingerprint nodes pin (`SHA256:<hex>`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "addresses",
+        "fingerprint"
+      ]
+    }
+  }
 }

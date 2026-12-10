@@ -23,7 +23,9 @@ use spawn_api::{
         NodeStatusChanged, PendingNode, PendingNodes, WhoAmI,
     },
 };
-use spawn_orch_registry::{Approval, AuthError, NewEnrollToken, Prefill, Principal, RegistryError};
+use spawn_orch_registry::{
+    Approval, AuthError, NewEnrollToken, NewInstallerToken, Prefill, Principal, RegistryError,
+};
 
 use crate::{WebError, WebState};
 
@@ -217,17 +219,40 @@ pub(crate) async fn create_enroll_token(
     ApiJson(body): ApiJson<CreateEnrollToken>,
 ) -> Result<(StatusCode, Json<EnrollTokenCreated>), WebError> {
     let ttl = std::time::Duration::from_secs(body.ttl_s.unwrap_or(DEFAULT_ENROLL_TTL_S));
-    let issued = state
-        .registry
-        .create_enroll_token(
-            &principal,
-            NewEnrollToken {
-                ttl,
-                prefill: body.prefill.map(prefill),
-                reason: body.reason,
-            },
-        )
-        .await?;
+    let issued = match body.max_uses {
+        None | Some(1) => {
+            state
+                .registry
+                .create_enroll_token(
+                    &principal,
+                    NewEnrollToken {
+                        ttl,
+                        prefill: body.prefill.map(prefill),
+                        reason: body.reason,
+                    },
+                )
+                .await?
+        }
+        Some(max_uses) => {
+            if body.prefill.is_some() {
+                return Err(WebError(ApiError::new(
+                    ErrorCode::ValidationFailed,
+                    "a pre-filled token enrols one node: max_uses must be 1",
+                )));
+            }
+            state
+                .registry
+                .create_installer_token(
+                    &principal,
+                    NewInstallerToken {
+                        ttl,
+                        max_uses,
+                        reason: body.reason,
+                    },
+                )
+                .await?
+        }
+    };
     Ok((
         StatusCode::CREATED,
         Json(EnrollTokenCreated {
@@ -235,6 +260,8 @@ pub(crate) async fn create_enroll_token(
             token: issued.secret.expose().to_owned(),
             expires_at: issued.expires_at.0,
             prefilled: issued.prefilled,
+            max_uses: issued.max_uses,
+            join: state.join.clone(),
         }),
     ))
 }

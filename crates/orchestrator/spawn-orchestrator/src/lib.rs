@@ -5,6 +5,8 @@
 
 pub mod admin;
 pub mod https;
+pub mod server;
+pub mod setup;
 
 use std::{sync::Arc, time::Duration};
 

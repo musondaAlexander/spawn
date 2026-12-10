@@ -1,0 +1,403 @@
+//! Self-install support (feature `install`): the control program and the
+//! agent install themselves when run, so nobody has to type commands.
+//! HUMAN-EYES PATH (AGENT.md §3.3): this code changes system settings.
+//!
+//! - **Elevation:** on Windows a setup started by double-click relaunches
+//!   itself as administrator (one UAC prompt) and shows the elevated copy's
+//!   progress in its own window. On Linux the setup must run as root.
+//! - **Services:** Windows services (automatic start, restart on failure)
+//!   or systemd units.
+//! - **Permissions:** data directories readable only by the system and
+//!   administrators (root); per-user files readable only by that user.
+//! - **Integration:** firewall rule, machine PATH and an Apps & Features
+//!   entry on Windows.
+//!
+//! No `unsafe`: Windows APIs are reached through `windows-service` and the
+//! system's own tools (`icacls`, `netsh`, PowerShell), like `identity`.
+
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, BufRead, Write},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[cfg(unix)]
+pub use unix::*;
+#[cfg(windows)]
+pub use windows::*;
+
+use crate::conf::Conf;
+
+/// Install failures. Messages are written for the person running setup.
+#[derive(Debug, thiserror::Error)]
+pub enum InstallError {
+    /// A file operation failed.
+    #[error("{what}: {source}")]
+    Io {
+        /// What was being done.
+        what: String,
+        /// The cause.
+        source: io::Error,
+    },
+    /// A system tool failed.
+    #[error("{what} failed: {detail}")]
+    Command {
+        /// What was being done.
+        what: String,
+        /// Its error output.
+        detail: String,
+    },
+    /// The service manager refused an operation.
+    #[error("service {name}: {detail}")]
+    Service {
+        /// Service name.
+        name: String,
+        /// The cause.
+        detail: String,
+    },
+    /// Administrator (root) rights are needed.
+    #[error("administrator rights are needed (on Linux, run it with sudo)")]
+    NotElevated,
+    /// The user declined the administrator prompt.
+    #[error("the administrator prompt was declined, so nothing was installed")]
+    Declined,
+    /// No supported service manager was found (Linux without systemd).
+    #[error("systemd was not found; start it manually: {command}")]
+    NoServiceManager {
+        /// The command to run instead.
+        command: String,
+    },
+}
+
+/// Result of install operations.
+pub type Result<T> = std::result::Result<T, InstallError>;
+
+pub(crate) fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> InstallError {
+    let what = what.into();
+    move |source| InstallError::Io { what, source }
+}
+
+/// Runs a system tool, failing with its error output.
+pub(crate) fn run(what: &str, command: &mut Command) -> Result<String> {
+    let output = command.output().map_err(io_error(what.to_owned()))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        let mut detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        if detail.is_empty() {
+            detail = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        }
+        Err(InstallError::Command {
+            what: what.to_owned(),
+            detail: format!("{} ({})", detail, output.status),
+        })
+    }
+}
+
+/// A service to install.
+#[derive(Debug, Clone)]
+pub struct ServiceSpec {
+    /// Service (unit) name.
+    pub name: String,
+    /// Name shown in the Services console.
+    pub display_name: String,
+    /// One-line description.
+    pub description: String,
+    /// The installed program.
+    pub exe: PathBuf,
+    /// Arguments, e.g. `["service"]`.
+    pub args: Vec<String>,
+}
+
+/// State of an installed service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceState {
+    /// Not installed.
+    Missing,
+    /// Installed and running.
+    Running,
+    /// Installed, not running.
+    Stopped,
+    /// Starting or stopping.
+    Changing,
+}
+
+/// The person a setup runs for. After elevation the process may run as
+/// another account, so the non-elevated setup records this and hands it on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invoker {
+    /// User name.
+    pub user: String,
+    /// Windows security identifier (`S-1-5-21-…`), to grant file access.
+    pub sid: Option<String>,
+    /// Unix user and group ids (when run with sudo).
+    pub ids: Option<(u32, u32)>,
+    /// The user's Spawn settings directory.
+    pub config_dir: PathBuf,
+    /// Where to put files for the user (the Desktop on Windows).
+    pub desktop: PathBuf,
+}
+
+impl Invoker {
+    #[cfg(any(windows, test))]
+    fn to_conf(&self) -> String {
+        let ids = self
+            .ids
+            .map(|(u, g)| format!("{u}:{g}"))
+            .unwrap_or_default();
+        Conf::render(
+            "Spawn setup request",
+            &[
+                ("user", &self.user),
+                ("sid", self.sid.as_deref().unwrap_or_default()),
+                ("ids", &ids),
+                ("config_dir", &self.config_dir.display().to_string()),
+                ("desktop_dir", &self.desktop.display().to_string()),
+            ],
+        )
+    }
+
+    fn from_conf(conf: &Conf) -> Option<Self> {
+        let ids = conf.get("ids").and_then(|ids| {
+            let (u, g) = ids.split_once(':')?;
+            Some((u.parse().ok()?, g.parse().ok()?))
+        });
+        Some(Self {
+            user: conf.get("user")?.to_owned(),
+            sid: conf.get("sid").map(str::to_owned),
+            ids,
+            config_dir: PathBuf::from(conf.get("config_dir")?),
+            desktop: PathBuf::from(conf.get("desktop_dir")?),
+        })
+    }
+}
+
+/// Progress lines for the person running setup: printed, and appended to a
+/// file the non-elevated setup window follows.
+pub struct Progress {
+    file: Option<File>,
+}
+
+impl Progress {
+    /// Prints only.
+    #[must_use]
+    pub fn console() -> Self {
+        Self { file: None }
+    }
+
+    /// Prints and appends to `path`.
+    ///
+    /// # Errors
+    /// If the file cannot be opened.
+    pub fn to_file(path: &Path) -> Result<Self> {
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(io_error("opening the progress file"))?;
+        Ok(Self { file: Some(file) })
+    }
+
+    /// Reports one line.
+    pub fn say(&mut self, line: impl AsRef<str>) {
+        let line = line.as_ref();
+        println!("{line}");
+        if let Some(file) = &mut self.file {
+            let _ = writeln!(file, "{line}");
+            let _ = file.flush();
+        }
+    }
+}
+
+/// A request handed from the non-elevated setup to its elevated copy.
+pub struct ElevatedRequest {
+    /// Who the setup runs for.
+    pub invoker: Invoker,
+    /// Where to report progress.
+    pub progress: PathBuf,
+}
+
+impl ElevatedRequest {
+    /// Reads a request file written by [`run_elevated`].
+    ///
+    /// # Errors
+    /// If the file is missing or malformed.
+    pub fn read(path: &Path) -> Result<Self> {
+        let malformed = || InstallError::Io {
+            what: "reading the setup request".into(),
+            source: io::Error::new(io::ErrorKind::InvalidData, "malformed"),
+        };
+        let conf = Conf::load(path)
+            .map_err(|_| malformed())?
+            .ok_or_else(malformed)?;
+        Ok(Self {
+            invoker: Invoker::from_conf(&conf).ok_or_else(malformed)?,
+            progress: path.with_file_name("progress.log"),
+        })
+    }
+}
+
+/// Runs a setup action with administrator rights and returns the exit code:
+/// directly when already elevated (or root); on Windows otherwise through
+/// one UAC prompt, re-running this program with `args` and showing its
+/// progress here. `elevated_request` is set in that elevated copy.
+pub fn with_admin_rights(
+    args: &[&str],
+    elevated_request: Option<&Path>,
+    work: impl FnOnce(&Invoker, &mut Progress) -> std::result::Result<(), String>,
+) -> i32 {
+    let finish = |result: std::result::Result<(), String>, progress: &mut Progress| match result {
+        Ok(()) => 0,
+        Err(err) => {
+            progress.say(format!("\nSetup did not finish: {err}"));
+            1
+        }
+    };
+    if let Some(path) = elevated_request {
+        let request = match ElevatedRequest::read(path) {
+            Ok(request) => request,
+            Err(err) => {
+                eprintln!("{err}");
+                return 2;
+            }
+        };
+        let mut progress =
+            Progress::to_file(&request.progress).unwrap_or_else(|_| Progress::console());
+        return finish(work(&request.invoker, &mut progress), &mut progress);
+    }
+    let invoker = match current_invoker() {
+        Ok(invoker) => invoker,
+        Err(err) => {
+            println!("{err}");
+            return 1;
+        }
+    };
+    if is_elevated() {
+        let mut progress = Progress::console();
+        return finish(work(&invoker, &mut progress), &mut progress);
+    }
+    if cfg!(windows) {
+        println!("Administrator rights are needed: please approve the Windows prompt.\n");
+    }
+    match run_elevated(args, &invoker) {
+        Ok(code) => code,
+        Err(err) => {
+            println!("{err}");
+            1
+        }
+    }
+}
+
+/// Hands a file made for the user (e.g. a node setup) to them: on Unix it
+/// is given to the user who ran sudo; Windows inherits the folder's access.
+///
+/// # Errors
+/// I/O errors.
+pub fn hand_over(invoker: &Invoker, path: &Path, executable: bool) -> Result<()> {
+    set_executable(path, executable).map_err(io_error(format!("writing {}", path.display())))?;
+    #[cfg(unix)]
+    if let Some((uid, gid)) = invoker.ids {
+        std::os::unix::fs::chown(path, Some(uid), Some(gid))
+            .map_err(io_error(format!("writing {}", path.display())))?;
+    }
+    #[cfg(windows)]
+    let _ = invoker;
+    Ok(())
+}
+
+/// Writes `bytes` to `dest` through a temporary file. An existing `dest`
+/// that is running (Windows locks it) is first renamed to `<dest>.old`.
+///
+/// # Errors
+/// [`InstallError::Io`].
+pub fn install_file(bytes: &[u8], dest: &Path, executable: bool) -> Result<()> {
+    let what = format!("writing {}", dest.display());
+    if let Some(dir) = dest.parent() {
+        fs::create_dir_all(dir).map_err(io_error(what.clone()))?;
+    }
+    let mut tmp = dest.as_os_str().to_owned();
+    tmp.push(".new");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, bytes).map_err(io_error(what.clone()))?;
+    set_executable(&tmp, executable).map_err(io_error(what.clone()))?;
+    if dest.exists() {
+        let mut old = dest.as_os_str().to_owned();
+        old.push(".old");
+        let old = PathBuf::from(old);
+        let _ = fs::remove_file(&old);
+        if fs::rename(dest, &old).is_err() {
+            fs::remove_file(dest).map_err(io_error(what.clone()))?;
+        }
+    }
+    fs::rename(&tmp, dest).map_err(io_error(what))
+}
+
+/// Writes a small text file readable only by `invoker` (and the system),
+/// e.g. the CLI settings with the admin token.
+///
+/// # Errors
+/// [`InstallError`].
+pub fn write_user_file(invoker: &Invoker, path: &Path, contents: &str) -> Result<()> {
+    let what = format!("writing {}", path.display());
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(io_error(what.clone()))?;
+        give_to_user(invoker, dir, true)?;
+    }
+    let _ = fs::remove_file(path);
+    fs::write(path, contents).map_err(io_error(what))?;
+    give_to_user(invoker, path, false)
+}
+
+/// "Press Enter to close" for windows opened by a double-click.
+pub fn pause() {
+    print!("\nPress Enter to close this window.");
+    let _ = io::stdout().flush();
+    let _ = io::stdin().lock().read_line(&mut String::new());
+}
+
+/// Copies new lines of `path` to stdout; returns how many bytes were shown.
+#[cfg(windows)]
+pub(crate) fn follow(path: &Path, shown: usize) -> usize {
+    let Ok(text) = fs::read_to_string(path) else {
+        return shown;
+    };
+    if text.len() > shown {
+        print!("{}", &text[shown..]);
+        let _ = io::stdout().flush();
+    }
+    text.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invoker_round_trips_through_the_request_file() {
+        let invoker = Invoker {
+            user: "alex".into(),
+            sid: Some("S-1-5-21-1-2-3-1001".into()),
+            ids: Some((1000, 1000)),
+            config_dir: PathBuf::from("C:/Users/alex/AppData/Roaming/Spawn"),
+            desktop: PathBuf::from("C:/Users/alex/OneDrive/Desktop"),
+        };
+        let conf = Conf::parse(&invoker.to_conf(), "t").unwrap();
+        assert_eq!(Invoker::from_conf(&conf), Some(invoker));
+    }
+
+    #[test]
+    fn installed_files_replace_old_ones() {
+        let dir = std::env::temp_dir().join(format!("spawn-install-{}", std::process::id()));
+        let dest = dir.join("bin").join("tool");
+        install_file(b"one", &dest, true).unwrap();
+        install_file(b"two", &dest, true).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"two");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

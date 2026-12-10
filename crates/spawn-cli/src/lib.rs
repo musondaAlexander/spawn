@@ -1,20 +1,24 @@
-//! `spawn`: the CLI that technicians and Claude Code use (SPAWN.md §4.4).
+//! The `spawn` commands that talk to the control service over HTTPS
+//! (SPAWN.md §4.4). A library: the control program `spawn` includes these
+//! commands, and a client-only build for technicians' workstations can
+//! reuse them later (server edition).
 //!
 //! Contract: results go to stdout (JSON with `--json`, one document per
 //! command, see docs/json-schemas), diagnostics to stderr, and the process
 //! exits with a [`spawn_api::ExitCode`].
 //!
-//! Connection settings come from the environment so the token never lands in
-//! shell history or the process list: `SPAWN_URL`, `SPAWN_FINGERPRINT`
-//! (the orchestrator key, as printed in `data/orchestrator.fingerprint`) and
-//! `SPAWN_TOKEN`.
+//! Settings, first match wins: `--url` / `--fingerprint` flags, the
+//! `SPAWN_URL` / `SPAWN_FINGERPRINT` / `SPAWN_TOKEN` environment, then the
+//! user's `client.conf`, written by the Spawn Control installer. The token is
+//! never accepted as a flag, so it stays out of shell history and the
+//! process list.
 
 mod client;
 mod output;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, process::ExitCode, time::Duration};
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Subcommand};
 use spawn_api::{
     ApiError, ErrorCode,
     node::{
@@ -22,44 +26,36 @@ use spawn_api::{
         NodeStatusChanged, PendingNodes, WhoAmI,
     },
 };
-use spawn_core::identity::Fingerprint;
+use spawn_core::{conf::Conf, identity::Fingerprint, paths};
 
-use crate::client::Api;
+pub use crate::client::Api;
 
-/// Claude-driven remote support and multi-machine build orchestration.
-#[derive(Debug, Parser)]
-#[command(name = "spawn", version)]
-struct Cli {
-    /// Emit machine-readable JSON (stable schema, see docs/json-schemas).
-    #[arg(long, global = true)]
-    json: bool,
+/// Default API address when nothing else is configured.
+pub const DEFAULT_URL: &str = "https://127.0.0.1:8443";
 
-    /// Orchestrator API address.
-    #[arg(
-        long,
-        env = "SPAWN_URL",
-        default_value = "https://127.0.0.1:8443",
-        global = true
-    )]
-    url: String,
+/// Connection flags shared by every client command.
+#[derive(Debug, Clone, Default, Args)]
+pub struct ClientArgs {
+    /// Control service API address [default: from client.conf, else https://127.0.0.1:8443].
+    #[arg(long, env = "SPAWN_URL", global = true)]
+    pub url: Option<String>,
 
-    /// Orchestrator key fingerprint to pin (`SHA256:<hex>`).
+    /// Control service key fingerprint to pin (`SHA256:<hex>`) [default: from client.conf].
     #[arg(long, env = "SPAWN_FINGERPRINT", global = true, hide_env_values = true)]
-    fingerprint: Option<String>,
-
-    #[command(subcommand)]
-    command: Command,
+    pub fingerprint: Option<String>,
 }
 
+/// Commands that talk to the control service.
 #[derive(Debug, Subcommand)]
-enum Command {
-    /// Show the user, role and scopes behind SPAWN_TOKEN.
+pub enum ClientCommand {
+    /// Show the user, role and scopes behind your token.
     Whoami,
     /// Create a one-time enrolment token for `spawn-agent --enroll`.
     ///
     /// Generic by default: the node enrols as pending and must be approved.
     /// With --name, --device-type and --purpose the token is pre-filled and
-    /// the node is active at once (needs the node:approve scope).
+    /// the node is active at once (needs the node:approve scope). Most people
+    /// never need this: `spawn node-installer` makes setup files instead.
     EnrollToken {
         /// Lifetime, e.g. 24h, 30m or 7d.
         #[arg(long, default_value = "24h")]
@@ -75,14 +71,15 @@ enum Command {
     Node(NodeCommand),
 }
 
+/// Node commands.
 #[derive(Debug, Subcommand)]
-enum NodeCommand {
+pub enum NodeCommand {
     /// List nodes waiting for approval.
     Pending,
     /// Approve a pending node: name it and make it active (admin only).
     ///
-    /// Compare the fingerprint in `spawn node pending` with the one the agent
-    /// printed on the machine before approving.
+    /// Compare the fingerprint in `spawn node pending` with the one the node
+    /// setup showed on the machine before approving.
     Approve {
         /// Node id (`n_…`).
         node_id: String,
@@ -104,14 +101,14 @@ enum NodeCommand {
 
 /// How a node is named and classified.
 #[derive(Debug, Args)]
-struct DetailArgs {
+pub struct DetailArgs {
     /// Display name, e.g. "JAMES LAWLESS FRONT DESK LAPTOP".
     #[arg(long)]
     name: Option<String>,
-    /// Device type from the managed list (laptop, desktop, server, vm, …).
+    /// Device type from the managed list.
     #[arg(long)]
     device_type: Option<String>,
-    /// Purpose from the managed list (support, dev, vm, …).
+    /// Purpose from the managed list.
     #[arg(long)]
     purpose: Option<String>,
     /// Alias; derived from the name if absent.
@@ -168,38 +165,111 @@ fn usage(message: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::ValidationFailed, message.into())
 }
 
-fn connect(cli: &Cli) -> Result<Api, ApiError> {
-    let fingerprint: Fingerprint = cli
-        .fingerprint
-        .as_deref()
-        .ok_or_else(|| {
-            usage(
-                "set SPAWN_FINGERPRINT (or --fingerprint) to the orchestrator key fingerprint \
-                 from data/orchestrator.fingerprint",
-            )
-        })?
-        .parse()
-        .map_err(|_| usage("invalid fingerprint (expected SHA256:<64 hex>)"))?;
-    if !cli.url.starts_with("https://") {
-        return Err(usage("SPAWN_URL must start with https://"));
-    }
-    let token = std::env::var("SPAWN_TOKEN")
-        .ok()
-        .map(|token| token.trim().to_owned())
-        .filter(|token| !token.is_empty())
-        .ok_or_else(|| usage("set SPAWN_TOKEN to an API token (st_…)"))?;
-    Api::new(&cli.url, fingerprint, token)
+/// Resolved connection settings.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// API address.
+    pub url: String,
+    /// Pinned key.
+    pub fingerprint: Fingerprint,
+    /// Bearer token.
+    pub token: String,
 }
 
-/// Runs the command; returns the JSON document and the human text.
-fn run(cli: Cli) -> Result<(serde_json::Value, String), ApiError> {
-    let api = connect(&cli)?;
-    match cli.command {
-        Command::Whoami => {
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Settings")
+            .field("url", &self.url)
+            .field("fingerprint", &self.fingerprint)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+impl Settings {
+    /// Resolves flags, environment and `client.conf`.
+    ///
+    /// # Errors
+    /// A usage error naming what is missing.
+    pub fn resolve(args: &ClientArgs) -> Result<Self, ApiError> {
+        let file = paths::client_config_file();
+        let conf = Conf::load(&file)
+            .map_err(|err| usage(err.to_string()))?
+            .unwrap_or_default();
+        let not_set_up = "this computer is not set up to control Spawn: install Spawn Control \
+                          here, or set SPAWN_URL, SPAWN_FINGERPRINT and SPAWN_TOKEN";
+        let url = args
+            .url
+            .clone()
+            .or_else(|| conf.get("url").map(str::to_owned))
+            .unwrap_or_else(|| DEFAULT_URL.to_owned());
+        if !url.starts_with("https://") {
+            return Err(usage("the control service URL must start with https://"));
+        }
+        let fingerprint = args
+            .fingerprint
+            .clone()
+            .or_else(|| conf.get("fingerprint").map(str::to_owned))
+            .ok_or_else(|| usage(not_set_up))?
+            .parse()
+            .map_err(|_| usage("invalid fingerprint (expected SHA256:<64 hex>)"))?;
+        let token = std::env::var("SPAWN_TOKEN")
+            .ok()
+            .map(|token| token.trim().to_owned())
+            .filter(|token| !token.is_empty())
+            .or_else(|| conf.get("token").map(str::to_owned))
+            .ok_or_else(|| usage(not_set_up))?;
+        Ok(Self {
+            url,
+            fingerprint,
+            token,
+        })
+    }
+
+    /// A client for these settings.
+    ///
+    /// # Errors
+    /// If the TLS client cannot be built.
+    pub fn connect(&self) -> Result<Api, ApiError> {
+        Api::new(&self.url, self.fingerprint, self.token.clone())
+    }
+}
+
+/// Creates an installer token for node setup files.
+///
+/// # Errors
+/// The server's error envelope.
+pub fn create_installer_token(
+    api: &Api,
+    ttl: Duration,
+    max_uses: u32,
+) -> Result<EnrollTokenCreated, ApiError> {
+    api.post(
+        "/enroll-tokens",
+        &CreateEnrollToken {
+            ttl_s: Some(ttl.as_secs()),
+            prefill: None,
+            reason: Some("node setup file".into()),
+            max_uses: Some(max_uses),
+        },
+    )
+}
+
+/// Runs a client command; returns the JSON document and the human text.
+///
+/// # Errors
+/// An envelope: usage errors locally, or the server's.
+pub fn run(
+    args: &ClientArgs,
+    command: ClientCommand,
+) -> Result<(serde_json::Value, String), ApiError> {
+    let api = Settings::resolve(args)?.connect()?;
+    match command {
+        ClientCommand::Whoami => {
             let me: WhoAmI = api.get("/whoami")?;
             Ok(output::render(&me, output::whoami(&me)))
         }
-        Command::EnrollToken {
+        ClientCommand::EnrollToken {
             ttl,
             reason,
             details,
@@ -211,15 +281,16 @@ fn run(cli: Cli) -> Result<(serde_json::Value, String), ApiError> {
                 ttl_s: Some(ttl.as_secs()),
                 prefill,
                 reason,
+                max_uses: None,
             };
             let created: EnrollTokenCreated = api.post("/enroll-tokens", &body)?;
             Ok(output::render(&created, output::enroll_token(&created)))
         }
-        Command::Node(NodeCommand::Pending) => {
+        ClientCommand::Node(NodeCommand::Pending) => {
             let pending: PendingNodes = api.get("/nodes/pending")?;
             Ok(output::render(&pending, output::pending(&pending)))
         }
-        Command::Node(NodeCommand::Approve {
+        ClientCommand::Node(NodeCommand::Approve {
             node_id,
             details,
             reason,
@@ -236,18 +307,16 @@ fn run(cli: Cli) -> Result<(serde_json::Value, String), ApiError> {
                 tags: details.tags,
                 reason: Some(reason),
             };
-            let node: Node = api.post(
-                &format!("/nodes/{}/approve", path_segment(&node_id)?),
-                &body,
-            )?;
+            let path = format!("/nodes/{}/approve", path_segment(&node_id)?);
+            let node: Node = api.post(&path, &body)?;
             Ok(output::render(&node, output::approved(&node)))
         }
-        Command::Node(NodeCommand::Deny { node_id, reason }) => {
+        ClientCommand::Node(NodeCommand::Deny { node_id, reason }) => {
             let body = DenyNode {
                 reason: Some(reason),
             };
-            let changed: NodeStatusChanged =
-                api.post(&format!("/nodes/{}/deny", path_segment(&node_id)?), &body)?;
+            let path = format!("/nodes/{}/deny", path_segment(&node_id)?);
+            let changed: NodeStatusChanged = api.post(&path, &body)?;
             let text = format!("{} is now {}", changed.node_id, changed.status);
             Ok(output::render(&changed, text))
         }
@@ -267,17 +336,17 @@ fn path_segment(node_id: &str) -> Result<&str, ApiError> {
     }
 }
 
-fn main() -> std::process::ExitCode {
-    let cli = Cli::parse();
-    let json = cli.json;
-    match run(cli) {
+/// Prints a command's result and returns the exit code.
+#[must_use]
+pub fn finish(result: Result<(serde_json::Value, String), ApiError>, json: bool) -> ExitCode {
+    match result {
         Ok((document, text)) => {
             if json {
                 println!("{document}");
             } else {
                 println!("{text}");
             }
-            std::process::ExitCode::SUCCESS
+            ExitCode::SUCCESS
         }
         Err(err) => {
             report(&err, json);
@@ -287,7 +356,7 @@ fn main() -> std::process::ExitCode {
 }
 
 /// Prints an error: the envelope on stdout with `--json`, a line on stderr otherwise.
-fn report(err: &ApiError, json: bool) {
+pub fn report(err: &ApiError, json: bool) {
     if json {
         match serde_json::to_string(err) {
             Ok(text) => println!("{text}"),

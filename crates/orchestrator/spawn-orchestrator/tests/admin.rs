@@ -1,4 +1,4 @@
-//! `spawn-orchestrator admin …` through the real binary: bootstrap a token,
+//! `spawn admin …` through the real binary: bootstrap a token,
 //! use it, revoke it, add a site; JSON output and exit codes.
 
 #![allow(
@@ -14,10 +14,10 @@ use spawn_orch_registry::Registry;
 use spawn_orchestrator::migrations;
 
 fn admin(data_dir: &Path, args: &[&str]) -> (i32, Value, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_spawn-orchestrator"))
+    let output = Command::new(env!("CARGO_BIN_EXE_spawn"))
+        .arg("admin")
         .arg("--data-dir")
         .arg(data_dir)
-        .arg("admin")
         .arg("--json")
         .args(args)
         .output()

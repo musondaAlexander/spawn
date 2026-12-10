@@ -27,6 +27,9 @@ use crate::{backoff::Backoff, config::AgentConfig, health::HealthProbe, host};
 
 /// Time allowed for the orchestrator to answer `Hello` or `Enroll`.
 const WELCOME_TIMEOUT: Duration = Duration::from_secs(10);
+/// Time allowed for the QUIC handshake, so a stale address is given up
+/// quickly and the next one tried.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Connection status, observable by the tray (S12) and tests.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -115,19 +118,39 @@ pub async fn run(
         }
     }
     let mut token = config.enroll_token.take();
+    if token.is_none()
+        && config.node_id.0.is_empty()
+        && let Some(path) = &config.enroll_token_file
+        && let Ok(text) = std::fs::read_to_string(path)
+        && !text.trim().is_empty()
+    {
+        token = Some(EnrollToken::new(text.trim().to_owned()));
+    }
     if token.is_some() && !config.node_id.0.is_empty() {
         tracing::info!(node = %config.node_id, "already enrolled; ignoring the enrolment token");
         token = None;
     }
     let mut pending = false;
+    let targets: Vec<String> = config
+        .orchestrator
+        .split(',')
+        .map(str::trim)
+        .filter(|target| !target.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let mut target = 0;
 
     loop {
         let opening = match &token {
             Some(token) => Opening::Enroll(token),
             None => Opening::Hello(&config.node_id),
         };
+        let address = targets
+            .get(target % targets.len().max(1))
+            .map_or("", String::as_str);
         let attempt = session(
             &config,
+            address,
             &client_config,
             &facts,
             opening,
@@ -160,6 +183,9 @@ pub async fn run(
                 }
                 config.node_id = node_id;
                 token = None;
+                if let Some(path) = &config.enroll_token_file {
+                    let _ = std::fs::remove_file(path);
+                }
                 pending = waiting;
                 backoff.reset();
                 continue;
@@ -195,7 +221,11 @@ pub async fn run(
                 pending = false;
                 backoff.reset();
             }
-            SessionEnd::Failed(reason) => tracing::warn!(%reason, "cannot connect to orchestrator"),
+            SessionEnd::Failed(reason) => {
+                tracing::warn!(%reason, "cannot connect to orchestrator");
+                // Try the next address the setup gave us.
+                target += 1;
+            }
         }
 
         let delay = backoff.next_delay();
@@ -264,13 +294,14 @@ async fn read_loop(
 
 async fn session(
     config: &AgentConfig,
+    address: &str,
     client_config: &quinn::ClientConfig,
     facts: &Facts,
     opening: Opening<'_>,
     probe: &mut HealthProbe,
     status: &watch::Sender<Status>,
 ) -> SessionEnd {
-    let addr = match resolve(&config.orchestrator).await {
+    let addr = match resolve(address).await {
         Ok(addr) => addr,
         Err(reason) => return SessionEnd::Failed(reason),
     };
@@ -286,9 +317,10 @@ async fn session(
     endpoint.set_default_client_config(client_config.clone());
 
     let connection = match endpoint.connect(addr, tls::SERVER_NAME) {
-        Ok(connecting) => match connecting.await {
-            Ok(connection) => connection,
-            Err(err) => return SessionEnd::Failed(format!("connect to {addr}: {err}")),
+        Ok(connecting) => match timeout(CONNECT_TIMEOUT, connecting).await {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(err)) => return SessionEnd::Failed(format!("connect to {addr}: {err}")),
+            Err(_) => return SessionEnd::Failed(format!("connect to {addr}: timed out")),
         },
         Err(err) => return SessionEnd::Failed(format!("connect to {addr}: {err}")),
     };

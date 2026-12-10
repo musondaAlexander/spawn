@@ -191,9 +191,9 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 
 ---
 
-## Session status (2026-12-08)
+## Session status (2026-12-10)
 
-- **Current sprint:** S3 store + registry + enrolment, **complete; the first build runs end to end** (see "S3 progress", the Definition of Done and the update pass awaiting approval below). Next: S4 after approval. S2 Transport: **exit criterion met.** Windows agent → Windows orchestrator, and Linux agent (Docker, glibc build, 2.1 MB) → Windows orchestrator, both connect with pinned TLS and key authentication, using the real binaries. G3 caught a real Windows Server key-file ACL defect (explicit Administrators ACEs), fixed in `5658002` with a regression test.
+- **Current work:** self-installing setup (S5 core, pulled ahead of S4 at the user's request; see the last section). S3 is complete and its update pass approved. Next: the user's install test on real machines, then S4 (exec). S2 Transport: **exit criterion met.** Windows agent → Windows orchestrator, and Linux agent (Docker, glibc build, 2.1 MB) → Windows orchestrator, both connect with pinned TLS and key authentication, using the real binaries. G3 caught a real Windows Server key-file ACL defect (explicit Administrators ACEs), fixed in `5658002` with a regression test.
 - **S5 must account for:** graceful agent shutdown on SIGTERM (systemd), not only Ctrl-C. The installer must give the orchestrator data directory (database and key) an owner-only ACL on Windows. Linux release builds use musl (spec §12); the S2 check used a glibc build.
 - **Commits:** T0.1 `086d547` · D6 `0c52333` · T0.2 `acaf34c` · T0.3 `527e369` · T0.5 `af621d5` · T0.4 guards G1/G2 `337954f` (signed). T0.5 ran before T0.4 because the guard drafts were waiting on review.
 
@@ -261,7 +261,18 @@ Goal: only enrolled, approved machines can connect, and they show up with human 
 - [x] Guards G1, G2, G3 (key file, proto, registry and API parts), G5, G7 and G9 green
 - [x] DECISIONS.md updated · AGENT.md needs no change
 
-### S3 post-sprint update pass (AGENT §2.4): proposed, awaiting approval
+### S3 post-sprint update pass (AGENT §2.4): approved 2026-12-10
 - **Deviations:** `--node-id` was replaced by `--enroll` and a `node.id` file. The orchestrator crate became a library plus binary. The relay re-exports the protocol types in its interface (G1 keeps `spawn-proto` out of the orchestrator). The API and probes share one HTTPS listener with no plain-HTTP port. Authentication runs before the API rate limit (G7). G3 (token part) gained three cases, with sign-off. The vocabulary check was added at the end of the sprint rather than in T3.1.
 - **Learned:** serde error messages echo submitted values, so the API reports body errors by position only. `serde(flatten)` cannot be combined with `deny_unknown_fields`. axum's `tap_io` is what gives a custom TLS listener `ConnectInfo<SocketAddr>`. The network here can drop for long stretches (crates.io and GitHub). The offline `cargo deny` uses the cached advisory database, and work that needs new crates has to wait.
 - **S4 must account for:** a pending agent polls at maximum backoff, so it can take about a minute to connect after approval (a push "approved" signal could shorten that). `spawn node revoke` and listing active nodes (`spawn ls`) are not in the CLI yet. The `jobs` and `job_results` tables belong to the scheduler. CI has not yet run the new HTTPS/CLI tests on Linux and macOS (no push yet).
+
+### Self-installing setup (S5 core, pulled ahead of S4 at the user's request, 2026-12-10)
+Goal: two installers, the control machine's and the node's, that need no typing. The user approved merging the orchestrator and the CLI into one `spawn` program (G1 edge `spawn-orchestrator → spawn-cli`) and self-installing programs (DECISIONS 2026-12-10).
+- **I1** ✅ spawn-core: `conf` (key = value files), `paths`, `bundle` (files appended to a program), `join` (node join codes), `install` (feature: services, elevation, access control, firewall, PATH, Apps & Features; Windows and systemd), and telemetry to a file.
+- **I2** ✅ Registry installer tokens (multi-use, pending-only, ≤ 1000 uses, ≤ 30 days, enforced by triggers). `POST /enroll-tokens` takes `max_uses` and returns `join`.
+- **I3** ✅ `spawn` = control service + CLI: `install` (also with no arguments), `uninstall`, `status`, `node-installer`, `serve`, `service`, `admin`, and the client commands. The CLI reads the user's `client.conf`.
+- **I4** ✅ Agent: `install` from its own join code (also with no arguments), `uninstall`, `status`, `service` (Windows service / systemd, SIGTERM), the `agent.conf` settings file, rotation through several control addresses with a 10 s connect timeout, enrolment from `enroll.token`.
+- **I5** ✅ `cargo xtask dist` → `dist/Spawn Control Setup.exe` (control + Windows agent + Linux agent via Docker).
+- **I6** README (setup guide), docs updated.
+- **Exit check (needs the user's machine):** double-click the control setup on Windows and a node setup on a Windows machine and a Linux VM; the nodes appear pending, are approved, and connect. Elevated steps cannot run from the assistant's session (UAC).
+- **Still S5 after this:** musl Linux builds, macOS (S14), code signing, Linux control install test, uninstall tests on real machines.

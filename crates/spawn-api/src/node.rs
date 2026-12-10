@@ -39,6 +39,20 @@ pub struct CreateEnrollToken {
     /// Optional note for the audit log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// How many nodes the token may enrol (default 1). Above 1 it is an
+    /// installer token for node setup files: never pre-filled, so every
+    /// node it enrols waits for approval. At most 1000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_uses: Option<u32>,
+}
+
+/// How nodes reach this orchestrator, for setup files and agent commands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JoinInfo {
+    /// Addresses (`host:port`) nodes should dial, in order of preference.
+    pub addresses: Vec<String>,
+    /// The orchestrator key fingerprint nodes pin (`SHA256:<hex>`).
+    pub fingerprint: String,
 }
 
 /// How a node is named and classified (pre-filled tokens and approval).
@@ -83,6 +97,11 @@ pub struct EnrollTokenCreated {
     pub expires_at: i64,
     /// Whether the node will be active as soon as it enrols.
     pub prefilled: bool,
+    /// How many nodes it may enrol.
+    pub max_uses: u32,
+    /// How nodes reach this orchestrator, when the server knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<JoinInfo>,
 }
 
 /// A node waiting for approval.

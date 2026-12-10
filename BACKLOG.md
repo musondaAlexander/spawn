@@ -18,4 +18,9 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - Post-quantum key exchange (X25519MLKEM768) for node transport: switch `spawn-core::tls::provider()` from `ring` to `aws-lc-rs` (check the Windows build with its prebuilt NASM) before the pilot. rustls 0.23.48 deprecates the ring provider for this reason
 
 ## Ideas raised during Sprint 3
+- Code-sign `spawn.exe`, `spawn-agent.exe` and the setup files (sign after the bundle is appended), so SmartScreen and antivirus trust them.
+- A graphical setup window (or MSI wrapper) instead of the console window, if users find the console off-putting.
+- `spawn node-installer --revoke`: withdraw outstanding installer tokens if a setup file leaks (today they expire after at most 30 days, and every node still needs approval).
+- Client-only `spawn` build for technician workstations (server edition), reusing `spawn-cli`.
+- musl static Linux builds; test the Linux control install on a systemd VM.
 - iroh (QUIC with NAT traversal and relays) as a reachability option, in case an orchestrator ever has to run behind NAT with no reachable address. Not needed today: nodes dial out, and the CLI pins the orchestrator key over HTTPS. Raised by the user during S3 planning.

@@ -1,58 +1,47 @@
-//! `spawn-orchestrator`: wiring only; all behaviour lives in `spawn-orch-*`
-//! crates, and the glue between them in this crate's library.
+//! `spawn`: Spawn Control in one program. The control service, its setup,
+//! and every command people and Claude Code type. Wiring only: behaviour
+//! lives in the `spawn-orch-*` modules, `spawn-cli`, and this crate's
+//! library.
+//!
+//! Run with no arguments (double-click), it installs Spawn Control on this
+//! machine, or shows its status if it is already installed.
 
 use std::{
     net::SocketAddr,
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::Arc,
     time::Duration,
 };
 
-use anyhow::Context;
-use clap::{Parser, Subcommand};
-use metrics_exporter_prometheus::PrometheusBuilder;
+use clap::{Args, Parser, Subcommand};
+use spawn_api::{ApiError, ErrorCode};
+use spawn_cli::{ClientArgs, ClientCommand, Settings};
 use spawn_core::{
-    identity::NodeIdentity,
-    telemetry::{self, LogFormat},
+    install, paths,
+    telemetry::{self, LogFormat, LogOutput},
 };
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::{Registry, Role, Scope};
-use spawn_orch_relay::{Relay, RelayConfig};
-use spawn_orch_web::{ReadinessCheck, WebConfig, WebState};
 use spawn_orchestrator::{
-    RegistryDirectory, SEEN_FLUSH_INTERVAL,
     admin::{self, AdminAction},
-    disconnect_revoked, flush_seen, https, keep_seen_fresh, migrations,
+    migrations,
+    server::{self, ServeConfig},
+    setup,
 };
-use tokio::sync::watch;
 
-/// How often rate-limiter and metrics housekeeping runs.
-const UPKEEP_INTERVAL: Duration = Duration::from_secs(5);
-/// How often `/readyz` re-checks that the database answers.
-const DB_PING_INTERVAL: Duration = Duration::from_secs(5);
-/// How long a database ping may take before the check fails.
-const DB_PING_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// Spawn orchestrator server.
+/// Spawn Control: manage and run commands on your machines.
+///
+/// Run with no arguments to install Spawn Control on this machine.
 #[derive(Debug, Parser)]
-#[command(name = "spawn-orchestrator", version)]
-struct Args {
-    /// Address for the HTTPS API and probes (TLS 1.3 with the orchestrator
-    /// key; the CLI pins its fingerprint). Use 0.0.0.0:8443 to let
-    /// technicians reach it from their workstations.
-    #[arg(long, env = "SPAWN_LISTEN", default_value = "127.0.0.1:8443")]
-    listen: SocketAddr,
+#[command(name = "spawn", version)]
+struct Cli {
+    /// Emit machine-readable JSON (stable schema, see docs/json-schemas).
+    #[arg(long, global = true)]
+    json: bool,
 
-    /// UDP address for node QUIC connections (mutually authenticated TLS 1.3).
-    #[arg(long, env = "SPAWN_QUIC_LISTEN", default_value = "0.0.0.0:4433")]
-    quic_listen: SocketAddr,
-
-    /// Directory for the orchestrator key and the database (`spawn.db`).
-    #[arg(long, env = "SPAWN_DATA_DIR", default_value = "data", global = true)]
-    data_dir: PathBuf,
+    #[command(flatten)]
+    client: ClientArgs,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -60,16 +49,82 @@ struct Args {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Local administration on the orchestrator host (no API token needed;
-    /// every action is audited as `system`).
+    /// Install or update Spawn Control on this machine (what running the
+    /// file does). Needs administrator rights; asks for them on Windows.
+    Install {
+        /// Wait for Enter before closing.
+        #[arg(long)]
+        pause: bool,
+        #[arg(long, hide = true)]
+        elevated_request: Option<PathBuf>,
+    },
+    /// Remove Spawn Control from this machine. The key and database are
+    /// kept unless --purge is given.
+    Uninstall {
+        /// Also delete the key and database.
+        #[arg(long)]
+        purge: bool,
+        /// Wait for Enter before closing.
+        #[arg(long)]
+        pause: bool,
+        #[arg(long, hide = true)]
+        elevated_request: Option<PathBuf>,
+    },
+    /// Show whether Spawn Control is installed and running.
+    Status,
+    /// Make node setup files: copy one to a machine and run it to install
+    /// the agent there. No typing needed on the machine.
+    NodeInstaller {
+        /// Folder for the files [default: this user's Desktop].
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// How long the files work, e.g. 7d (at most 30d).
+        #[arg(long, default_value = "30d")]
+        ttl: String,
+        /// How many machines may use them.
+        #[arg(long, default_value_t = setup::NODE_SETUP_USES)]
+        uses: u32,
+    },
+    /// Run the control service in this window (for testing; the installed
+    /// service starts by itself).
+    Serve(ServeArgs),
+    /// Entry point for the service manager.
+    #[command(hide = true)]
+    Service(ServeArgs),
+    /// Local administration on this machine, without an API token (needs
+    /// administrator rights; every action is audited as `system`).
     Admin {
-        /// Emit machine-readable JSON (see docs/json-schemas).
-        #[arg(long, global = true)]
-        json: bool,
+        /// Data directory [default: the installed service's].
+        #[arg(long, env = "SPAWN_DATA_DIR", global = true)]
+        data_dir: Option<PathBuf>,
 
         #[command(subcommand)]
         action: AdminCommand,
     },
+    #[command(flatten)]
+    Client(ClientCommand),
+}
+
+#[derive(Debug, Clone, Args)]
+struct ServeArgs {
+    /// Data directory [default: the installed service's].
+    #[arg(long, env = "SPAWN_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+    /// HTTPS API address [default: control.conf, else 127.0.0.1:8443].
+    #[arg(long, env = "SPAWN_LISTEN")]
+    listen: Option<SocketAddr>,
+    /// Node (QUIC) address [default: control.conf, else 0.0.0.0:4433].
+    #[arg(long, env = "SPAWN_QUIC_LISTEN")]
+    quic_listen: Option<SocketAddr>,
+    /// Addresses given to nodes, comma-separated [default: detected].
+    #[arg(long, env = "SPAWN_ADVERTISE", value_delimiter = ',')]
+    advertise: Vec<String>,
+}
+
+impl ServeArgs {
+    fn resolve(self) -> anyhow::Result<ServeConfig> {
+        ServeConfig::resolve(self.data_dir, self.listen, self.quic_listen, self.advertise)
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -120,75 +175,196 @@ fn parse_ttl(text: &str) -> Result<Ttl, String> {
         .map_err(|err| err.to_string())
 }
 
-/// `/readyz` check: the relay is accepting node connections.
-struct RelayAccepting(Arc<AtomicBool>);
-
-impl ReadinessCheck for RelayAccepting {
-    fn name(&self) -> &'static str {
-        "relay"
-    }
-
-    fn status(&self) -> Result<(), String> {
-        if self.0.load(Ordering::Relaxed) {
-            Ok(())
-        } else {
-            Err("relay is not accepting connections".into())
-        }
-    }
-}
-
-/// `/readyz` check: the database answered its last ping.
-struct DatabaseReachable(Arc<AtomicBool>);
-
-impl ReadinessCheck for DatabaseReachable {
-    fn name(&self) -> &'static str {
-        "database"
-    }
-
-    fn status(&self) -> Result<(), String> {
-        if self.0.load(Ordering::Relaxed) {
-            Ok(())
-        } else {
-            Err("database did not answer its last ping".into())
-        }
-    }
-}
-
-/// Pings the database every [`DB_PING_INTERVAL`] and records the result.
-async fn watch_database(db: Db, reachable: Arc<AtomicBool>) {
-    let mut tick = tokio::time::interval(DB_PING_INTERVAL);
-    loop {
-        tick.tick().await;
-        let ok = matches!(
-            tokio::time::timeout(DB_PING_TIMEOUT, db.ping()).await,
-            Ok(Ok(()))
-        );
-        if reachable.swap(ok, Ordering::Relaxed) != ok {
-            if ok {
-                tracing::info!("database reachable again");
-            } else {
-                tracing::error!("database ping failed");
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let json = cli.json;
+    match cli.command {
+        None => double_click(),
+        Some(Command::Install {
+            pause,
+            elevated_request,
+        }) => {
+            let code = install::with_admin_rights(
+                &["install"],
+                elevated_request.as_deref(),
+                |invoker, progress| {
+                    setup::install(invoker, progress).map_err(|err| format!("{err:#}"))
+                },
+            );
+            if pause {
+                install::pause();
             }
+            exit(code)
+        }
+        Some(Command::Uninstall {
+            purge,
+            pause,
+            elevated_request,
+        }) => {
+            let args: &[&str] = if purge {
+                &["uninstall", "--purge"]
+            } else {
+                &["uninstall"]
+            };
+            let code = install::with_admin_rights(
+                args,
+                elevated_request.as_deref(),
+                |invoker, progress| {
+                    setup::uninstall(invoker, progress, purge).map_err(|err| format!("{err:#}"))
+                },
+            );
+            if pause {
+                install::pause();
+            }
+            exit(code)
+        }
+        Some(Command::Status) => {
+            println!("{}", setup::status());
+            ExitCode::SUCCESS
+        }
+        Some(Command::NodeInstaller { out, ttl, uses }) => {
+            spawn_cli::finish(node_installer(&cli.client, out, &ttl, uses), json)
+        }
+        Some(Command::Serve(args)) => run_server(args, false),
+        Some(Command::Service(args)) => run_server(args, true),
+        Some(Command::Admin { data_dir, action }) => {
+            let data_dir = data_dir.unwrap_or_else(paths::control_data_dir);
+            run_admin(&data_dir, json, action)
+        }
+        Some(Command::Client(command)) => {
+            spawn_cli::finish(spawn_cli::run(&cli.client, command), json)
         }
     }
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<std::process::ExitCode> {
-    let mut args = Args::parse();
-    if let Some(Command::Admin { json, action }) = args.command.take() {
-        return Ok(run_admin(&args.data_dir, json, action).await);
-    }
-    serve(args).await?;
-    Ok(std::process::ExitCode::SUCCESS)
+fn exit(code: i32) -> ExitCode {
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
-/// Runs one `admin` subcommand against the store in `data_dir`.
-async fn run_admin(
-    data_dir: &std::path::Path,
-    json: bool,
-    command: AdminCommand,
-) -> std::process::ExitCode {
+/// No arguments: install if needed, otherwise show how to use it.
+fn double_click() -> ExitCode {
+    if setup::is_installed() {
+        println!("{}\n", setup::status());
+        println!(
+            "Spawn Control is installed. Open a terminal and use the `spawn` command:\n  \
+             spawn node pending        machines waiting for approval\n  \
+             spawn node approve <id>   approve one\n  \
+             spawn node-installer      new node setup files on your Desktop\n  \
+             spawn --help              everything else\n\n\
+             To reinstall or update, run `spawn install`. To remove it, use Apps & Features\n\
+             (Windows) or `sudo spawn uninstall`."
+        );
+        install::pause();
+        return ExitCode::SUCCESS;
+    }
+    let code = install::with_admin_rights(&["install"], None, |invoker, progress| {
+        setup::install(invoker, progress).map_err(|err| format!("{err:#}"))
+    });
+    install::pause();
+    exit(code)
+}
+
+fn node_installer(
+    client: &ClientArgs,
+    out: Option<PathBuf>,
+    ttl: &str,
+    uses: u32,
+) -> Result<(serde_json::Value, String), ApiError> {
+    let fail = |message: String| ApiError::new(ErrorCode::Internal, message);
+    let ttl = spawn_core::time::parse_duration(ttl)
+        .map_err(|err| ApiError::new(ErrorCode::ValidationFailed, err.to_string()))?;
+    let settings = Settings::resolve(client)?;
+    let dir = match out {
+        Some(dir) => dir,
+        None => install::current_invoker()
+            .map(|invoker| invoker.desktop)
+            .map_err(|err| fail(err.to_string()))?,
+    };
+    let (files, created) = setup::make_node_setups(&settings, &dir, ttl, uses, None)
+        .map_err(|err| fail(format!("{err:#}")))?;
+    let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+    let document = serde_json::json!({
+        "files": names,
+        "token_id": created.token_id,
+        "expires_at": created.expires_at,
+        "max_uses": created.max_uses,
+        "join": created.join,
+    });
+    let text = format!(
+        "Node setup files (valid until {}, up to {} machines):\n  {}\n\n\
+         Copy one to each machine and run it (double-click on Windows; `sudo` on Linux).\n\
+         Then approve each machine: `spawn node pending`, `spawn node approve <id> ...`.",
+        spawn_core::time::format_utc(created.expires_at),
+        created.max_uses,
+        names.join("\n  "),
+    );
+    Ok((document, text))
+}
+
+/// `serve` (foreground, logs to stderr) or `service` (service manager,
+/// logs to a file in the data directory on Windows).
+fn run_server(args: ServeArgs, as_service: bool) -> ExitCode {
+    let config = match args.resolve() {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("spawn: {err:#}");
+            return ExitCode::from(2);
+        }
+    };
+    let output = if as_service && cfg!(windows) {
+        LogOutput::File(config.data_dir.join("logs").join("spawn.log"))
+    } else {
+        LogOutput::Stderr
+    };
+    if let Err(err) =
+        telemetry::init_to("spawn", env!("CARGO_PKG_VERSION"), LogFormat::Json, &output)
+    {
+        eprintln!("spawn: {err}");
+        return ExitCode::FAILURE;
+    }
+
+    #[cfg(windows)]
+    if as_service {
+        let result = install::run_service(paths::CONTROL_SERVICE, move |stop| {
+            let shutdown = async {
+                let _ = tokio::task::spawn_blocking(move || stop.wait()).await;
+            };
+            u32::from(run_runtime(config.clone(), shutdown) != 0)
+        });
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                tracing::error!(%err, "cannot run as a service");
+                eprintln!("spawn: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    exit(run_runtime(config, server::shutdown_signal()))
+}
+
+fn run_runtime(config: ServeConfig, shutdown: impl Future<Output = ()> + Send) -> i32 {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            tracing::error!(%err, "cannot start the runtime");
+            return 1;
+        }
+    };
+    match runtime.block_on(server::serve(config, shutdown)) {
+        Ok(()) => 0,
+        Err(err) => {
+            tracing::error!(err = format!("{err:#}"), "control service failed");
+            eprintln!("spawn: {err:#}");
+            1
+        }
+    }
+}
+
+fn run_admin(data_dir: &Path, json: bool, command: AdminCommand) -> ExitCode {
     let action = match command {
         AdminCommand::CreateToken {
             user,
@@ -206,7 +382,7 @@ async fn run_admin(
         }
         AdminCommand::AddSite { site_id, name } => AdminAction::AddSite { site_id, name },
     };
-    let result = async {
+    let work = async {
         let db = Db::open(&data_dir.join("spawn.db"))
             .await
             .map_err(|err| format!("cannot open the database: {err}"))?;
@@ -217,8 +393,12 @@ async fn run_admin(
         let outcome = admin::run(&registry, action).await;
         db.close().await;
         Ok::<_, String>(outcome)
-    }
-    .await;
+    };
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| err.to_string())
+        .and_then(|runtime| runtime.block_on(work));
 
     let error = match result {
         Ok(Ok(output)) => {
@@ -227,160 +407,11 @@ async fn run_admin(
             } else {
                 println!("{}", output.text);
             }
-            return std::process::ExitCode::SUCCESS;
+            return ExitCode::SUCCESS;
         }
         Ok(Err(err)) => err,
-        Err(message) => spawn_api::ApiError::new(spawn_api::ErrorCode::Internal, message),
+        Err(message) => ApiError::new(ErrorCode::Internal, message),
     };
-    if json {
-        println!(
-            "{}",
-            serde_json::to_string(&error).unwrap_or_else(|_| "{}".to_owned())
-        );
-    } else {
-        eprintln!("spawn-orchestrator: {}", error.error.message);
-    }
+    spawn_cli::report(&error, json);
     error.code().exit_code().into()
-}
-
-async fn serve(args: Args) -> anyhow::Result<()> {
-    telemetry::init(
-        "spawn-orchestrator",
-        env!("CARGO_PKG_VERSION"),
-        LogFormat::Json,
-    )?;
-
-    let recorder = PrometheusBuilder::new().build_recorder();
-    let metrics_handle = recorder.handle();
-    metrics::set_global_recorder(recorder)
-        .map_err(|_| anyhow::anyhow!("a metrics recorder is already installed"))?;
-
-    // Orchestrator identity: agents pin this key's fingerprint at install time.
-    let key_file = args.data_dir.join("orchestrator.key");
-    let (identity, created) = NodeIdentity::load_or_create(&key_file)
-        .with_context(|| format!("loading orchestrator key {}", key_file.display()))?;
-    let fingerprint = identity.fingerprint();
-    std::fs::write(
-        args.data_dir.join("orchestrator.fingerprint"),
-        format!("{fingerprint}\n"),
-    )
-    .context("writing orchestrator.fingerprint")?;
-    tracing::info!(%fingerprint, created, "orchestrator identity loaded");
-
-    let db_path = args.data_dir.join("spawn.db");
-    let db = Db::open(&db_path).await?;
-    db.migrate(migrations())
-        .await
-        .context("migrating the database")?;
-    tracing::info!(path = %db_path.display(), "database ready");
-    let db_reachable = Arc::new(AtomicBool::new(true));
-    tokio::spawn(watch_database(db.clone(), Arc::clone(&db_reachable)));
-
-    let events = EventBus::new();
-    let registry = Registry::new(db.clone(), Arc::new(SystemClock), events.clone());
-    let directory = Arc::new(RegistryDirectory::new(registry.clone()));
-    let relay = Relay::bind(&identity, RelayConfig::new(args.quic_listen), directory)
-        .context("starting the node relay")?;
-    tracing::info!(listen = %relay.local_addr()?, "relay listening (QUIC)");
-    let sessions = relay.sessions();
-    let revocations = {
-        let (events, sessions) = (events.clone(), Arc::clone(&sessions));
-        tokio::spawn(async move { disconnect_revoked(&events, sessions).await })
-    };
-    let seen = tokio::spawn(keep_seen_fresh(
-        registry.clone(),
-        Arc::clone(&sessions),
-        SEEN_FLUSH_INTERVAL,
-    ));
-
-    let checks: Vec<Arc<dyn ReadinessCheck>> = vec![
-        Arc::new(DatabaseReachable(db_reachable)),
-        Arc::new(RelayAccepting(relay.accepting())),
-    ];
-    let (app, upkeep) = spawn_orch_web::router(
-        WebState::new(metrics_handle, checks, registry.clone()),
-        &WebConfig::default(),
-    )?;
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(UPKEEP_INTERVAL);
-        loop {
-            tick.tick().await;
-            upkeep.run();
-        }
-    });
-
-    let (stop, stopped) = watch::channel(());
-    let wait = |mut rx: watch::Receiver<()>| async move {
-        let _ = rx.changed().await;
-    };
-
-    let relay_task = tokio::spawn(relay.run(wait(stopped.clone())));
-
-    let tcp = tokio::net::TcpListener::bind(args.listen)
-        .await
-        .with_context(|| format!("binding {}", args.listen))?;
-    let tls = spawn_core::tls::https_server_config(&identity).context("configuring HTTPS")?;
-    tracing::info!(listen = %args.listen, %fingerprint, "HTTPS API listening");
-    let mut http_task = tokio::spawn(https::serve(tcp, tls, app, wait(stopped)));
-
-    tokio::select! {
-        () = shutdown_signal() => {}
-        result = &mut http_task => {
-            tracing::error!(?result, "HTTP server stopped unexpectedly");
-        }
-    }
-    let _ = stop.send(());
-    let _ = tokio::join!(relay_task, http_task);
-    seen.abort();
-    revocations.abort();
-    flush_seen(&registry, &sessions).await;
-    db.close().await;
-    tracing::info!("orchestrator stopped");
-    Ok(())
-}
-
-/// Resolves on Ctrl-C, or SIGTERM on Unix (systemd stop).
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        if let Err(err) = tokio::signal::ctrl_c().await {
-            tracing::error!(%err, "cannot listen for Ctrl-C");
-            std::future::pending::<()>().await;
-        }
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
-            }
-            Err(err) => {
-                tracing::error!(%err, "cannot listen for SIGTERM");
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
-    }
-    tracing::info!("shutdown signal received");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every module's migrations apply together to a fresh store, twice
-    /// (versions are unique across modules and re-running is a no-op).
-    #[tokio::test]
-    async fn all_module_migrations_apply_to_a_fresh_store() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Db::open(&dir.path().join("spawn.db")).await.unwrap();
-        db.migrate(migrations()).await.unwrap();
-        db.migrate(migrations()).await.unwrap();
-    }
 }

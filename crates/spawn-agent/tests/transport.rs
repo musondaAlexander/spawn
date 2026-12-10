@@ -536,3 +536,43 @@ async fn enrolment_attempts_are_rate_limited_per_source_address() {
     assert_eq!(code, u64::from(close::NOT_ENROLLED));
     relay.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_tries_each_address_and_enrols_from_a_token_file() {
+    let orchestrator = NodeIdentity::generate().unwrap();
+    let directory = TestDirectory::with_token(TOKEN);
+    let relay = RunningRelay::with(
+        &orchestrator,
+        RelayConfig::new(loopback()),
+        Arc::clone(&directory),
+    );
+    let state = tempfile::tempdir().unwrap();
+    let key_file = state.path().join("node.key");
+    let token_file = state.path().join("enroll.token");
+    std::fs::write(
+        &token_file,
+        format!(
+            "{TOKEN}
+"
+        ),
+    )
+    .unwrap();
+
+    // The first address does not resolve; the agent must move on to the next.
+    let mut config = fast_config(relay.addr, &orchestrator);
+    config.orchestrator = format!("no-such-host.invalid:4433, {}", relay.addr);
+    config.node_id_file = Some(host::node_id_file(&key_file));
+    config.enroll_token_file = Some(token_file.clone());
+    let agent = start_agent(config);
+    let key = agent.identity.public_key();
+
+    eventually("enrolled from the token file", || {
+        directory.entry(&key).is_some()
+    })
+    .await;
+    eventually("token file deleted", || !token_file.exists()).await;
+    directory.set_state(&key, State::Active);
+    eventually("connected", || relay.sessions.get(&key).is_some()).await;
+    assert_eq!(agent.shutdown().await, Stop::Shutdown);
+    relay.shutdown().await;
+}

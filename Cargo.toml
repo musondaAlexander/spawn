@@ -38,6 +38,7 @@ publish = false
 spawn-proto          = { path = "crates/spawn-proto" }
 spawn-core           = { path = "crates/spawn-core" }
 spawn-api            = { path = "crates/spawn-api" }
+spawn-cli            = { path = "crates/spawn-cli" }
 spawn-orch-kernel    = { path = "crates/orchestrator/spawn-orch-kernel" }
 spawn-orch-audit     = { path = "crates/orchestrator/spawn-orch-audit" }
 spawn-orch-registry  = { path = "crates/orchestrator/spawn-orch-registry" }
@@ -82,6 +83,8 @@ tower-http         = { version = "0.7.1", features = ["catch-panic", "request-id
 tower_governor     = { version = "0.8.0", default-features = false, features = ["axum"] }
 tracing            = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "std", "registry", "ansi"] }
+# Windows service registration and dispatch for the self-installing programs.
+windows-service    = "0.8.1"
 zeroize            = "1.9.2"
 
 # Test-only

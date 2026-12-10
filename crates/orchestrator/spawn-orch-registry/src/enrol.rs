@@ -3,6 +3,10 @@
 //! A pre-filled token names the node, so the node is active at once. That is
 //! a pre-approval, so creating one also needs the `node:approve` scope. A
 //! generic token creates a pending node that an admin must approve.
+//!
+//! An *installer* token (carried by a node setup file) is a generic token
+//! that may be used up to `max_uses` times. It never pre-fills, so every
+//! node it enrols still waits for approval.
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -23,6 +27,8 @@ use crate::{
 
 const MIN_TTL: Duration = Duration::from_secs(60);
 const MAX_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
+/// Most nodes one installer token may enrol.
+pub const MAX_INSTALLER_USES: u32 = 1000;
 
 const ENROLL_TOKEN_CREATE: Action = Action::new("enroll_token.create");
 const NODE_ENROLL: Action = Action::new("node.enroll");
@@ -70,6 +76,19 @@ pub struct IssuedEnrollToken {
     pub expires_at: Timestamp,
     /// Whether the node will be active at once.
     pub prefilled: bool,
+    /// How many nodes it may enrol.
+    pub max_uses: u32,
+}
+
+/// A request for a multi-use installer token (node setup files).
+#[derive(Debug, Clone)]
+pub struct NewInstallerToken {
+    /// Lifetime, 1 minute to 30 days.
+    pub ttl: Duration,
+    /// How many nodes it may enrol, 1 to [`MAX_INSTALLER_USES`].
+    pub max_uses: u32,
+    /// Optional note for the audit log.
+    pub reason: Option<String>,
 }
 
 /// An agent asks to enrol.
@@ -107,7 +126,8 @@ struct TokenRow {
     token_id: String,
     created_by: String,
     expires_at: Timestamp,
-    used_at: Option<Timestamp>,
+    uses: i64,
+    max_uses: i64,
     prefill_display_name: Option<String>,
     prefill_alias: Option<String>,
     prefill_owner: Option<String>,
@@ -163,18 +183,51 @@ impl Registry {
         if request.prefill.is_some() {
             by.require(Scope::NodeApprove)?;
         }
-        if !(MIN_TTL..=MAX_TTL).contains(&request.ttl) {
+        self.issue_enroll_token(by, request.ttl, request.prefill.as_ref(), 1, request.reason)
+            .await
+    }
+
+    /// Creates a multi-use installer token for node setup files. Nodes it
+    /// enrols are always pending.
+    ///
+    /// # Errors
+    /// [`RegistryError::Forbidden`] without `node:enroll`,
+    /// [`RegistryError::Validation`] for bad input.
+    pub async fn create_installer_token(
+        &self,
+        by: &Principal,
+        request: NewInstallerToken,
+    ) -> Result<IssuedEnrollToken, RegistryError> {
+        by.require(Scope::NodeEnroll)?;
+        if !(1..=MAX_INSTALLER_USES).contains(&request.max_uses) {
+            return Err(invalid(format!(
+                "max_uses must be between 1 and {MAX_INSTALLER_USES}"
+            )));
+        }
+        self.issue_enroll_token(by, request.ttl, None, request.max_uses, request.reason)
+            .await
+    }
+
+    async fn issue_enroll_token(
+        &self,
+        by: &Principal,
+        ttl: Duration,
+        given_prefill: Option<&Prefill>,
+        max_uses: u32,
+        reason: Option<String>,
+    ) -> Result<IssuedEnrollToken, RegistryError> {
+        if !(MIN_TTL..=MAX_TTL).contains(&ttl) {
             return Err(invalid("ttl must be between 1 minute and 30 days"));
         }
-        let reason = validate::optional_text("reason", request.reason.as_deref())?;
+        let reason = validate::optional_text("reason", reason.as_deref())?;
 
         let now = self.now();
-        let expires_at = now.saturating_add(request.ttl);
+        let expires_at = now.saturating_add(ttl);
         let mut tx = self.db.writer().begin().await?;
 
         let mut prefill = Prefill::default();
-        let prefilled = request.prefill.is_some();
-        if let Some(given) = &request.prefill {
+        let prefilled = given_prefill.is_some();
+        if let Some(given) = given_prefill {
             prefill = Prefill {
                 display_name: validate::text("display_name", &given.display_name)?,
                 alias: given.alias.as_deref().map(validate::alias).transpose()?,
@@ -198,8 +251,8 @@ impl Registry {
         sqlx::query(
             "INSERT INTO enroll_tokens (token_id, token_hash, created_by, created_at, expires_at, \
              prefill_display_name, prefill_alias, prefill_owner, prefill_role, prefill_site_id, \
-             prefill_device_type, prefill_purpose, prefill_tags) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             prefill_device_type, prefill_purpose, prefill_tags, max_uses) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&token_id)
         .bind(&secret.hash()[..])
@@ -214,6 +267,7 @@ impl Registry {
         .bind(some(&prefill.device_type))
         .bind(some(&prefill.purpose))
         .bind(json!(prefill.tags).to_string())
+        .bind(i64::from(max_uses))
         .execute(&mut *tx)
         .await?;
         append(
@@ -228,6 +282,7 @@ impl Registry {
                 detail: json!({
                     "api_token": by.token_id(),
                     "prefilled": prefilled,
+                    "max_uses": max_uses,
                     "expires_at": expires_at.0,
                     "display_name": some(&prefill.display_name),
                     "device_type": some(&prefill.device_type),
@@ -244,6 +299,7 @@ impl Registry {
             secret,
             expires_at,
             prefilled,
+            max_uses,
         })
     }
 
@@ -292,7 +348,7 @@ impl Registry {
         }
 
         let token: Option<TokenRow> = sqlx::query_as(
-            "SELECT token_id, created_by, expires_at, used_at, prefill_display_name, prefill_alias, \
+            "SELECT token_id, created_by, expires_at, uses, max_uses, prefill_display_name, prefill_alias, \
              prefill_owner, prefill_role, prefill_site_id, prefill_device_type, prefill_purpose, \
              prefill_tags FROM enroll_tokens WHERE token_hash = ?",
         )
@@ -300,7 +356,7 @@ impl Registry {
         .fetch_optional(&mut *tx)
         .await?;
         let token = match token {
-            Some(token) if token.used_at.is_none() && token.expires_at > now => token,
+            Some(token) if token.uses < token.max_uses && token.expires_at > now => token,
             _ => return Err(Failure::Refused(EnrollRefused::Token)),
         };
 
@@ -362,12 +418,14 @@ impl Registry {
         tags.insert("arch".into(), arch.clone());
         write_tags(&mut tx, &node_id, &tags).await?;
 
-        sqlx::query("UPDATE enroll_tokens SET used_at = ?, used_by = ? WHERE token_id = ?")
-            .bind(now)
-            .bind(&node_id)
-            .bind(&token.token_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE enroll_tokens SET used_at = ?, used_by = ?, uses = uses + 1 WHERE token_id = ?",
+        )
+        .bind(now)
+        .bind(&node_id)
+        .bind(&token.token_id)
+        .execute(&mut *tx)
+        .await?;
         append(
             &mut tx,
             now,
@@ -380,6 +438,8 @@ impl Registry {
                 detail: json!({
                     "enroll_token": token.token_id,
                     "token_created_by": token.created_by,
+                    "token_use": token.uses + 1,
+                    "token_max_uses": token.max_uses,
                     "status": status.as_str(),
                     "fingerprint": fingerprint(&request.public_key),
                     "display_name": display_name,

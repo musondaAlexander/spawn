@@ -1,21 +1,30 @@
-//! Agent configuration from command-line flags and environment variables.
-//! (The installer writes a config file from S5.)
+//! Agent configuration: command-line flags, environment variables, and the
+//! `agent.conf` file the node setup writes (first match wins).
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
-use spawn_core::identity::Fingerprint;
+use spawn_core::{conf::Conf, identity::Fingerprint, paths};
 use spawn_proto::{EnrollToken, NodeId};
 
 use crate::host;
 
 /// Usage text for `--help` and configuration errors.
 pub const USAGE: &str = "\
-usage: spawn-agent [options]
+usage: spawn-agent                    install from a node setup file (what double-click does)
+       spawn-agent install            the same, explicitly (Linux: run with sudo)
+       spawn-agent uninstall [--purge] remove the agent (--purge also deletes its key)
+       spawn-agent status             show whether the agent is installed and enrolled
+       spawn-agent [options]          run in this window (for testing)
 
-  --orchestrator HOST:PORT          orchestrator QUIC address   [SPAWN_ORCHESTRATOR]
-  --orchestrator-fingerprint FP     pinned key, SHA256:<hex>     [SPAWN_ORCHESTRATOR_FP]
-  --key-file PATH                   node key file                [SPAWN_KEY_FILE]
-  --enroll TOKEN                    one-time enrolment token     [SPAWN_ENROLL_TOKEN]
+options:
+  --config PATH                     settings file          [SPAWN_AGENT_CONFIG]
+  --orchestrator HOST:PORT[,…]      control addresses      [SPAWN_ORCHESTRATOR]
+  --orchestrator-fingerprint FP     pinned key, SHA256:<hex> [SPAWN_ORCHESTRATOR_FP]
+  --key-file PATH                   node key file          [SPAWN_KEY_FILE]
+  --enroll TOKEN                    one-time enrolment token [SPAWN_ENROLL_TOKEN]
                                     (ignored once the node has enrolled)
   --print-fingerprint               create/load the key, print its fingerprint, exit
   --version | --help
@@ -28,7 +37,8 @@ exit codes: 0 stopped, 1 error, 2 bad configuration, 3 revoked,
 /// Agent settings.
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
-    /// Orchestrator address (`host:port`), resolved on every connection attempt.
+    /// Control addresses (`host:port`, comma-separated), tried in turn and
+    /// resolved on every connection attempt.
     pub orchestrator: String,
     /// Pinned orchestrator key fingerprint.
     pub orchestrator_fingerprint: Fingerprint,
@@ -41,6 +51,9 @@ pub struct AgentConfig {
     pub node_id_file: Option<PathBuf>,
     /// One-time enrolment token, used only while `node_id` is empty.
     pub enroll_token: Option<EnrollToken>,
+    /// A file holding the enrolment token (left by the node setup); read
+    /// when `enroll_token` is unset, deleted once the node has enrolled.
+    pub enroll_token_file: Option<PathBuf>,
     /// Heartbeat interval.
     pub heartbeat: Duration,
     /// Reconnect backoff floor.
@@ -64,6 +77,7 @@ impl AgentConfig {
             node_id: NodeId::from(""),
             node_id_file: None,
             enroll_token: None,
+            enroll_token_file: None,
             heartbeat: Duration::from_secs(30),
             backoff_min: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),
@@ -71,11 +85,53 @@ impl AgentConfig {
     }
 }
 
+/// Platform defaults; tests substitute their own.
+#[derive(Debug, Clone)]
+pub struct Defaults {
+    /// The settings file the node setup writes.
+    pub config_file: PathBuf,
+    /// The key file.
+    pub key_file: PathBuf,
+}
+
+impl Defaults {
+    /// The installed locations.
+    #[must_use]
+    pub fn platform() -> Self {
+        Self {
+            config_file: paths::agent_config_file(),
+            key_file: default_key_file(),
+        }
+    }
+}
+
 /// What the command line asked for.
 #[derive(Debug)]
 pub enum Command {
-    /// Run the service.
-    Run(AgentConfig),
+    /// No arguments: install from this setup file, or show the status.
+    DoubleClick,
+    /// Run in the foreground.
+    Run(Box<AgentConfig>),
+    /// Run under the service manager with the installed settings.
+    Service,
+    /// Install from this setup file.
+    Install {
+        /// Wait for Enter before closing.
+        pause: bool,
+        /// Set in the elevated copy (Windows).
+        elevated_request: Option<PathBuf>,
+    },
+    /// Remove the agent.
+    Uninstall {
+        /// Also delete the key and enrolment.
+        purge: bool,
+        /// Wait for Enter before closing.
+        pause: bool,
+        /// Set in the elevated copy (Windows).
+        elevated_request: Option<PathBuf>,
+    },
+    /// Show the installation status.
+    Status,
     /// Print the node key fingerprint.
     PrintFingerprint(PathBuf),
     /// Print the version.
@@ -88,7 +144,7 @@ pub enum Command {
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     /// A required setting is missing.
-    #[error("missing {flag} (or {env})")]
+    #[error("missing {flag} (or {env}, or a settings file)")]
     Missing {
         /// Flag name.
         flag: &'static str,
@@ -101,44 +157,88 @@ pub enum ConfigError {
     /// The fingerprint is malformed.
     #[error("invalid --orchestrator-fingerprint (expected SHA256:<64 hex>)")]
     BadFingerprint,
+    /// The settings file is malformed or unreadable.
+    #[error(transparent)]
+    File(#[from] spawn_core::conf::ConfError),
 }
 
 /// Default key file location for the platform.
 #[must_use]
 pub fn default_key_file() -> PathBuf {
-    if cfg!(windows) {
-        std::env::var_os("ProgramData")
-            .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)
-            .join("Spawn")
-            .join("node.key")
-    } else if cfg!(target_os = "macos") {
-        PathBuf::from("/Library/Application Support/Spawn/node.key")
-    } else {
-        PathBuf::from("/var/lib/spawn/node.key")
-    }
+    paths::agent_data_dir().join("node.key")
 }
 
-/// Parses flags (excluding the program name), falling back to `env`.
+/// The enrolment token file next to the key.
+#[must_use]
+pub fn enroll_token_file(key_file: &Path) -> PathBuf {
+    key_file.with_file_name("enroll.token")
+}
+
+fn subcommand(name: &str, args: impl Iterator<Item = String>) -> Result<Command, ConfigError> {
+    let (mut purge, mut pause, mut elevated_request) = (false, false, None);
+    let mut args = args;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--purge" if name == "uninstall" => purge = true,
+            "--pause" => pause = true,
+            "--elevated-request" => {
+                elevated_request = Some(PathBuf::from(args.next().ok_or_else(|| {
+                    ConfigError::BadArgument("--elevated-request needs a value".into())
+                })?));
+            }
+            other => return Err(ConfigError::BadArgument(other.to_owned())),
+        }
+    }
+    Ok(match name {
+        "install" => Command::Install {
+            pause,
+            elevated_request,
+        },
+        "uninstall" => Command::Uninstall {
+            purge,
+            pause,
+            elevated_request,
+        },
+        "service" => Command::Service,
+        _ => Command::Status,
+    })
+}
+
+/// Parses flags (excluding the program name), falling back to `env`, then
+/// to the settings file.
 ///
 /// # Errors
 /// [`ConfigError`] for unknown flags, missing values or bad settings.
 pub fn parse(
     args: impl IntoIterator<Item = String>,
     env: impl Fn(&str) -> Option<String>,
+    defaults: &Defaults,
 ) -> Result<Command, ConfigError> {
+    let mut args = args.into_iter().peekable();
+    match args.peek().map(String::as_str) {
+        None => return Ok(Command::DoubleClick),
+        Some(name @ ("install" | "uninstall" | "service" | "status")) => {
+            let name = name.to_owned();
+            args.next();
+            return subcommand(&name, args);
+        }
+        _ => {}
+    }
+
     let mut orchestrator = env("SPAWN_ORCHESTRATOR");
     let mut fingerprint = env("SPAWN_ORCHESTRATOR_FP");
     let mut key_file = env("SPAWN_KEY_FILE").map(PathBuf::from);
     let mut enroll_token = env("SPAWN_ENROLL_TOKEN");
+    let mut config_file = env("SPAWN_AGENT_CONFIG").map(PathBuf::from);
     let mut print_fingerprint = false;
 
-    let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
             args.next()
                 .ok_or_else(|| ConfigError::BadArgument(format!("{name} needs a value")))
         };
         match arg.as_str() {
+            "--config" => config_file = Some(PathBuf::from(value("--config")?)),
             "--orchestrator" => orchestrator = Some(value("--orchestrator")?),
             "--orchestrator-fingerprint" => {
                 fingerprint = Some(value("--orchestrator-fingerprint")?);
@@ -152,7 +252,19 @@ pub fn parse(
         }
     }
 
-    let key_file = key_file.unwrap_or_else(default_key_file);
+    let explicit_file = config_file.is_some();
+    let conf = Conf::load(&config_file.unwrap_or_else(|| defaults.config_file.clone()))?;
+    if explicit_file && conf.is_none() {
+        return Err(ConfigError::BadArgument("--config: file not found".into()));
+    }
+    let conf = conf.unwrap_or_default();
+    let orchestrator = orchestrator.or_else(|| conf.get("orchestrator").map(str::to_owned));
+    let fingerprint =
+        fingerprint.or_else(|| conf.get("orchestrator_fingerprint").map(str::to_owned));
+    let key_file = key_file
+        .or_else(|| conf.get("key_file").map(PathBuf::from))
+        .unwrap_or_else(|| defaults.key_file.clone());
+
     if print_fingerprint {
         return Ok(Command::PrintFingerprint(key_file));
     }
@@ -170,11 +282,24 @@ pub fn parse(
 
     let mut config = AgentConfig::new(orchestrator, fingerprint, key_file);
     config.node_id_file = Some(host::node_id_file(&config.key_file));
+    config.enroll_token_file = Some(enroll_token_file(&config.key_file));
     config.enroll_token = enroll_token
         .map(|token| token.trim().to_owned())
         .filter(|token| !token.is_empty())
         .map(EnrollToken::new);
-    Ok(Command::Run(config))
+    Ok(Command::Run(Box::new(config)))
+}
+
+/// The installed settings, for `spawn-agent service`.
+///
+/// # Errors
+/// [`ConfigError`] if the settings file is missing or incomplete.
+pub fn installed(defaults: &Defaults) -> Result<AgentConfig, ConfigError> {
+    let config = defaults.config_file.display().to_string();
+    match parse(["--config".to_owned(), config], |_| None, defaults)? {
+        Command::Run(config) => Ok(*config),
+        _ => Err(ConfigError::BadArgument("unexpected settings".into())),
+    }
 }
 
 #[cfg(test)]
@@ -187,8 +312,16 @@ mod tests {
 
     const FP: &str = "SHA256:abababababababababababababababababababababababababababababababab";
 
+    fn defaults(dir: &Path) -> Defaults {
+        Defaults {
+            config_file: dir.join("agent.conf"),
+            key_file: dir.join("node.key"),
+        }
+    }
+
     #[test]
     fn flags_override_environment() {
+        let dir = tempfile::tempdir().unwrap();
         let cmd = parse(
             args(&["--orchestrator", "flag:4433", "--key-file", "k"]),
             |name| match name {
@@ -196,6 +329,7 @@ mod tests {
                 "SPAWN_ORCHESTRATOR_FP" => Some(FP.into()),
                 _ => None,
             },
+            &defaults(dir.path()),
         )
         .unwrap();
         let Command::Run(config) = cmd else {
@@ -205,19 +339,52 @@ mod tests {
         assert_eq!(config.key_file, PathBuf::from("k"));
         assert_eq!(config.heartbeat, Duration::from_secs(30));
         assert_eq!(config.node_id_file, Some(PathBuf::from("node.id")));
+        assert_eq!(
+            config.enroll_token_file,
+            Some(PathBuf::from("enroll.token"))
+        );
         assert!(config.enroll_token.is_none());
     }
 
     #[test]
+    fn the_settings_file_fills_in_what_flags_leave_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let defaults = defaults(dir.path());
+        std::fs::write(
+            &defaults.config_file,
+            format!("orchestrator = 10.0.0.5:4433, ctl:4433\norchestrator_fingerprint = {FP}\n"),
+        )
+        .unwrap();
+        let config = installed(&defaults).unwrap();
+        assert_eq!(config.orchestrator, "10.0.0.5:4433, ctl:4433");
+        assert_eq!(config.key_file, defaults.key_file);
+
+        let Command::Run(config) =
+            parse(args(&["--orchestrator", "x:1"]), |_| None, &defaults).unwrap()
+        else {
+            panic!("expected run")
+        };
+        assert_eq!(config.orchestrator, "x:1", "flags win over the file");
+    }
+
+    #[test]
     fn enrolment_token_comes_from_flag_or_environment_and_is_redacted() {
+        let dir = tempfile::tempdir().unwrap();
         let token = "se_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-        for (list, env_token) in [(vec!["--enroll", token], None), (vec![], Some(token))] {
-            let cmd = parse(args(&list), |name| match name {
-                "SPAWN_ORCHESTRATOR" => Some("o:4433".into()),
-                "SPAWN_ORCHESTRATOR_FP" => Some(FP.into()),
-                "SPAWN_ENROLL_TOKEN" => env_token.map(str::to_owned),
-                _ => None,
-            })
+        for (list, env_token) in [
+            (vec!["--enroll", token], None),
+            (vec!["--key-file", "k"], Some(token)),
+        ] {
+            let cmd = parse(
+                args(&list),
+                |name| match name {
+                    "SPAWN_ORCHESTRATOR" => Some("o:4433".into()),
+                    "SPAWN_ORCHESTRATOR_FP" => Some(FP.into()),
+                    "SPAWN_ENROLL_TOKEN" => env_token.map(str::to_owned),
+                    _ => None,
+                },
+                &defaults(dir.path()),
+            )
             .unwrap();
             let Command::Run(config) = cmd else {
                 panic!("expected run")
@@ -229,8 +396,10 @@ mod tests {
 
     #[test]
     fn missing_and_bad_settings_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let defaults = defaults(dir.path());
         assert!(matches!(
-            parse(args(&[]), |_| None),
+            parse(args(&["--key-file", "k"]), |_| None, &defaults),
             Err(ConfigError::Missing { .. })
         ));
         assert!(matches!(
@@ -241,20 +410,47 @@ mod tests {
                     "--orchestrator-fingerprint",
                     "nope"
                 ]),
-                |_| None
+                |_| None,
+                &defaults
             ),
             Err(ConfigError::BadFingerprint)
         ));
         assert!(matches!(
-            parse(args(&["--bogus"]), |_| None),
+            parse(args(&["--bogus"]), |_| None, &defaults),
             Err(ConfigError::BadArgument(_))
         ));
+        assert!(installed(&defaults).is_err(), "no settings file");
     }
 
     #[test]
-    fn print_fingerprint_needs_no_orchestrator() {
+    fn subcommands_and_no_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let defaults = defaults(dir.path());
         assert!(matches!(
-            parse(args(&["--print-fingerprint"]), |_| None),
+            parse(args(&[]), |_| None, &defaults),
+            Ok(Command::DoubleClick)
+        ));
+        assert!(matches!(
+            parse(args(&["install", "--pause"]), |_| None, &defaults),
+            Ok(Command::Install {
+                pause: true,
+                elevated_request: None
+            })
+        ));
+        assert!(matches!(
+            parse(args(&["uninstall", "--purge"]), |_| None, &defaults),
+            Ok(Command::Uninstall { purge: true, .. })
+        ));
+        assert!(matches!(
+            parse(args(&["install", "--purge"]), |_| None, &defaults),
+            Err(ConfigError::BadArgument(_))
+        ));
+        assert!(matches!(
+            parse(args(&["service"]), |_| None, &defaults),
+            Ok(Command::Service)
+        ));
+        assert!(matches!(
+            parse(args(&["--print-fingerprint"]), |_| None, &defaults),
             Ok(Command::PrintFingerprint(_))
         ));
     }
