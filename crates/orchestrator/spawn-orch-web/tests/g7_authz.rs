@@ -11,6 +11,9 @@
 //! - Human-only scopes (`node:approve`, `node:revoke`) are never granted by
 //!   default, so the technician/Claude credential can never approve or deny.
 //! - A token's scopes are capped by its user's *current* role.
+//! - S4: listing nodes needs `node:read`; running and cancelling commands
+//!   need `node:exec`, which is in admins' and technicians' defaults but
+//!   never viewers'. A forbidden exec creates no job and no audit row.
 
 #![allow(
     clippy::unwrap_used,
@@ -35,6 +38,8 @@ use spawn_orch_kernel::{Db, EventBus, ManualClock, Timestamp};
 use spawn_orch_registry::{
     Enrolment, IssueApiToken, NewEnrollToken, Registry, Role, Scope, Secret,
 };
+use spawn_orch_relay::Sessions;
+use spawn_orch_scheduler::Scheduler;
 use spawn_orch_web::{WebConfig, WebState, router};
 use tower::ServiceExt;
 
@@ -78,13 +83,25 @@ impl Api {
         db.migrate([
             spawn_orch_audit::migrator(),
             spawn_orch_registry::migrator(),
+            spawn_orch_scheduler::migrator(),
         ])
         .await
         .unwrap();
         let clock = ManualClock::new(Timestamp(1_765_065_600));
-        let registry = Registry::new(db.clone(), Arc::new(clock.clone()), EventBus::new());
+        let events = EventBus::new();
+        let registry = Registry::new(db.clone(), Arc::new(clock.clone()), events.clone());
+        // No node is ever connected here: an allowed exec gets past
+        // authorisation and is then refused for the node's state.
+        let scheduler = Scheduler::new(
+            db.clone(),
+            Arc::new(clock.clone()),
+            events,
+            registry.clone(),
+            Arc::new(Sessions::default()),
+            dir.path().to_path_buf(),
+        );
         let (app, _upkeep) = router(
-            WebState::new(metrics_handle(), Vec::new(), registry.clone()),
+            WebState::new(metrics_handle(), Vec::new(), registry.clone()).with_scheduler(scheduler),
             &WebConfig::default(),
         )
         .unwrap();
@@ -109,6 +126,7 @@ impl Api {
             Scope::NodeEnroll,
             Scope::NodeApprove,
             Scope::NodeRevoke,
+            Scope::NodeExec,
         ];
         let callers = vec![
             Caller {
@@ -119,12 +137,24 @@ impl Api {
             Caller {
                 name: "technician (default scopes)",
                 token: issue("technician", Role::Technician, None, None).await.1,
-                scopes: &[Scope::NodeRead, Scope::NodeEnroll],
+                scopes: &[Scope::NodeRead, Scope::NodeEnroll, Scope::NodeExec],
+            },
+            Caller {
+                name: "technician (node:exec only)",
+                token: issue(
+                    "technician-exec",
+                    Role::Technician,
+                    Some(vec![Scope::NodeExec]),
+                    None,
+                )
+                .await
+                .1,
+                scopes: &[Scope::NodeExec],
             },
             Caller {
                 name: "admin (default scopes)",
                 token: issue("admin", Role::Admin, None, None).await.1,
-                scopes: &[Scope::NodeRead, Scope::NodeEnroll],
+                scopes: &[Scope::NodeRead, Scope::NodeEnroll, Scope::NodeExec],
             },
             Caller {
                 name: "admin (all scopes)",
@@ -134,6 +164,7 @@ impl Api {
                     Scope::NodeEnroll,
                     Scope::NodeApprove,
                     Scope::NodeRevoke,
+                    Scope::NodeExec,
                 ],
             },
         ];
@@ -242,7 +273,7 @@ impl Api {
     }
 
     /// Counts of everything a forbidden request could have changed.
-    async fn state(&self) -> (i64, i64, i64) {
+    async fn state(&self) -> (i64, i64, i64, i64) {
         let count = |sql: &'static str| async move {
             sqlx::query_scalar::<_, i64>(sql)
                 .fetch_one(self.db.reader())
@@ -253,12 +284,14 @@ impl Api {
             count("SELECT COUNT(*) FROM audit").await,
             count("SELECT COUNT(*) FROM enroll_tokens").await,
             count("SELECT COUNT(*) FROM nodes WHERE status = 'pending'").await,
+            count("SELECT COUNT(*) FROM jobs").await,
         )
     }
 }
 
-/// Every route of the S3 API with a valid body and the scopes it needs.
-/// A new route must be added here (and to the router) in the same change.
+/// Every route of the API (S3, S4) with a valid body and the scopes it
+/// needs. A new route must be added here (and to the router) in the same
+/// change.
 fn routes(node: &str) -> Vec<(Method, String, Value, &'static [Scope])> {
     let approval = json!({
         "display_name": "G7 APPROVED",
@@ -302,7 +335,44 @@ fn routes(node: &str) -> Vec<(Method, String, Value, &'static [Scope])> {
             json!({ "reason": "g7 test" }),
             &[Scope::NodeApprove],
         ),
+        (
+            Method::GET,
+            "/api/v1/nodes".into(),
+            Value::Null,
+            &[Scope::NodeRead],
+        ),
+        (
+            Method::GET,
+            format!("/api/v1/nodes/{node}"),
+            Value::Null,
+            &[Scope::NodeRead],
+        ),
+        (
+            Method::POST,
+            "/api/v1/exec".into(),
+            json!({ "selector": node, "command": "echo g7" }),
+            &[Scope::NodeExec],
+        ),
+        (
+            Method::POST,
+            "/api/v1/jobs/j_g7none/cancel".into(),
+            Value::Null,
+            &[Scope::NodeExec],
+        ),
     ]
+}
+
+/// What an *allowed* caller gets where success is impossible in this
+/// in-process setup: the request passed authorisation and was refused
+/// after it. `None` means it must succeed.
+fn allowed_outcome(method: &Method, uri: &str) -> Option<(StatusCode, &'static str)> {
+    match (method.as_str(), uri) {
+        // The target node is pending, not active.
+        ("POST", "/api/v1/exec") => Some((StatusCode::CONFLICT, "conflict")),
+        // No such running job.
+        ("POST", "/api/v1/jobs/j_g7none/cancel") => Some((StatusCode::NOT_FOUND, "not_found")),
+        _ => None,
+    }
 }
 
 #[tokio::test]
@@ -374,10 +444,17 @@ async fn forbidden_cases_are_denied_and_change_nothing() {
                 .send(&method, &uri, Some(&format!("Bearer {token}")), &body)
                 .await;
             if allowed {
-                assert!(
-                    status.is_success(),
-                    "GUARD G7: {name} must be allowed {method} {uri}: {status} {envelope}"
-                );
+                match allowed_outcome(&method, &uri) {
+                    None => assert!(
+                        status.is_success(),
+                        "GUARD G7: {name} must be allowed {method} {uri}: {status} {envelope}"
+                    ),
+                    Some(expected) => assert_eq!(
+                        (status, envelope["error"]["code"].as_str()),
+                        (expected.0, Some(expected.1)),
+                        "GUARD G7: {name} must get past authorisation on {method} {uri}"
+                    ),
+                }
                 checked_allowed += 1;
             } else {
                 assert_eq!(
