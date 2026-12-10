@@ -69,6 +69,10 @@ pub fn api_error(err: &RegistryError) -> ApiError {
         ),
         RegistryError::Validation(message) => (ErrorCode::ValidationFailed, message.clone()),
         RegistryError::NotFound => (ErrorCode::NotFound, "not found".to_owned()),
+        RegistryError::Ambiguous(_) => (
+            ErrorCode::AmbiguousSelector,
+            "several nodes match".to_owned(),
+        ),
         RegistryError::InvalidTransition(transition) => {
             (ErrorCode::Conflict, transition.to_string())
         }

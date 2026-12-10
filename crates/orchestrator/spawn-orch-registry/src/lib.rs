@@ -15,6 +15,7 @@ mod enrol;
 mod error;
 mod model;
 mod nodes;
+mod resolve;
 mod secret;
 mod tokens;
 mod validate;
@@ -31,6 +32,7 @@ pub use enrol::{
 pub use error::{AuthError, EnrollRefused, Refusal, RegistryError};
 pub use model::{InvalidTransition, NodeEvent, NodeStatus, Role, Scope, UnknownValue};
 pub use nodes::{Admitted, Approval, Connect, Node, PendingNode, fingerprint};
+pub use resolve::{Candidate, NodeFilter};
 pub use secret::Secret;
 pub use tokens::{IssueApiToken, IssuedApiToken, Principal};
 

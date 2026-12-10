@@ -118,7 +118,7 @@ async fn tokens_never_exceed_the_role_and_default_to_safe_scopes() {
     assert_eq!(code, 0);
     assert_eq!(
         issued["scopes"],
-        serde_json::json!(["node:read", "node:enroll"])
+        serde_json::json!(["node:read", "node:enroll", "node:exec"])
     );
     assert!(issued["expires_at"].is_null());
 

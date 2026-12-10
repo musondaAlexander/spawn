@@ -201,21 +201,9 @@ pub(crate) async fn write_tags(
     Ok(())
 }
 
-async fn load(conn: &mut SqliteConnection, node_id: &str) -> Result<Node, RegistryError> {
-    let row: NodeRow = sqlx::query_as(
-        "SELECT node_id, display_name, alias, owner, role, site_id, device_type, purpose, \
-         hostname, os, arch, agent_ver, pubkey, status, identity_flag, created_at, approved_at, \
-         last_seen FROM nodes WHERE node_id = ?",
-    )
-    .bind(node_id)
-    .fetch_optional(&mut *conn)
-    .await?
-    .ok_or(RegistryError::NotFound)?;
-    let tags: Vec<(String, String)> =
-        sqlx::query_as("SELECT key, value FROM node_tags WHERE node_id = ? ORDER BY key")
-            .bind(node_id)
-            .fetch_all(&mut *conn)
-            .await?;
+const NODE_COLUMNS: &str = "node_id, display_name, alias, owner, role, site_id, device_type,      purpose, hostname, os, arch, agent_ver, pubkey, status, identity_flag, created_at,      approved_at, last_seen";
+
+fn node_from(row: NodeRow, tags: BTreeMap<String, String>) -> Result<Node, RegistryError> {
     let status = row
         .status
         .parse()
@@ -239,8 +227,48 @@ async fn load(conn: &mut SqliteConnection, node_id: &str) -> Result<Node, Regist
         created_at: row.created_at,
         approved_at: row.approved_at,
         last_seen: row.last_seen,
-        tags: tags.into_iter().collect(),
+        tags,
     })
+}
+
+async fn load(conn: &mut SqliteConnection, node_id: &str) -> Result<Node, RegistryError> {
+    let row: NodeRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {NODE_COLUMNS} FROM nodes WHERE node_id = ?"
+    )))
+    .bind(node_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(RegistryError::NotFound)?;
+    let tags: Vec<(String, String)> =
+        sqlx::query_as("SELECT key, value FROM node_tags WHERE node_id = ? ORDER BY key")
+            .bind(node_id)
+            .fetch_all(&mut *conn)
+            .await?;
+    node_from(row, tags.into_iter().collect())
+}
+
+/// Every node with its tags, ordered by display name.
+pub(crate) async fn load_all(conn: &mut SqliteConnection) -> Result<Vec<Node>, RegistryError> {
+    let rows: Vec<NodeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {NODE_COLUMNS} FROM nodes ORDER BY display_name, node_id"
+    )))
+    .fetch_all(&mut *conn)
+    .await?;
+    let tag_rows: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT node_id, key, value FROM node_tags ORDER BY node_id, key")
+            .fetch_all(&mut *conn)
+            .await?;
+    let mut tags: std::collections::HashMap<String, BTreeMap<String, String>> =
+        std::collections::HashMap::new();
+    for (node_id, key, value) in tag_rows {
+        tags.entry(node_id).or_default().insert(key, value);
+    }
+    rows.into_iter()
+        .map(|row| {
+            let node_tags = tags.remove(&row.node_id).unwrap_or_default();
+            node_from(row, node_tags)
+        })
+        .collect()
 }
 
 /// Checks that `event` is legal for the node's current state.

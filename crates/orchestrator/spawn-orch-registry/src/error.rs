@@ -3,7 +3,10 @@
 
 use spawn_orch_audit::AuditError;
 
-use crate::model::{InvalidTransition, Scope};
+use crate::{
+    model::{InvalidTransition, Scope},
+    resolve::Candidate,
+};
 
 /// A registry operation failed.
 #[derive(Debug, thiserror::Error)]
@@ -17,6 +20,9 @@ pub enum RegistryError {
     /// No such node, token or user.
     #[error("not found")]
     NotFound,
+    /// A node selector matched several nodes; it never guesses.
+    #[error("several nodes match; use one of their ids or aliases")]
+    Ambiguous(Vec<Candidate>),
     /// The node's state does not allow this action (guard G5).
     #[error(transparent)]
     InvalidTransition(#[from] InvalidTransition),

@@ -2538,8 +2538,16 @@ dependencies = [
 name = "spawn-orch-scheduler"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
+ "spawn-orch-audit",
  "spawn-orch-kernel",
+ "spawn-orch-registry",
+ "spawn-orch-relay",
  "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2591,6 +2599,7 @@ dependencies = [
  "spawn-orch-relay",
  "spawn-orch-scheduler",
  "spawn-orch-web",
+ "sqlx",
  "tempfile",
  "tokio",
  "tokio-rustls",

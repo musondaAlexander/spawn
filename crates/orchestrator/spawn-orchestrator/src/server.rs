@@ -18,6 +18,7 @@ use spawn_core::{conf::Conf, identity::NodeIdentity, paths};
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::Registry;
 use spawn_orch_relay::{Relay, RelayConfig};
+use spawn_orch_scheduler::{OUTPUT_RETENTION, Scheduler};
 use spawn_orch_web::{ReadinessCheck, WebConfig, WebState};
 use tokio::sync::watch;
 
@@ -28,6 +29,8 @@ use crate::{
 
 /// How often rate-limiter and metrics housekeeping runs.
 const UPKEEP_INTERVAL: Duration = Duration::from_secs(5);
+/// How often job output older than its retention is deleted.
+const OUTPUT_PURGE_INTERVAL: Duration = Duration::from_secs(24 * 3600);
 /// How often `/readyz` re-checks that the database answers.
 const DB_PING_INTERVAL: Duration = Duration::from_secs(5);
 /// How long a database ping may take before the check fails.
@@ -256,6 +259,39 @@ pub async fn serve(
         SEEN_FLUSH_INTERVAL,
     ));
 
+    let scheduler = Scheduler::new(
+        db.clone(),
+        Arc::new(SystemClock),
+        events.clone(),
+        registry.clone(),
+        Arc::clone(&sessions),
+        config.data_dir.clone(),
+    );
+    let lost = scheduler.recover().await.context("recovering jobs")?;
+    if lost > 0 {
+        tracing::warn!(
+            lost,
+            "jobs were running when the service stopped; marked lost"
+        );
+    }
+    let purge = {
+        let scheduler = scheduler.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(OUTPUT_PURGE_INTERVAL);
+            loop {
+                tick.tick().await;
+                let scheduler = scheduler.clone();
+                let removed =
+                    tokio::task::spawn_blocking(move || scheduler.purge_output(OUTPUT_RETENTION))
+                        .await
+                        .unwrap_or(0);
+                if removed > 0 {
+                    tracing::info!(removed, "old job output deleted");
+                }
+            }
+        })
+    };
+
     let checks: Vec<Arc<dyn ReadinessCheck>> = vec![
         Arc::new(DatabaseReachable(db_reachable)),
         Arc::new(RelayAccepting(relay.accepting())),
@@ -297,6 +333,7 @@ pub async fn serve(
     let _ = tokio::join!(relay_task, http_task);
     seen.abort();
     revocations.abort();
+    purge.abort();
     flush_seen(&registry, &sessions).await;
     db.close().await;
     tracing::info!("control service stopped");

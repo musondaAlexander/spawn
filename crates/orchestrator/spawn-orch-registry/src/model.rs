@@ -114,15 +114,19 @@ pub enum Scope {
     NodeApprove,
     /// Revoke active nodes. Human-only.
     NodeRevoke,
+    /// Run commands on active nodes (S4). Until the policy engine (S9/S10)
+    /// any command is allowed, as SYSTEM/root, and every run is audited.
+    NodeExec,
 }
 
 impl Scope {
     /// Every scope.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::NodeRead,
         Self::NodeEnroll,
         Self::NodeApprove,
         Self::NodeRevoke,
+        Self::NodeExec,
     ];
 
     /// The contract name, e.g. `node:read`.
@@ -133,6 +137,7 @@ impl Scope {
             Self::NodeEnroll => "node:enroll",
             Self::NodeApprove => "node:approve",
             Self::NodeRevoke => "node:revoke",
+            Self::NodeExec => "node:exec",
         }
     }
 
@@ -166,7 +171,8 @@ impl FromStr for Scope {
 pub enum Role {
     /// Everything, including the human-only scopes on request.
     Admin,
-    /// Day-to-day work: read nodes, create generic enrolment tokens.
+    /// Day-to-day work (and Claude Code's credential): read nodes, create
+    /// generic enrolment tokens, run commands.
     Technician,
     /// Read only.
     Viewer,
@@ -191,7 +197,9 @@ impl Role {
     pub const fn allows(self, scope: Scope) -> bool {
         match self {
             Self::Admin => true,
-            Self::Technician => matches!(scope, Scope::NodeRead | Scope::NodeEnroll),
+            Self::Technician => {
+                matches!(scope, Scope::NodeRead | Scope::NodeEnroll | Scope::NodeExec)
+            }
             Self::Viewer => matches!(scope, Scope::NodeRead),
         }
     }
@@ -247,11 +255,11 @@ mod tests {
         assert_eq!(Role::Viewer.default_scopes(), [Scope::NodeRead]);
         assert_eq!(
             Role::Technician.default_scopes(),
-            [Scope::NodeRead, Scope::NodeEnroll]
+            [Scope::NodeRead, Scope::NodeEnroll, Scope::NodeExec]
         );
         assert_eq!(
             Role::Admin.default_scopes(),
-            [Scope::NodeRead, Scope::NodeEnroll]
+            [Scope::NodeRead, Scope::NodeEnroll, Scope::NodeExec]
         );
     }
 }

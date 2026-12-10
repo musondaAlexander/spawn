@@ -97,6 +97,26 @@ impl From<RegistryError> for WebError {
             ),
             RegistryError::Validation(message) => (ErrorCode::ValidationFailed, message),
             RegistryError::NotFound => (ErrorCode::NotFound, "no such node".to_owned()),
+            RegistryError::Ambiguous(candidates) => {
+                let list: Vec<serde_json::Value> = candidates
+                    .iter()
+                    .map(|c| {
+                        serde_json::json!({
+                            "node_id": c.node_id,
+                            "alias": c.alias,
+                            "display_name": c.display_name,
+                            "status": c.status.as_str(),
+                        })
+                    })
+                    .collect();
+                return Self(
+                    ApiError::new(
+                        ErrorCode::AmbiguousSelector,
+                        "several nodes match; use one of their ids or aliases",
+                    )
+                    .with_details(serde_json::json!({ "candidates": list })),
+                );
+            }
             RegistryError::InvalidTransition(transition) => {
                 (ErrorCode::Conflict, transition.to_string())
             }
