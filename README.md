@@ -1,0 +1,130 @@
+# Spawn
+
+Spawn lets you (and Claude Code) manage a group of machines from one **control machine**: enrol them, approve them, and, from Sprint 4, run commands on them. Every machine you manage runs a small **agent** that keeps one encrypted connection open to the control machine, so it needs no open ports and works behind NAT.
+
+```
+ CONTROL MACHINE (your main computer)         NODE (each machine you manage)
+ ┌────────────────────────────────┐          ┌──────────────────────────────┐
+ │ Spawn Control (spawn.exe)      │◄─────────│ Spawn Agent (service)        │
+ │  · service: tracks machines,   │  QUIC /  │  · dials out to the control  │
+ │    node port UDP 4433          │  TLS 1.3 │    machine and stays         │
+ │  · `spawn` command for you     │          │    connected                 │
+ │    and Claude Code             │          │  · runs what you send (S4)   │
+ └────────────────────────────────┘          └──────────────────────────────┘
+```
+
+> **Status:** enrolment, approval and connections work. Commands on nodes (`spawn ls`, `spawn exec`) arrive in Sprint 4. Only enrol test machines until the policy engine lands (Sprint 9–10).
+
+## Two files, no typing
+
+| File | Where | What running it does |
+|---|---|---|
+| **`Spawn Control Setup.exe`** | your control machine | installs Spawn Control as a service and sets everything up, including **node setup files on your Desktop** |
+| **`Spawn Node Setup.exe`** (Windows) or **`spawn-node-setup-linux-x86_64`** (Linux) | each machine to manage | installs the agent as a service and enrols the machine with your control machine |
+
+You only ever distribute the first file. Your control machine **makes** the node setup files, because each one carries that control machine's address, its key fingerprint and an enrolment code.
+
+## Set up
+
+### 1. Build the control setup (once)
+Requirements: Rust 1.97 (see `rust-toolchain.toml`), and Docker Desktop for the Linux agent.
+
+```powershell
+cargo xtask dist              # → dist\Spawn Control Setup.exe
+cargo xtask dist --no-linux   # without Docker: Windows nodes only
+```
+
+### 2. Install Spawn Control (control machine)
+Double-click **`dist\Spawn Control Setup.exe`** and approve the Windows administrator prompt. Setup then:
+
+- installs `C:\Program Files\Spawn\spawn.exe` and adds it to PATH;
+- creates `C:\ProgramData\Spawn\control` (key, database, settings, logs), readable only by the system and administrators;
+- starts the **Spawn** service (starts with the computer, restarts after failures);
+- allows incoming UDP 4433 in Windows Firewall, so nodes can connect;
+- creates your **admin token** and saves it in `%APPDATA%\Spawn\client.conf`, readable only by you, so the `spawn` command works at once;
+- writes **`Spawn Node Setup.exe`** and **`spawn-node-setup-linux-x86_64`** to your Desktop (valid 30 days, up to 100 machines);
+- adds **Spawn Control** to Apps & Features, so you can remove it from Settings.
+
+Running the setup again updates the program and renews your admin token; your key and database are kept.
+
+### 3. Add machines (nodes)
+Copy a node setup file to the machine and run it.
+
+- **Windows:** double-click `Spawn Node Setup.exe` and approve the prompt. It installs `C:\Program Files\Spawn Agent\spawn-agent.exe`, starts the **SpawnAgent** service, enrols, and shows the machine's **fingerprint**.
+- **Linux** (systemd):
+  ```sh
+  chmod +x spawn-node-setup-linux-x86_64
+  sudo ./spawn-node-setup-linux-x86_64
+  ```
+  This installs `/usr/local/bin/spawn-agent` and the `spawn-agent` systemd unit.
+
+The machine now waits for your approval. Treat node setup files like a password: anyone holding one can *ask* to join, but nothing joins without your approval.
+
+### 4. Approve machines (control machine)
+Open any terminal:
+
+```powershell
+spawn node pending
+spawn node approve n_1a2b3c4d --name "FRONT DESK LAPTOP" --device-type laptop --purpose support --reason "new laptop"
+spawn node deny n_5e6f7a8b --reason "not ours"
+```
+
+Check that the fingerprint `spawn node pending` shows matches the one the node setup displayed. The machine connects within about a minute of approval. Device types and purposes come from managed lists (seeded: laptop, desktop, server, vm, firmware_host; support, dev, vm).
+
+## Everyday commands
+
+| Command | What it does |
+|---|---|
+| `spawn status` | is Spawn Control installed and running? |
+| `spawn whoami` | your user, role and permissions |
+| `spawn node pending` | machines waiting for approval |
+| `spawn node approve <id> …` / `deny <id> …` | approve or turn away a machine (admins) |
+| `spawn node-installer` | fresh node setup files on your Desktop (`--ttl 7d`, `--uses 20`, `--out DIR`) |
+| `spawn enroll-token …` | a one-time token instead of a setup file (advanced) |
+| `spawn admin create-token --user sam --role technician` | a token for another person or for Claude Code (run as administrator) |
+| `spawn admin revoke-token t_… --reason …` / `add-site …` | revoke a token, add a site |
+
+Every command supports `--json` (schemas in `docs/json-schemas/`). Exit codes: `0` ok, `1` failed, `2` usage or validation error.
+
+On a node, `sudo spawn-agent status` (Linux) or double-clicking `C:\Program Files\Spawn Agent\spawn-agent.exe` (Windows) shows the service state, node id and fingerprint.
+
+### Using Spawn from another computer (technicians, Claude Code)
+By default the API listens on this machine only. To allow other computers:
+
+1. Set `listen = 0.0.0.0:8443` in `C:\ProgramData\Spawn\control\control.conf`, then restart the **Spawn** service.
+2. Allow TCP 8443 in the firewall.
+3. Give each person their own token (`spawn admin create-token`) and the fingerprint from `C:\ProgramData\Spawn\control\orchestrator.fingerprint`. They set `SPAWN_URL=https://<control-ip>:8443`, `SPAWN_FINGERPRINT` and `SPAWN_TOKEN`.
+
+The connection is pinned to your control machine's key, so nobody can impersonate it. A client-only `spawn` for technician workstations (the "server edition") is planned.
+
+## Settings and files
+
+| | Windows | Linux |
+|---|---|---|
+| Control program | `C:\Program Files\Spawn\spawn.exe` | `/usr/local/bin/spawn` |
+| Control data (key, database, `control.conf`, logs) | `C:\ProgramData\Spawn\control` | `/var/lib/spawn/control` |
+| Your CLI settings (`client.conf`) | `%APPDATA%\Spawn` | `~/.config/spawn` |
+| Agent program | `C:\Program Files\Spawn Agent\spawn-agent.exe` | `/usr/local/bin/spawn-agent` |
+| Agent settings (`agent.conf`) | `C:\ProgramData\Spawn\node` | `/etc/spawn/agent.conf` |
+| Agent data (key, node id) and log | `C:\ProgramData\Spawn\node` | `/var/lib/spawn/node`, `journalctl -u spawn-agent` |
+| Control log | `C:\ProgramData\Spawn\control\logs\spawn.log` | `journalctl -u spawn` |
+
+`control.conf` keys: `listen` (HTTPS API, default `127.0.0.1:8443`), `quic_listen` (nodes, default `0.0.0.0:4433`), and `advertise` (addresses given to nodes, e.g. `192.168.1.10:4433`; detected when empty). Set `advertise` if your machine has several networks or nodes connect from outside the LAN, then make new node setup files.
+
+## Remove
+- **Windows:** Settings → Apps → *Spawn Control* or *Spawn Agent* → Uninstall. Or run `spawn uninstall` / `spawn-agent uninstall`.
+- **Linux:** `sudo spawn-agent uninstall` (or `sudo spawn uninstall`).
+- Keys and databases are kept, so reinstalling keeps identities. Add `--purge` to delete them.
+
+## Troubleshooting
+- **A node never shows up:** on the node, check the agent's status (see *Everyday commands*) and its log. Check that the node can reach the control machine on UDP 4433 at an address listed in `advertise`. If not, set `advertise` and make new node setup files.
+- **"the control machine refused this setup file":** the file expired (30 days), was used up, or the machine was removed. Make a new one with `spawn node-installer`.
+- **`spawn` says this computer is not set up:** run the control setup again; it rewrites your `client.conf`.
+
+## For developers
+- Read `CLAUDE.md` and `AGENT.md` (how work is done here), `PLAN.md` (sprints and status), `DECISIONS.md` (why things are the way they are) and `SPAWN.md` (the full specification).
+- Build: `cargo build --workspace` · Test: `cargo test --workspace` · Lint: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` · Licences and advisories: `cargo deny check` · Agent size guard: `cargo xtask size-check` · Release files: `cargo xtask dist`.
+- Run without installing: `spawn serve --data-dir data` (control service in a terminal), and `spawn-agent --orchestrator 127.0.0.1:4433 --orchestrator-fingerprint SHA256:… --key-file node.key --enroll se_…`.
+- Docs: `docs/api.md` (HTTPS API and scopes), `docs/protocol.md` (agent protocol and enrolment), `docs/audit.md` (audit log), `docs/api-errors.md` (error envelope).
+
+Crates: `spawn-proto` (wire protocol), `spawn-core` (identity, TLS, install support), `spawn-api` (JSON contract), `spawn-cli` (client commands), `spawn-agent`, and the orchestrator modules under `crates/orchestrator/` (`spawn-orchestrator` builds `spawn`, the control program).
