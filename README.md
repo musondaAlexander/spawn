@@ -1,17 +1,23 @@
 # Spawn
 
-Spawn lets you (and Claude Code) manage a group of machines from one **control machine**: enrol them, approve them, and, from Sprint 4, run commands on them. Every machine you manage runs a small **agent** that keeps one encrypted connection open to the control machine, so it needs no open ports and works behind NAT.
+Spawn lets you (and Claude Code) manage a group of machines from one **control machine**: enrol them, approve them, and, from Sprint 4, run commands on them. Every machine you manage runs a small **agent** that keeps one encrypted connection open to the control machine. The connection uses [iroh](https://iroh.computer): a node finds the control machine **by its public key**, on any network, through a relay server, then switches to a direct path when hole punching succeeds. Neither side needs open ports, port forwarding or a VPN.
 
 ```
  CONTROL MACHINE (your main computer)         NODE (each machine you manage)
  ┌────────────────────────────────┐          ┌──────────────────────────────┐
  │ Spawn Control (spawn.exe)      │◄─────────│ Spawn Agent (service)        │
- │  · service: tracks machines,   │  QUIC /  │  · dials out to the control  │
- │    node port UDP 4433          │  TLS 1.3 │    machine and stays         │
- │  · `spawn` command for you     │          │    connected                 │
- │    and Claude Code             │          │  · runs what you send (S4)   │
+ │  · service: tracks machines    │  iroh:   │  · dials the control machine │
+ │  · reachable by its key via    │  QUIC,   │    by key and stays          │
+ │    a relay, or directly        │  TLS 1.3 │    connected                 │
+ │  · `spawn` command for you     │          │  · runs what you send (S4)   │
+ │    and Claude Code             │          │                              │
  └────────────────────────────────┘          └──────────────────────────────┘
+              ▲                                            │
+              └──────── relay server (n0's public ones ◄───┘
+                        by default; or your own)
 ```
+
+The relay only forwards encrypted packets: it cannot read them, and both ends check each other's key.
 
 > **Status:** enrolment, approval, connections, and running commands on one machine (`spawn ls`, `spawn info`, `spawn exec`) work. Commands on many machines at once arrive in Sprint 6. **Until the policy engine lands (Sprint 9–10), any admin or technician token can run any command on any approved machine, as SYSTEM/root (every run is audited), so only enrol test machines.**
 
@@ -22,7 +28,7 @@ Spawn lets you (and Claude Code) manage a group of machines from one **control m
 | **`Spawn Control Setup.exe`** | your control machine | installs Spawn Control as a service and sets everything up, including **node setup files on your Desktop** |
 | **`Spawn Node Setup.exe`** (Windows) or **`spawn-node-setup-linux-x86_64`** (Linux) | each machine to manage | installs the agent as a service and enrols the machine with your control machine |
 
-You only ever distribute the first file. Your control machine **makes** the node setup files, because each one carries that control machine's address, its key fingerprint and an enrolment code.
+You only ever distribute the first file. Your control machine **makes** the node setup files, because each one carries that control machine's public key (what the node dials and trusts), its relay setting, its local addresses (used when both are on the same network) and an enrolment code.
 
 ## Set up
 
@@ -40,7 +46,7 @@ Double-click **`dist\Spawn Control Setup.exe`** and approve the Windows administ
 - installs `C:\Program Files\Spawn\spawn.exe` and adds it to PATH;
 - creates `C:\ProgramData\Spawn\control` (key, database, settings, logs), readable only by the system and administrators;
 - starts the **Spawn** service (starts with the computer, restarts after failures);
-- allows incoming UDP 4433 in Windows Firewall, so nodes can connect;
+- allows incoming UDP 4433 in Windows Firewall, so nodes on the same network can connect directly (nodes elsewhere connect through the relay without it);
 - creates your **admin token** and saves it in `%APPDATA%\Spawn\client.conf`, readable only by you, so the `spawn` command works at once;
 - writes **`Spawn Node Setup.exe`** and **`spawn-node-setup-linux-x86_64`** to your Desktop (valid 30 days, up to 100 machines);
 - adds **Spawn Control** to Apps & Features, so you can remove it from Settings.
@@ -112,7 +118,7 @@ The connection is pinned to your control machine's key, so nobody can impersonat
 | Agent data (key, node id) and log | `C:\ProgramData\Spawn\node` | `/var/lib/spawn/node`, `journalctl -u spawn-agent` |
 | Control log | `C:\ProgramData\Spawn\control\logs\spawn.log` | `journalctl -u spawn` |
 
-`control.conf` keys: `listen` (HTTPS API, default `127.0.0.1:8443`), `quic_listen` (nodes, default `0.0.0.0:4433`), and `advertise` (addresses given to nodes, e.g. `192.168.1.10:4433`; detected when empty). Set `advertise` if your machine has several networks or nodes connect from outside the LAN, then make new node setup files.
+`control.conf` keys: `listen` (HTTPS API, default `127.0.0.1:8443`), `quic_listen` (UDP port for direct node connections, default `0.0.0.0:4433`), `relay` (`default`: n0's public relays, so nodes on any network can connect; `disabled`: same network only; or your own relay URLs, `https://…`), and `advertise` (direct address hints given to nodes, e.g. `192.168.1.10:4433`; detected when empty). After changing `relay` or `advertise`, restart the service and make new node setup files (`spawn node-installer`).
 
 ## Remove
 - **Windows:** Settings → Apps → *Spawn Control* or *Spawn Agent* → Uninstall. Or run `spawn uninstall` / `spawn-agent uninstall`.
@@ -120,14 +126,16 @@ The connection is pinned to your control machine's key, so nobody can impersonat
 - Keys and databases are kept, so reinstalling keeps identities. Add `--purge` to delete them.
 
 ## Troubleshooting
-- **A node never shows up:** on the node, check the agent's status (see *Everyday commands*) and its log. Check that the node can reach the control machine on UDP 4433 at an address listed in `advertise`. If not, set `advertise` and make new node setup files.
+- **A node never shows up:** on the node, check the agent's status (see *Everyday commands*) and its log. Both machines need internet access (outbound HTTPS and UDP) to meet through the relay; on the same network, the node can also use UDP 4433 at an address listed in `advertise`. The agent log says whether the connection is `Direct` or `Relayed`.
+- **Node setup files from before the iroh update** (they carry only an address and a fingerprint) no longer work: make new ones with `spawn node-installer`.
 - **"the control machine refused this setup file":** the file expired (30 days), was used up, or the machine was removed. Make a new one with `spawn node-installer`.
 - **`spawn` says this computer is not set up:** run the control setup again; it rewrites your `client.conf`.
 
 ## For developers
 - Read `CLAUDE.md` and `AGENT.md` (how work is done here), `PLAN.md` (sprints and status), `DECISIONS.md` (why things are the way they are) and `SPAWN.md` (the full specification).
 - Build: `cargo build --workspace` · Test: `cargo test --workspace` · Lint: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` · Licences and advisories: `cargo deny check` · Agent size guard: `cargo xtask size-check` · Release files: `cargo xtask dist`.
-- Run without installing: `spawn serve --data-dir data` (control service in a terminal), and `spawn-agent --orchestrator 127.0.0.1:4433 --orchestrator-fingerprint SHA256:… --key-file node.key --enroll se_…`.
+- Run without installing: `spawn serve --data-dir data` (control service in a terminal), and `spawn-agent --orchestrator-key <64 hex> --key-file node.key --enroll se_…` (the key is in the join information `spawn --json enroll-token` prints; add `--orchestrator 127.0.0.1:4433 --relay disabled` to stay off the relays).
+- Cross-network test: `tests/e2e/cross-network.sh` puts control and a node on two Docker networks with no route between them; they connect through the public relays.
 - Docs: `docs/api.md` (HTTPS API and scopes), `docs/protocol.md` (agent protocol and enrolment), `docs/audit.md` (audit log), `docs/api-errors.md` (error envelope).
 
 Crates: `spawn-proto` (wire protocol), `spawn-core` (identity, TLS, install support), `spawn-api` (JSON contract), `spawn-cli` (client commands), `spawn-agent`, and the orchestrator modules under `crates/orchestrator/` (`spawn-orchestrator` builds `spawn`, the control program).

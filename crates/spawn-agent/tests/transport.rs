@@ -17,7 +17,10 @@ use std::{
 };
 
 use spawn_agent::{AgentConfig, Status, Stop, host};
-use spawn_core::{identity::NodeIdentity, tls};
+use spawn_core::{
+    identity::NodeIdentity,
+    net::{self, NetConfig, Relays, Route},
+};
 use spawn_orch_relay::{
     Admission, Denied, EnrollDenied, EnrollInfo, EnrolledNode, ExecRequest, HelloInfo, JobEvent,
     NodeDirectory, OutputStream, Relay, RelayConfig, Sessions, Shell,
@@ -148,12 +151,28 @@ struct RunningRelay {
 }
 
 impl RunningRelay {
-    fn start(identity: &NodeIdentity, listen: SocketAddr) -> Self {
-        Self::with(identity, RelayConfig::new(listen), TestDirectory::open())
+    async fn start(identity: &NodeIdentity, listen: SocketAddr) -> Self {
+        Self::with(identity, RelayConfig::new(listen), TestDirectory::open()).await
     }
 
-    fn with(identity: &NodeIdentity, config: RelayConfig, directory: Arc<TestDirectory>) -> Self {
-        let relay = Relay::bind(identity, config, directory).unwrap();
+    async fn with(
+        identity: &NodeIdentity,
+        config: RelayConfig,
+        directory: Arc<TestDirectory>,
+    ) -> Self {
+        // A restarted relay rebinds its old port, which the previous endpoint
+        // may still be releasing when the machine is busy.
+        let mut tries = 0;
+        let relay = loop {
+            match Relay::bind(identity, config.clone(), Arc::clone(&directory)).await {
+                Ok(relay) => break relay,
+                Err(err) => {
+                    tries += 1;
+                    assert!(tries < 50, "cannot bind the relay: {err}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        };
         let addr = relay.local_addr().unwrap();
         let sessions = relay.sessions();
         let (stop, stopped) = oneshot::channel::<()>();
@@ -183,10 +202,12 @@ struct RunningAgent {
 
 fn fast_config(orchestrator: SocketAddr, pin: &NodeIdentity) -> AgentConfig {
     let mut config = AgentConfig::new(
+        pin.public_key(),
         orchestrator.to_string(),
-        pin.fingerprint(),
         PathBuf::from("unused-in-tests"),
     );
+    // Loopback only: no relay servers in tests.
+    config.relays = Relays::Disabled;
     config.heartbeat = Duration::from_millis(100);
     config.backoff_min = Duration::from_millis(50);
     config.backoff_max = Duration::from_millis(200);
@@ -235,17 +256,21 @@ impl RunningAgent {
 /// Opens a raw connection and sends one first message; returns the close code.
 async fn raw_attempt(relay: SocketAddr, pin: &NodeIdentity, first: &NodeToServer) -> u64 {
     let client = NodeIdentity::generate().unwrap();
-    let mut endpoint = quinn::Endpoint::client(loopback()).unwrap();
-    endpoint.set_default_client_config(tls::client_config(&client, pin.fingerprint()).unwrap());
-    let connection = endpoint
-        .connect(relay, tls::SERVER_NAME)
-        .unwrap()
-        .await
-        .unwrap();
+    let endpoint = net::endpoint(
+        &client,
+        &NetConfig {
+            relays: Relays::Disabled,
+            ..NetConfig::default()
+        },
+    )
+    .await
+    .unwrap();
+    let target = net::control_addr(&pin.public_key(), None, &[relay]).unwrap();
+    let connection = endpoint.connect(target, net::ALPN).await.unwrap();
     let (mut send, _recv) = connection.open_bi().await.unwrap();
     write_frame(&mut send, first).await.unwrap();
     match connection.closed().await {
-        quinn::ConnectionError::ApplicationClosed(reason) => reason.error_code.into_inner(),
+        net::ConnectionError::ApplicationClosed(reason) => reason.error_code.into_inner(),
         other => panic!("expected an application close, got {other}"),
     }
 }
@@ -277,7 +302,7 @@ fn loopback() -> SocketAddr {
 #[tokio::test(flavor = "multi_thread")]
 async fn agent_connects_and_heartbeats() {
     let orchestrator = NodeIdentity::generate().unwrap();
-    let relay = RunningRelay::start(&orchestrator, loopback());
+    let relay = RunningRelay::start(&orchestrator, loopback()).await;
     let agent = start_agent(fast_config(relay.addr, &orchestrator));
 
     eventually("session with heartbeat health", || {
@@ -302,6 +327,10 @@ async fn agent_connects_and_heartbeats() {
             .unwrap()
             .contains(&agent.identity.fingerprint().short())
     );
+    eventually("the status shows a direct route (loopback)", || {
+        agent.status.borrow().route == Some(Route::Direct)
+    })
+    .await;
 
     assert_eq!(agent.shutdown().await, Stop::Shutdown);
     eventually("session removed after agent shutdown", || {
@@ -315,7 +344,7 @@ async fn agent_connects_and_heartbeats() {
 async fn wrong_orchestrator_pin_never_connects() {
     let orchestrator = NodeIdentity::generate().unwrap();
     let impostor_pin = NodeIdentity::generate().unwrap();
-    let relay = RunningRelay::start(&orchestrator, loopback());
+    let relay = RunningRelay::start(&orchestrator, loopback()).await;
     let agent = start_agent(fast_config(relay.addr, &impostor_pin));
 
     tokio::time::sleep(Duration::from_millis(800)).await;
@@ -332,7 +361,7 @@ async fn wrong_orchestrator_pin_never_connects() {
 #[tokio::test(flavor = "multi_thread")]
 async fn unsupported_protocol_version_gets_a_clean_refusal() {
     let orchestrator = NodeIdentity::generate().unwrap();
-    let relay = RunningRelay::start(&orchestrator, loopback());
+    let relay = RunningRelay::start(&orchestrator, loopback()).await;
 
     let hello = NodeToServer::Hello {
         node_id: NodeId::from(""),
@@ -351,7 +380,7 @@ async fn unsupported_protocol_version_gets_a_clean_refusal() {
 #[tokio::test(flavor = "multi_thread")]
 async fn agent_reconnects_after_orchestrator_restart() {
     let orchestrator = NodeIdentity::generate().unwrap();
-    let first = RunningRelay::start(&orchestrator, loopback());
+    let first = RunningRelay::start(&orchestrator, loopback()).await;
     let addr = first.addr;
     let agent = start_agent(fast_config(addr, &orchestrator));
     let key = agent.identity.public_key();
@@ -363,7 +392,7 @@ async fn agent_reconnects_after_orchestrator_restart() {
     })
     .await;
 
-    let second = RunningRelay::start(&orchestrator, addr);
+    let second = RunningRelay::start(&orchestrator, addr).await;
     eventually("reconnected to the restarted relay", || {
         second.sessions.get(&key).is_some()
     })
@@ -387,7 +416,8 @@ async fn agent_enrols_waits_for_approval_then_connects() {
         &orchestrator,
         RelayConfig::new(loopback()),
         Arc::clone(&directory),
-    );
+    )
+    .await;
     let state = tempfile::tempdir().unwrap();
     let node_id_file = host::node_id_file(&state.path().join("node.key"));
     let mut config = fast_config(relay.addr, &orchestrator);
@@ -439,7 +469,8 @@ async fn enrolled_agent_ignores_its_token_after_a_restart() {
         &orchestrator,
         RelayConfig::new(loopback()),
         Arc::clone(&directory),
-    );
+    )
+    .await;
     let state = tempfile::tempdir().unwrap();
     let identity = Arc::new(NodeIdentity::generate().unwrap());
     let key = identity.public_key();
@@ -474,7 +505,8 @@ async fn refused_token_stops_the_agent() {
         &orchestrator,
         RelayConfig::new(loopback()),
         Arc::clone(&directory),
-    );
+    )
+    .await;
     let mut config = fast_config(relay.addr, &orchestrator);
     config.enroll_token = Some(EnrollToken::new(format!("se_{}", "ff".repeat(32))));
     let agent = start_agent(config);
@@ -493,7 +525,8 @@ async fn revoked_node_is_refused_and_the_agent_stops() {
         &orchestrator,
         RelayConfig::new(loopback()),
         Arc::clone(&directory),
-    );
+    )
+    .await;
     let mut config = fast_config(relay.addr, &orchestrator);
     config.enroll_token = Some(EnrollToken::new(TOKEN.to_owned()));
     let agent = start_agent(config);
@@ -512,7 +545,7 @@ async fn enrolment_attempts_are_rate_limited_per_source_address() {
     let mut config = RelayConfig::new(loopback());
     config.enroll_burst = NonZeroU32::new(2).unwrap();
     config.enroll_replenish = Duration::from_secs(3600);
-    let relay = RunningRelay::with(&orchestrator, config, TestDirectory::with_token(TOKEN));
+    let relay = RunningRelay::with(&orchestrator, config, TestDirectory::with_token(TOKEN)).await;
     let bad = enroll_message(&format!("se_{}", "ff".repeat(32)));
 
     for _ in 0..2 {
@@ -537,6 +570,26 @@ async fn enrolment_attempts_are_rate_limited_per_source_address() {
     relay.shutdown().await;
 }
 
+/// Relayed connections all come from the relay server's address, so the
+/// per-source limit cannot hold a flood back; the global limit does.
+#[tokio::test(flavor = "multi_thread")]
+async fn enrolment_attempts_have_a_global_limit_too() {
+    let orchestrator = NodeIdentity::generate().unwrap();
+    let mut config = RelayConfig::new(loopback());
+    config.enroll_burst = NonZeroU32::new(100).unwrap();
+    config.enroll_global_burst = NonZeroU32::new(3).unwrap();
+    config.enroll_global_replenish = Duration::from_secs(3600);
+    let relay = RunningRelay::with(&orchestrator, config, TestDirectory::with_token(TOKEN)).await;
+    let bad = enroll_message(&format!("se_{}", "ff".repeat(32)));
+    for _ in 0..3 {
+        let code = raw_attempt(relay.addr, &orchestrator, &bad).await;
+        assert_eq!(code, u64::from(close::ENROLL_REFUSED));
+    }
+    let code = raw_attempt(relay.addr, &orchestrator, &enroll_message(TOKEN)).await;
+    assert_eq!(code, u64::from(close::UNAVAILABLE));
+    relay.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_agent_tries_each_address_and_enrols_from_a_token_file() {
     let orchestrator = NodeIdentity::generate().unwrap();
@@ -545,7 +598,8 @@ async fn the_agent_tries_each_address_and_enrols_from_a_token_file() {
         &orchestrator,
         RelayConfig::new(loopback()),
         Arc::clone(&directory),
-    );
+    )
+    .await;
     let state = tempfile::tempdir().unwrap();
     let key_file = state.path().join("node.key");
     let token_file = state.path().join("enroll.token");
@@ -621,7 +675,7 @@ async fn run_job(
 #[tokio::test(flavor = "multi_thread")]
 async fn the_agent_runs_commands_and_cancels_them() {
     let orchestrator = NodeIdentity::generate().unwrap();
-    let relay = RunningRelay::start(&orchestrator, loopback());
+    let relay = RunningRelay::start(&orchestrator, loopback()).await;
     let agent = start_agent(fast_config(relay.addr, &orchestrator));
     let key = agent.identity.public_key();
     eventually("connected", || relay.sessions.get(&key).is_some()).await;

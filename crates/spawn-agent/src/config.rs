@@ -6,8 +6,12 @@ use std::{
     time::Duration,
 };
 
-use spawn_core::{conf::Conf, identity::Fingerprint, paths};
-use spawn_proto::{EnrollToken, NodeId};
+use spawn_core::{
+    conf::Conf,
+    net::{self, Relays},
+    paths,
+};
+use spawn_proto::{EnrollToken, NodeId, PublicKeyBytes};
 
 use crate::host;
 
@@ -21,8 +25,10 @@ usage: spawn-agent                    install from a node setup file (what doubl
 
 options:
   --config PATH                     settings file          [SPAWN_AGENT_CONFIG]
-  --orchestrator HOST:PORT[,…]      control addresses      [SPAWN_ORCHESTRATOR]
-  --orchestrator-fingerprint FP     pinned key, SHA256:<hex> [SPAWN_ORCHESTRATOR_FP]
+  --orchestrator-key HEX            control machine's public key (64 hex)
+                                                           [SPAWN_ORCHESTRATOR_KEY]
+  --orchestrator HOST:PORT[,…]      direct address hints (optional) [SPAWN_ORCHESTRATOR]
+  --relay default|disabled|URL      relay servers (default: public) [SPAWN_RELAY]
   --key-file PATH                   node key file          [SPAWN_KEY_FILE]
   --enroll TOKEN                    one-time enrolment token [SPAWN_ENROLL_TOKEN]
                                     (ignored once the node has enrolled)
@@ -37,11 +43,15 @@ exit codes: 0 stopped, 1 error, 2 bad configuration, 3 revoked,
 /// Agent settings.
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
-    /// Control addresses (`host:port`, comma-separated), tried in turn and
-    /// resolved on every connection attempt.
+    /// The control machine's public key: what the agent dials, and the only
+    /// key it accepts on the other end.
+    pub orchestrator_key: PublicKeyBytes,
+    /// Direct address hints (`host:port`, comma-separated; may be empty),
+    /// resolved on every connection attempt. iroh also finds the control
+    /// machine through its relay.
     pub orchestrator: String,
-    /// Pinned orchestrator key fingerprint.
-    pub orchestrator_fingerprint: Fingerprint,
+    /// Relay servers.
+    pub relays: Relays,
     /// Node key file.
     pub key_file: PathBuf,
     /// Node id from enrolment; empty until the node has enrolled.
@@ -63,16 +73,14 @@ pub struct AgentConfig {
 }
 
 impl AgentConfig {
-    /// Settings with the spec defaults (30 s heartbeat, 1 s → 60 s backoff).
+    /// Settings with the spec defaults (public relays, 30 s heartbeat,
+    /// 1 s → 60 s backoff).
     #[must_use]
-    pub fn new(
-        orchestrator: String,
-        orchestrator_fingerprint: Fingerprint,
-        key_file: PathBuf,
-    ) -> Self {
+    pub fn new(orchestrator_key: PublicKeyBytes, orchestrator: String, key_file: PathBuf) -> Self {
         Self {
+            orchestrator_key,
             orchestrator,
-            orchestrator_fingerprint,
+            relays: Relays::Public,
             key_file,
             node_id: NodeId::from(""),
             node_id_file: None,
@@ -154,9 +162,12 @@ pub enum ConfigError {
     /// A flag is unknown or lacks its value.
     #[error("bad argument: {0}")]
     BadArgument(String),
-    /// The fingerprint is malformed.
-    #[error("invalid --orchestrator-fingerprint (expected SHA256:<64 hex>)")]
-    BadFingerprint,
+    /// The control key is malformed.
+    #[error("invalid --orchestrator-key (expected 64 hex characters)")]
+    BadKey,
+    /// The relay setting is malformed.
+    #[error("invalid --relay (use default, disabled, or https:// relay URLs)")]
+    BadRelay,
     /// The settings file is malformed or unreadable.
     #[error(transparent)]
     File(#[from] spawn_core::conf::ConfError),
@@ -226,7 +237,8 @@ pub fn parse(
     }
 
     let mut orchestrator = env("SPAWN_ORCHESTRATOR");
-    let mut fingerprint = env("SPAWN_ORCHESTRATOR_FP");
+    let mut control_key = env("SPAWN_ORCHESTRATOR_KEY");
+    let mut relay = env("SPAWN_RELAY");
     let mut key_file = env("SPAWN_KEY_FILE").map(PathBuf::from);
     let mut enroll_token = env("SPAWN_ENROLL_TOKEN");
     let mut config_file = env("SPAWN_AGENT_CONFIG").map(PathBuf::from);
@@ -240,9 +252,8 @@ pub fn parse(
         match arg.as_str() {
             "--config" => config_file = Some(PathBuf::from(value("--config")?)),
             "--orchestrator" => orchestrator = Some(value("--orchestrator")?),
-            "--orchestrator-fingerprint" => {
-                fingerprint = Some(value("--orchestrator-fingerprint")?);
-            }
+            "--orchestrator-key" => control_key = Some(value("--orchestrator-key")?),
+            "--relay" => relay = Some(value("--relay")?),
             "--key-file" => key_file = Some(PathBuf::from(value("--key-file")?)),
             "--enroll" => enroll_token = Some(value("--enroll")?),
             "--print-fingerprint" => print_fingerprint = true,
@@ -259,8 +270,8 @@ pub fn parse(
     }
     let conf = conf.unwrap_or_default();
     let orchestrator = orchestrator.or_else(|| conf.get("orchestrator").map(str::to_owned));
-    let fingerprint =
-        fingerprint.or_else(|| conf.get("orchestrator_fingerprint").map(str::to_owned));
+    let control_key = control_key.or_else(|| conf.get("orchestrator_key").map(str::to_owned));
+    let relay = relay.or_else(|| conf.get("relay").map(str::to_owned));
     let key_file = key_file
         .or_else(|| conf.get("key_file").map(PathBuf::from))
         .unwrap_or_else(|| defaults.key_file.clone());
@@ -268,19 +279,20 @@ pub fn parse(
     if print_fingerprint {
         return Ok(Command::PrintFingerprint(key_file));
     }
-    let orchestrator = orchestrator.ok_or(ConfigError::Missing {
-        flag: "--orchestrator",
-        env: "SPAWN_ORCHESTRATOR",
+    let control_key = control_key.ok_or(ConfigError::Missing {
+        flag: "--orchestrator-key",
+        env: "SPAWN_ORCHESTRATOR_KEY",
     })?;
-    let fingerprint = fingerprint
-        .ok_or(ConfigError::Missing {
-            flag: "--orchestrator-fingerprint",
-            env: "SPAWN_ORCHESTRATOR_FP",
-        })?
-        .parse()
-        .map_err(|_| ConfigError::BadFingerprint)?;
+    let control_key = net::parse_key(&control_key).map_err(|_| ConfigError::BadKey)?;
+    let relays = relay
+        .as_deref()
+        .map(str::parse::<Relays>)
+        .transpose()
+        .map_err(|_| ConfigError::BadRelay)?
+        .unwrap_or_default();
 
-    let mut config = AgentConfig::new(orchestrator, fingerprint, key_file);
+    let mut config = AgentConfig::new(control_key, orchestrator.unwrap_or_default(), key_file);
+    config.relays = relays;
     config.node_id_file = Some(host::node_id_file(&config.key_file));
     config.enroll_token_file = Some(enroll_token_file(&config.key_file));
     config.enroll_token = enroll_token
@@ -310,7 +322,7 @@ mod tests {
         list.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    const FP: &str = "SHA256:abababababababababababababababababababababababababababababababab";
+    const KEY: &str = "abababababababababababababababababababababababababababababababab";
 
     fn defaults(dir: &Path) -> Defaults {
         Defaults {
@@ -326,7 +338,7 @@ mod tests {
             args(&["--orchestrator", "flag:4433", "--key-file", "k"]),
             |name| match name {
                 "SPAWN_ORCHESTRATOR" => Some("env:4433".into()),
-                "SPAWN_ORCHESTRATOR_FP" => Some(FP.into()),
+                "SPAWN_ORCHESTRATOR_KEY" => Some(KEY.into()),
                 _ => None,
             },
             &defaults(dir.path()),
@@ -352,19 +364,35 @@ mod tests {
         let defaults = defaults(dir.path());
         std::fs::write(
             &defaults.config_file,
-            format!("orchestrator = 10.0.0.5:4433, ctl:4433\norchestrator_fingerprint = {FP}\n"),
+            format!(
+                "orchestrator = 10.0.0.5:4433, ctl:4433\norchestrator_key = {KEY}\nrelay = disabled\n"
+            ),
         )
         .unwrap();
         let config = installed(&defaults).unwrap();
         assert_eq!(config.orchestrator, "10.0.0.5:4433, ctl:4433");
+        assert_eq!(config.orchestrator_key.to_hex(), KEY);
+        assert_eq!(config.relays, Relays::Disabled);
         assert_eq!(config.key_file, defaults.key_file);
 
-        let Command::Run(config) =
-            parse(args(&["--orchestrator", "x:1"]), |_| None, &defaults).unwrap()
-        else {
+        let Command::Run(config) = parse(
+            args(&[
+                "--orchestrator",
+                "x:1",
+                "--relay",
+                "https://relay.example.com/",
+            ]),
+            |_| None,
+            &defaults,
+        )
+        .unwrap() else {
             panic!("expected run")
         };
         assert_eq!(config.orchestrator, "x:1", "flags win over the file");
+        assert_eq!(
+            config.relays,
+            Relays::Custom(vec!["https://relay.example.com/".into()])
+        );
     }
 
     #[test]
@@ -379,7 +407,7 @@ mod tests {
                 args(&list),
                 |name| match name {
                     "SPAWN_ORCHESTRATOR" => Some("o:4433".into()),
-                    "SPAWN_ORCHESTRATOR_FP" => Some(FP.into()),
+                    "SPAWN_ORCHESTRATOR_KEY" => Some(KEY.into()),
                     "SPAWN_ENROLL_TOKEN" => env_token.map(str::to_owned),
                     _ => None,
                 },
@@ -403,17 +431,16 @@ mod tests {
             Err(ConfigError::Missing { .. })
         ));
         assert!(matches!(
+            parse(args(&["--orchestrator-key", "nope"]), |_| None, &defaults),
+            Err(ConfigError::BadKey)
+        ));
+        assert!(matches!(
             parse(
-                args(&[
-                    "--orchestrator",
-                    "x:1",
-                    "--orchestrator-fingerprint",
-                    "nope"
-                ]),
+                args(&["--orchestrator-key", KEY, "--relay", "not a url"]),
                 |_| None,
                 &defaults
             ),
-            Err(ConfigError::BadFingerprint)
+            Err(ConfigError::BadRelay)
         ));
         assert!(matches!(
             parse(args(&["--bogus"]), |_| None, &defaults),

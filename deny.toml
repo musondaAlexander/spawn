@@ -34,7 +34,11 @@ allow = [
   "Zlib",
 ]
 confidence-threshold = 0.9
-exceptions = []
+exceptions = [
+  # Mozilla's CA root list (data, permissive), used by iroh to reach relay
+  # servers over HTTPS.
+  { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [licenses.private]
 # Our own crates are publish = false and LicenseRef-Proprietary.

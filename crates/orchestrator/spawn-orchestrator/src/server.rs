@@ -17,7 +17,7 @@ use spawn_api::node::JoinInfo;
 use spawn_core::{conf::Conf, identity::NodeIdentity, paths};
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::Registry;
-use spawn_orch_relay::{Relay, RelayConfig};
+use spawn_orch_relay::{Relay, RelayConfig, Relays};
 use spawn_orch_scheduler::{OUTPUT_RETENTION, Scheduler};
 use spawn_orch_web::{ReadinessCheck, WebConfig, WebState};
 use tokio::sync::watch;
@@ -52,8 +52,10 @@ pub struct ServeConfig {
     pub listen: SocketAddr,
     /// Node QUIC address.
     pub quic_listen: SocketAddr,
-    /// Addresses nodes are told to dial (`host:port`).
+    /// Direct address hints given to nodes (`host:port`).
     pub advertise: Vec<String>,
+    /// Relay servers: the public ones by default.
+    pub relays: Relays,
 }
 
 impl ServeConfig {
@@ -67,6 +69,7 @@ impl ServeConfig {
         listen: Option<SocketAddr>,
         quic_listen: Option<SocketAddr>,
         advertise: Vec<String>,
+        relays: Option<Relays>,
     ) -> anyhow::Result<Self> {
         let data_dir = data_dir.unwrap_or_else(paths::control_data_dir);
         let conf = Conf::load(&data_dir.join(CONTROL_CONF))?.unwrap_or_default();
@@ -90,11 +93,20 @@ impl ServeConfig {
         if advertise.is_empty() {
             advertise = detect_advertise(quic_listen);
         }
+        let relays = match relays {
+            Some(relays) => relays,
+            None => conf
+                .get("relay")
+                .unwrap_or("default")
+                .parse()
+                .with_context(|| format!("{CONTROL_CONF}: invalid relay"))?,
+        };
         Ok(Self {
             data_dir,
             listen,
             quic_listen,
             advertise,
+            relays,
         })
     }
 
@@ -245,9 +257,17 @@ pub async fn serve(
     let events = EventBus::new();
     let registry = Registry::new(db.clone(), Arc::new(SystemClock), events.clone());
     let directory = Arc::new(RegistryDirectory::new(registry.clone()));
-    let relay = Relay::bind(&identity, RelayConfig::new(config.quic_listen), directory)
+    let mut relay_config = RelayConfig::new(config.quic_listen);
+    relay_config.relays = config.relays.clone();
+    let relay = Relay::bind(&identity, relay_config, directory)
+        .await
         .context("starting the node relay")?;
-    tracing::info!(listen = %relay.local_addr()?, advertise = ?config.advertise, "relay listening (QUIC)");
+    tracing::info!(
+        listen = %relay.local_addr()?,
+        relays = %config.relays,
+        advertise = ?config.advertise,
+        "node endpoint listening (iroh)"
+    );
     let sessions = relay.sessions();
     let revocations = {
         let (events, sessions) = (events.clone(), Arc::clone(&sessions));
@@ -298,6 +318,8 @@ pub async fn serve(
     ];
     let state = WebState::new(metrics_handle, checks, registry.clone())
         .with_join(JoinInfo {
+            key: identity.public_key().to_hex(),
+            relay: config.relays.hint(),
             addresses: config.advertise.clone(),
             fingerprint: fingerprint.to_string(),
         })
@@ -380,7 +402,8 @@ mod tests {
     #[test]
     fn settings_come_from_flags_then_file_then_defaults() {
         let dir = tempfile::tempdir().unwrap();
-        let defaults = ServeConfig::resolve(Some(dir.path().into()), None, None, vec![]).unwrap();
+        let defaults =
+            ServeConfig::resolve(Some(dir.path().into()), None, None, vec![], None).unwrap();
         assert_eq!(defaults.listen.to_string(), DEFAULT_LISTEN);
         assert_eq!(defaults.quic_listen.to_string(), DEFAULT_QUIC_LISTEN);
         assert!(!defaults.advertise.is_empty());
@@ -391,7 +414,7 @@ mod tests {
             "listen = 0.0.0.0:9443\nadvertise = 10.0.0.5:4433, ctl:4433\n",
         )
         .unwrap();
-        let file = ServeConfig::resolve(Some(dir.path().into()), None, None, vec![]).unwrap();
+        let file = ServeConfig::resolve(Some(dir.path().into()), None, None, vec![], None).unwrap();
         assert_eq!(file.listen.port(), 9443);
         assert_eq!(file.advertise, vec!["10.0.0.5:4433", "ctl:4433"]);
         assert_eq!(file.local_url(), "https://127.0.0.1:9443");
@@ -401,8 +424,11 @@ mod tests {
             Some("127.0.0.1:1".parse().unwrap()),
             None,
             vec!["x:1".into()],
+            Some(Relays::Disabled),
         )
         .unwrap();
+        assert_eq!(flags.relays, Relays::Disabled);
+        assert_eq!(defaults.relays, Relays::Public, "public relays by default");
         assert_eq!(flags.listen.port(), 1);
         assert_eq!(flags.advertise, vec!["x:1"]);
     }

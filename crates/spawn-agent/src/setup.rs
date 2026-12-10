@@ -2,8 +2,8 @@
 //! `sudo` on Linux) and it does everything below. HUMAN-EYES PATH: it
 //! changes system settings and handles an enrolment token.
 //!
-//! 1. Reads the join code appended to this file (control addresses, pinned
-//!    fingerprint, enrolment token).
+//! 1. Reads the join code appended to this file (the control machine's key,
+//!    relay and address hints, enrolment token).
 //! 2. Copies the agent *without* the join code to Program Files
 //!    (`/usr/local/bin`), so the token never stays in the installed program.
 //! 3. Writes `agent.conf`, and the token to `enroll.token` in the data
@@ -85,19 +85,22 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
     let previous = Conf::load(&config_file)
         .ok()
         .flatten()
-        .and_then(|conf| conf.get("orchestrator_fingerprint").map(str::to_owned));
-    let fingerprint = code.fingerprint.to_string();
-    if previous.as_deref() != Some(fingerprint.as_str()) {
+        .and_then(|conf| conf.get("orchestrator_key").map(str::to_owned));
+    let control_key = code.key.to_hex();
+    if previous.as_deref() != Some(control_key.as_str()) {
         let _ = fs::remove_file(&node_id_file);
     }
     fs::write(
         &config_file,
         Conf::render(
             "Spawn Agent settings, written by the node setup.\n\
-             orchestrator: control machine addresses, tried in turn.",
+             orchestrator_key: the control machine's public key (what is dialled and pinned).\n\
+             relay: default (public relays), disabled, or a relay URL.\n\
+             orchestrator: optional direct address hints.",
             &[
+                ("orchestrator_key", &control_key),
+                ("relay", code.relay.as_deref().unwrap_or("default")),
                 ("orchestrator", &code.addresses.join(", ")),
-                ("orchestrator_fingerprint", &fingerprint),
             ],
         ),
     )
@@ -117,7 +120,7 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
         let _ = fs::remove_file(&token_file);
     }
     progress.say(format!("  settings       {}", config_file.display()));
-    progress.say(format!("  control        {}", code.addresses.join(" or ")));
+    progress.say(format!("  control        {}", code.fingerprint()));
 
     install::install_service(&ServiceSpec {
         name: paths::AGENT_SERVICE.to_owned(),
@@ -180,9 +183,9 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
         }
         (None, _) => progress.say(format!(
             "The control machine has not answered yet. The agent keeps trying in the\n\
-             background and enrols as soon as it can reach {}.\n\
-             This machine's fingerprint: {fingerprint}",
-            code.addresses.join(" or ")
+             background and enrols as soon as it can reach it (check that the control\n\
+             machine is on and has internet access).\n\
+             This machine's fingerprint: {fingerprint}"
         )),
     }
     progress.say("\nSpawn Agent is installed.");

@@ -57,6 +57,7 @@ async fn start_orchestrator() -> Orchestrator {
         RelayConfig::new(SocketAddr::from(([127, 0, 0, 1], 0))),
         directory,
     )
+    .await
     .unwrap();
     let addr = relay.local_addr().unwrap();
     let sessions = relay.sessions();
@@ -99,10 +100,11 @@ async fn a_node_enrols_waits_for_approval_connects_and_is_revoked() {
 
     let state = tempfile::tempdir().unwrap();
     let mut config = AgentConfig::new(
+        orch.identity.public_key(),
         orch.addr.to_string(),
-        orch.identity.fingerprint(),
         PathBuf::from("unused"),
     );
+    config.relays = spawn_orch_relay::Relays::Disabled;
     config.heartbeat = Duration::from_millis(100);
     config.backoff_min = Duration::from_millis(50);
     config.backoff_max = Duration::from_millis(200);
@@ -217,10 +219,11 @@ async fn a_prefilled_token_makes_the_node_active_at_once() {
         .unwrap();
 
     let mut config = AgentConfig::new(
+        orch.identity.public_key(),
         orch.addr.to_string(),
-        orch.identity.fingerprint(),
         PathBuf::from("unused"),
     );
+    config.relays = spawn_orch_relay::Relays::Disabled;
     config.backoff_min = Duration::from_millis(50);
     config.backoff_max = Duration::from_millis(200);
     config.enroll_token = Some(EnrollToken::new(token.secret.expose().to_owned()));

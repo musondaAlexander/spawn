@@ -52,18 +52,30 @@
       "type": "object",
       "properties": {
         "addresses": {
-          "description": "Addresses (`host:port`) nodes should dial, in order of preference.",
+          "description": "Direct address hints (`host:port`), in order of preference.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "fingerprint": {
-          "description": "The orchestrator key fingerprint nodes pin (`SHA256:<hex>`).",
+          "description": "The control key's fingerprint (`SHA256:<hex>`), for people to compare.",
           "type": "string"
+        },
+        "key": {
+          "description": "The control machine's public key (64 hex characters): what nodes\ndial and pin.",
+          "type": "string"
+        },
+        "relay": {
+          "description": "Relay setting for nodes: absent for the public default, `disabled`,\nor a relay URL.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
+        "key",
         "addresses",
         "fingerprint"
       ]

@@ -49,9 +49,16 @@ pub struct CreateEnrollToken {
 /// How nodes reach this orchestrator, for setup files and agent commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JoinInfo {
-    /// Addresses (`host:port`) nodes should dial, in order of preference.
+    /// The control machine's public key (64 hex characters): what nodes
+    /// dial and pin.
+    pub key: String,
+    /// Relay setting for nodes: absent for the public default, `disabled`,
+    /// or a relay URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+    /// Direct address hints (`host:port`), in order of preference.
     pub addresses: Vec<String>,
-    /// The orchestrator key fingerprint nodes pin (`SHA256:<hex>`).
+    /// The control key's fingerprint (`SHA256:<hex>`), for people to compare.
     pub fingerprint: String,
 }
 

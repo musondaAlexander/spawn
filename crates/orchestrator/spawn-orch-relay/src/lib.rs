@@ -29,17 +29,21 @@ use std::{
     time::Duration,
 };
 
-use governor::{Quota, RateLimiter, clock::DefaultClock, state::keyed::HashMapStateStore};
-use quinn::{Connection, Endpoint, VarInt};
+use governor::{
+    Quota, RateLimiter,
+    clock::DefaultClock,
+    state::{InMemoryState, NotKeyed, keyed::HashMapStateStore},
+};
 use spawn_core::{
     identity::{Fingerprint, NodeIdentity},
-    tls,
+    net::{self, Connection, Endpoint, IncomingAddr, NetConfig, NetError, SendStream, VarInt},
 };
 use spawn_proto::{NodeToServer, ServerToNode, close, negotiate, read_frame, write_frame};
 use tokio::time::timeout;
 
 pub use jobs::{ExecRequest, JobError, JobEvent, JobHandle};
 pub use sessions::{SessionInfo, Sessions};
+pub use spawn_core::net::Relays;
 /// Protocol types that appear in the relay's interfaces.
 pub use spawn_proto::{
     Arch, Digest, EnrollToken, HealthSummary, NodeId, Os, OutputStream, PublicKeyBytes, Shell,
@@ -135,31 +139,80 @@ pub trait NodeDirectory: Send + Sync + 'static {
     ) -> impl Future<Output = Result<EnrolledNode, EnrollDenied>> + Send;
 }
 
-type EnrollLimiter = RateLimiter<IpAddr, HashMapStateStore<IpAddr>, DefaultClock>;
+/// What enrolment attempts are counted by: the source IP of a direct
+/// connection, or the key of one that arrives through a relay (where there
+/// is no meaningful IP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum RateKey {
+    Ip(IpAddr),
+    Key(PublicKeyBytes),
+}
+
+type EnrollLimiter = RateLimiter<RateKey, HashMapStateStore<RateKey>, DefaultClock>;
+type GlobalLimiter = RateLimiter<NotKeyed, InMemoryState, DefaultClock>;
+
+/// Where a connection came from, for logs and rate limits.
+#[derive(Debug, Clone)]
+enum Remote {
+    Ip(SocketAddr),
+    Relay(String),
+}
+
+impl Remote {
+    fn of(addr: &IncomingAddr) -> Self {
+        match addr {
+            IncomingAddr::Ip(addr) => Self::Ip(*addr),
+            IncomingAddr::Relay { url, .. } => Self::Relay(url.to_string()),
+            _ => Self::Relay("custom transport".to_owned()),
+        }
+    }
+}
+
+impl std::fmt::Display for Remote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ip(addr) => write!(f, "{addr}"),
+            Self::Relay(url) => write!(f, "relay {url}"),
+        }
+    }
+}
 
 /// Relay settings.
 #[derive(Debug, Clone)]
 pub struct RelayConfig {
-    /// UDP address to listen on.
+    /// UDP address to listen on (direct connections; relayed ones arrive
+    /// through the endpoint's relay link).
     pub listen: SocketAddr,
+    /// Relay servers. [`RelayConfig::new`] leaves relays off; the control
+    /// service sets them from `control.conf`.
+    pub relays: Relays,
     /// Time allowed for a new connection to open its control stream and send `Hello`.
     pub hello_timeout: Duration,
     /// Enrolment attempts allowed per source IP in a burst.
     pub enroll_burst: NonZeroU32,
     /// One more enrolment attempt per source IP is allowed after this long.
     pub enroll_replenish: Duration,
+    /// Enrolment attempts allowed in a burst from everywhere together
+    /// (anyone can make new keys, so per-key limits alone are not enough).
+    pub enroll_global_burst: NonZeroU32,
+    /// One more enrolment attempt overall is allowed after this long.
+    pub enroll_global_replenish: Duration,
 }
 
 impl RelayConfig {
-    /// Defaults for `listen`: a 10 s hello timeout, and at most 5 enrolment
-    /// attempts per source IP, then one every 12 s.
+    /// Defaults for `listen`: no relays, a 10 s hello timeout, at most 5
+    /// enrolment attempts per source, then one every 12 s, and 30 overall,
+    /// then one every 2 s.
     #[must_use]
     pub fn new(listen: SocketAddr) -> Self {
         Self {
             listen,
+            relays: Relays::Disabled,
             hello_timeout: Duration::from_secs(10),
             enroll_burst: NonZeroU32::new(5).unwrap_or(NonZeroU32::MIN),
             enroll_replenish: Duration::from_secs(12),
+            enroll_global_burst: NonZeroU32::new(30).unwrap_or(NonZeroU32::MIN),
+            enroll_global_replenish: Duration::from_secs(2),
         }
     }
 }
@@ -167,21 +220,12 @@ impl RelayConfig {
 /// Relay start-up errors.
 #[derive(Debug, thiserror::Error)]
 pub enum RelayError {
-    /// TLS configuration failed.
+    /// The network endpoint could not start.
     #[error(transparent)]
-    Tls(#[from] tls::TlsError),
+    Net(#[from] NetError),
     /// The enrolment rate limit is zero.
     #[error("invalid enrolment rate limit")]
     RateLimit,
-    /// Binding the UDP socket failed.
-    #[error("cannot listen on {addr}: {source}")]
-    Bind {
-        /// Requested address.
-        addr: SocketAddr,
-        /// Underlying error.
-        #[source]
-        source: std::io::Error,
-    },
 }
 
 /// How often idle per-IP rate-limit state is dropped.
@@ -195,6 +239,7 @@ pub struct Relay<D> {
     sessions: Arc<Sessions>,
     directory: Arc<D>,
     limiter: Arc<EnrollLimiter>,
+    global: Arc<GlobalLimiter>,
     config: RelayConfig,
     accepting: Arc<AtomicBool>,
 }
@@ -204,15 +249,18 @@ struct Context<D> {
     sessions: Arc<Sessions>,
     directory: Arc<D>,
     limiter: Arc<EnrollLimiter>,
+    global: Arc<GlobalLimiter>,
     hello_timeout: Duration,
+    remote: Remote,
 }
 
 impl<D: NodeDirectory> Relay<D> {
-    /// Binds the QUIC endpoint. Must be called inside a Tokio runtime.
+    /// Starts the iroh endpoint with the control key. Must be called inside
+    /// a Tokio runtime.
     ///
     /// # Errors
-    /// [`RelayError`] if TLS setup, the rate limit or binding fails.
-    pub fn bind(
+    /// [`RelayError`] if the rate limits or the endpoint fail.
+    pub async fn bind(
         identity: &NodeIdentity,
         config: RelayConfig,
         directory: Arc<D>,
@@ -220,28 +268,41 @@ impl<D: NodeDirectory> Relay<D> {
         let quota = Quota::with_period(config.enroll_replenish)
             .ok_or(RelayError::RateLimit)?
             .allow_burst(config.enroll_burst);
-        let server = tls::server_config(identity)?;
-        let endpoint =
-            Endpoint::server(server, config.listen).map_err(|source| RelayError::Bind {
-                addr: config.listen,
-                source,
-            })?;
+        let global = Quota::with_period(config.enroll_global_replenish)
+            .ok_or(RelayError::RateLimit)?
+            .allow_burst(config.enroll_global_burst);
+        let endpoint = net::endpoint(
+            identity,
+            &NetConfig {
+                relays: config.relays.clone(),
+                bind: Some(config.listen),
+                accept: true,
+            },
+        )
+        .await?;
         Ok(Self {
             endpoint,
             sessions: Arc::new(Sessions::default()),
             directory,
             limiter: Arc::new(RateLimiter::hashmap(quota)),
+            global: Arc::new(RateLimiter::direct(global)),
             config,
             accepting: Arc::new(AtomicBool::new(true)),
         })
     }
 
-    /// The bound address (useful when listening on port 0).
+    /// The bound IPv4 address (useful when listening on port 0).
     ///
     /// # Errors
-    /// I/O error from the socket.
+    /// If no socket is bound.
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
-        self.endpoint.local_addr()
+        let sockets = self.endpoint.bound_sockets();
+        sockets
+            .iter()
+            .find(|addr| addr.is_ipv4())
+            .or_else(|| sockets.first())
+            .copied()
+            .ok_or_else(|| std::io::Error::other("no socket bound"))
     }
 
     /// Live session table.
@@ -271,7 +332,9 @@ impl<D: NodeDirectory> Relay<D> {
                         sessions: Arc::clone(&self.sessions),
                         directory: Arc::clone(&self.directory),
                         limiter: Arc::clone(&self.limiter),
+                        global: Arc::clone(&self.global),
                         hello_timeout: self.config.hello_timeout,
+                        remote: Remote::of(&incoming.remote_addr()),
                     };
                     tokio::spawn(async move {
                         if let Ok(connection) = incoming.await {
@@ -284,11 +347,9 @@ impl<D: NodeDirectory> Relay<D> {
             }
         }
         self.accepting.store(false, Ordering::Relaxed);
-        self.endpoint.close(
-            VarInt::from_u32(close::SHUTDOWN),
-            b"orchestrator shutting down",
-        );
-        self.endpoint.wait_idle().await;
+        self.sessions
+            .close_all(close::SHUTDOWN, b"orchestrator shutting down");
+        self.endpoint.close().await;
         tracing::info!("relay stopped");
     }
 }
@@ -305,11 +366,8 @@ fn close_with(connection: &Connection, code: u32, reason: &'static str) {
 /// Runs one node connection: the first message decides between enrolment
 /// and a normal session.
 async fn serve<D: NodeDirectory>(connection: Connection, context: Context<D>) {
-    let remote = connection.remote_address();
-    let Some(public_key) = tls::peer_public_key(&connection) else {
-        close_with(&connection, close::PROTOCOL_ERROR, "no client key");
-        return;
-    };
+    let remote = context.remote.clone();
+    let public_key = net::peer_key(&connection);
     let fingerprint = Fingerprint::of(&public_key);
 
     let Ok(Ok((mut send, mut recv))) = timeout(context.hello_timeout, connection.accept_bi()).await
@@ -428,7 +486,7 @@ async fn serve<D: NodeDirectory>(connection: Connection, context: Context<D>) {
             os,
             arch,
             proto_ver,
-            remote,
+            remote: remote.to_string(),
             connected_at: std::time::SystemTime::now(),
             last_seen: std::time::SystemTime::now(),
             health: None,
@@ -461,18 +519,22 @@ async fn serve<D: NodeDirectory>(connection: Connection, context: Context<D>) {
 /// Handles an `Enroll` first message: rate limit, version, directory.
 async fn enroll<D: NodeDirectory>(
     connection: &Connection,
-    send: &mut quinn::SendStream,
+    send: &mut SendStream,
     context: &Context<D>,
     public_key: PublicKeyBytes,
     proto_ver: u16,
     request: EnrollInfo,
 ) {
     let fingerprint = Fingerprint::of(&public_key);
-    let remote = connection.remote_address();
+    let remote = &context.remote;
     let outcome = |result: &'static str| {
         metrics::counter!("spawn_relay_enroll_total", "result" => result).increment(1);
     };
-    if context.limiter.check_key(&remote.ip()).is_err() {
+    let source = match remote {
+        Remote::Ip(addr) => RateKey::Ip(addr.ip()),
+        Remote::Relay(_) => RateKey::Key(public_key),
+    };
+    if context.global.check().is_err() || context.limiter.check_key(&source).is_err() {
         outcome("rate_limited");
         tracing::warn!(%remote, "enrolment rate limit exceeded");
         close_with(

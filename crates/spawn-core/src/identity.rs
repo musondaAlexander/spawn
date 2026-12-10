@@ -188,6 +188,13 @@ impl NodeIdentity {
             .map(|doc| Zeroizing::new(doc.as_bytes().to_vec()))
     }
 
+    /// The 32-byte secret seed, for building the iroh endpoint inside this
+    /// crate only (the secret never leaves `spawn-core`).
+    #[cfg(feature = "transport")]
+    pub(crate) fn seed(&self) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(self.key.to_bytes())
+    }
+
     /// Signs `message`.
     #[must_use]
     pub fn sign(&self, message: &[u8]) -> SignatureBytes {

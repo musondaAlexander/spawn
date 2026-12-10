@@ -72,6 +72,7 @@ async fn fixture() -> Fixture {
         RelayConfig::new(SocketAddr::from(([127, 0, 0, 1], 0))),
         Arc::new(RegistryDirectory::new(registry.clone())),
     )
+    .await
     .unwrap();
     let addr = relay.local_addr().unwrap();
     let sessions = relay.sessions();
@@ -118,10 +119,11 @@ impl Fixture {
             .await
             .unwrap();
         let mut config = AgentConfig::new(
+            self.identity.public_key(),
             self.addr.to_string(),
-            self.identity.fingerprint(),
             PathBuf::from("unused"),
         );
+        config.relays = spawn_orch_relay::Relays::Disabled;
         config.backoff_min = Duration::from_millis(50);
         config.backoff_max = Duration::from_millis(200);
         config.enroll_token = Some(EnrollToken::new(token.secret.expose().to_owned()));

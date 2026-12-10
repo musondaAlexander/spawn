@@ -17,8 +17,8 @@ use std::{
 
 use serde_json::Value;
 use spawn_agent::{AgentConfig, Status};
-use spawn_core::identity::{Fingerprint, NodeIdentity};
-use spawn_orch_relay::EnrollToken;
+use spawn_core::{identity::NodeIdentity, join};
+use spawn_orch_relay::{EnrollToken, Relays};
 use spawn_orchestrator::server::{self, ServeConfig};
 use tokio::sync::{oneshot, watch};
 
@@ -134,6 +134,7 @@ async fn ls_info_and_exec_through_the_real_cli() {
         Some(listen),
         Some(quic),
         vec![quic.to_string()],
+        Some(Relays::Disabled),
     )
     .unwrap();
     tokio::spawn(server::serve(config, std::future::pending()));
@@ -180,9 +181,16 @@ async fn ls_info_and_exec_through_the_real_cli() {
     )
     .await;
     assert_eq!(code, 0, "{err}");
-    let enroll = json(&out)["token"].as_str().unwrap().to_owned();
-    let pinned: Fingerprint = fingerprint.parse().unwrap();
-    let mut agent = AgentConfig::new(quic.to_string(), pinned, PathBuf::from("unused"));
+    let created = json(&out);
+    let enroll = created["token"].as_str().unwrap().to_owned();
+    // The join information nodes get: the control key (dialled and pinned),
+    // its fingerprint, the relay setting and the direct hints.
+    let join = &created["join"];
+    assert_eq!(join["fingerprint"].as_str(), Some(fingerprint.as_str()));
+    assert_eq!(join["relay"].as_str(), Some("disabled"));
+    let control_key = join::parse_key(join["key"].as_str().unwrap()).unwrap();
+    let mut agent = AgentConfig::new(control_key, quic.to_string(), PathBuf::from("unused"));
+    agent.relays = Relays::Disabled;
     agent.backoff_min = Duration::from_millis(50);
     agent.backoff_max = Duration::from_millis(300);
     agent.enroll_token = Some(EnrollToken::new(enroll));

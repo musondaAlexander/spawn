@@ -27,7 +27,6 @@ use spawn_cli::Settings;
 use spawn_core::{
     bundle::Bundle,
     conf::Conf,
-    identity::Fingerprint,
     install::{self, Invoker, Progress, ServiceSpec, ServiceState},
     join::{self, JoinCode},
     paths,
@@ -78,14 +77,13 @@ pub fn write_node_setups(
     let info = created
         .join
         .as_ref()
-        .ok_or_else(|| anyhow!("the control service did not report its addresses"))?;
-    let fingerprint: Fingerprint = info
-        .fingerprint
-        .parse()
-        .map_err(|_| anyhow!("the control service reported an invalid fingerprint"))?;
+        .ok_or_else(|| anyhow!("the control service did not report how nodes reach it"))?;
+    let key = join::parse_key(&info.key)
+        .ok_or_else(|| anyhow!("the control service reported an invalid key"))?;
     let code = JoinCode {
+        key,
+        relay: info.relay.clone(),
         addresses: info.addresses.clone(),
-        fingerprint,
         token: created.token.clone(),
     }
     .encode();
@@ -217,18 +215,21 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
         let text = Conf::render(
             "Spawn Control settings. Restart the Spawn service after changes.\n\
              listen: HTTPS API (this machine only by default; 0.0.0.0:8443 lets\n\
-             technicians reach it). quic_listen: where nodes connect.\n\
-             advertise: addresses given to nodes, e.g. 192.168.1.10:4433\n\
-             (empty: detected automatically).",
+             technicians reach it). quic_listen: the UDP port for direct node connections.\n\
+             relay: default (public relays, so nodes on any network reach this machine),\n\
+             disabled (same network only), or your own relay URL(s), https://...\n\
+             advertise: direct address hints given to nodes, e.g. 192.168.1.10:4433\n\
+             (empty: detected automatically). Make new node setup files after changes.",
             &[
                 ("listen", DEFAULT_LISTEN),
                 ("quic_listen", DEFAULT_QUIC_LISTEN),
+                ("relay", "default"),
                 ("advertise", ""),
             ],
         );
         fs::write(&conf_path, text).context("writing control.conf")?;
     }
-    let config = ServeConfig::resolve(Some(data_dir.clone()), None, None, Vec::new())?;
+    let config = ServeConfig::resolve(Some(data_dir.clone()), None, None, Vec::new(), None)?;
     let (identity, _) = load_identity(&data_dir)?;
     progress.say(format!("  data           {}", data_dir.display()));
     progress.say(format!("  fingerprint    {}", identity.fingerprint()));
@@ -311,7 +312,8 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
 
     wait_until_ready(&settings, Duration::from_secs(45))?;
     progress.say(format!(
-        "  nodes connect  to {}",
+        "  nodes connect  by key, relays {} (on the same network also {})",
+        config.relays,
         config.advertise.join(" or ")
     ));
 
@@ -415,11 +417,10 @@ mod tests {
     #[test]
     fn node_setups_carry_the_agent_and_the_join_code() {
         let dir = tempfile::tempdir().unwrap();
-        let fingerprint = Fingerprint::of(
-            &spawn_core::identity::NodeIdentity::generate()
-                .unwrap()
-                .public_key(),
-        );
+        let key = spawn_core::identity::NodeIdentity::generate()
+            .unwrap()
+            .public_key();
+        let fingerprint = spawn_core::identity::Fingerprint::of(&key);
         let bundle = Bundle::parse(&Bundle::assemble(
             b"control program",
             &[
@@ -435,6 +436,8 @@ mod tests {
             prefilled: false,
             max_uses: 100,
             join: Some(spawn_api::node::JoinInfo {
+                key: key.to_hex(),
+                relay: None,
                 addresses: vec!["10.0.0.5:4433".into()],
                 fingerprint: fingerprint.to_string(),
             }),
@@ -448,7 +451,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(code.addresses, vec!["10.0.0.5:4433"]);
-        assert_eq!(code.fingerprint, fingerprint);
+        assert_eq!(code.key, key);
+        assert_eq!(code.relay, None, "public relays");
+        assert_eq!(code.fingerprint(), fingerprint);
         assert_eq!(code.token, created.token);
 
         let plain = Bundle::parse(b"control program").unwrap();

@@ -12,7 +12,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use spawn_core::{identity::NodeIdentity, tls};
+use spawn_core::{
+    identity::NodeIdentity,
+    net::{self, NetConfig, Relays},
+};
 use spawn_orch_relay::{
     Admission, Denied, EnrollDenied, EnrollInfo, EnrolledNode, ExecRequest, HelloInfo, JobError,
     JobEvent, NodeDirectory, NodeId, OutputStream, PublicKeyBytes, Relay, RelayConfig, Sessions,
@@ -44,9 +47,10 @@ impl NodeDirectory for OneNode {
 }
 
 struct Node {
-    connection: quinn::Connection,
-    // Keeps the control stream open for the whole test.
-    _control: (quinn::SendStream, quinn::RecvStream),
+    connection: net::Connection,
+    // Keeps the control stream and the endpoint open for the whole test.
+    _control: (net::SendStream, net::RecvStream),
+    _endpoint: net::Endpoint,
 }
 
 async fn setup() -> (Arc<Sessions>, Node) {
@@ -56,20 +60,24 @@ async fn setup() -> (Arc<Sessions>, Node) {
         RelayConfig::new(SocketAddr::from(([127, 0, 0, 1], 0))),
         Arc::new(OneNode),
     )
+    .await
     .unwrap();
     let addr = relay.local_addr().unwrap();
     let sessions = relay.sessions();
     tokio::spawn(relay.run(std::future::pending::<()>()));
 
     let client = NodeIdentity::generate().unwrap();
-    let mut endpoint = quinn::Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
-    endpoint
-        .set_default_client_config(tls::client_config(&client, identity.fingerprint()).unwrap());
-    let connection = endpoint
-        .connect(addr, tls::SERVER_NAME)
-        .unwrap()
-        .await
-        .unwrap();
+    let endpoint = net::endpoint(
+        &client,
+        &NetConfig {
+            relays: Relays::Disabled,
+            ..NetConfig::default()
+        },
+    )
+    .await
+    .unwrap();
+    let target = net::control_addr(&identity.public_key(), None, &[addr]).unwrap();
+    let connection = endpoint.connect(target, net::ALPN).await.unwrap();
     let (mut send, mut recv) = connection.open_bi().await.unwrap();
     let hello = NodeToServer::Hello {
         node_id: NodeId::from(NODE),
@@ -87,13 +95,12 @@ async fn setup() -> (Arc<Sessions>, Node) {
         assert!(Instant::now() < deadline, "session never registered");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    // Keep the endpoint alive with the connection.
-    std::mem::forget(endpoint);
     (
         sessions,
         Node {
             connection,
             _control: (send, recv),
+            _endpoint: endpoint,
         },
     )
 }

@@ -23,7 +23,7 @@ macOS can only be tested in CI (there is no local Mac).
 
 | Directive | Concrete choice for Spawn |
 |---|---|
-| Language / framework | Rust 1.97.1 (pinned in `rust-toolchain.toml`), edition 2024 · `tokio` · `quinn` (node transport) · `axum` (API and dashboard) |
+| Language / framework | Rust 1.97.1 (pinned in `rust-toolchain.toml`), edition 2024 · `tokio` · `iroh` (node transport, QUIC; `quinn` until the iroh sprint) · `axum` (API and dashboard) |
 | Formatter | `rustfmt` (`cargo fmt --check` in CI) |
 | Static analyzer | `clippy -D warnings` with `[workspace.lints]` (clippy::all plus selected pedantic; `unsafe_code = "deny"` by default and allowed per module only with a recorded reason) · `cargo-deny` (advisories, licenses, bans, sources) |
 | Test framework | `cargo test` / `cargo-nextest` · `proptest` (protocol round trips) · `insta` (snapshots of `--json` output, so the schema stays stable) · Docker-compose e2e · `cargo-fuzz` on the frame decoder (later, Linux CI) |
@@ -321,3 +321,10 @@ Goal: a node on any network (home, office, mobile) reaches the control machine, 
 - **TI.3 Agent side.** Dials the control machine by its key, with relay URL and direct addresses as hints (so a LAN without internet still works). Join codes and `agent.conf` v2 carry the control key instead of only IP addresses. Status shows whether the link is direct or relayed.
 - **TI.4 Setup and API.** `control.conf` `relay = default | <url> | disabled`; join information (key, relay, addresses) in the API and node setup files; docs.
 - **TI.5 Cross-network test.** Two Docker networks with no route between them, through the public relays; then the user's real machines on different networks. Then the Definition of Done and new setup files to reinstall.
+
+### iroh sprint progress (2026-12-10)
+- **TI.1** ✅ `spawn-core::net`: one iroh 1.6 endpoint per process, built from the existing identity (so keys and fingerprints are unchanged), ALPN `spawn/1`, 15 s keep-alive, 60 s idle timeout, relays `default | disabled | URLs`. `tls` keeps only the HTTPS API pieces. Agent: 5.25 MB on Windows, 7.09 MB on Linux (G2 limit 10 MB).
+- **TI.2** ✅ Relay module on iroh: the node key is the connection's authenticated remote id; close codes, admission, enrolment and job streams are unchanged. The enrolment limit is per IP (direct), per key (relayed), plus a global limit.
+- **TI.3** ✅ Agent dials the control key, with the relay setting and direct address hints (unresolvable hints are skipped). `agent.conf` gains `orchestrator_key` and `relay`; status and log show the route (`Direct` / `Relayed`, rechecked every heartbeat).
+- **TI.4** ✅ `control.conf` `relay` (default public), `spawn serve --relay`, join information with `key` and `relay` (API, schema, node setup files: join code version 2). README and protocol docs updated. `deny.toml`: `webpki-roots` licence exception (DECISIONS).
+- **TI.5** 🔄 `tests/e2e/cross-network.sh` passes: control on one Docker network, a node on another with no route between them; the node enrols by key, comes online and runs a command through n0's public relay (`route: Relayed`). Remaining: the release setup files and the user's real machines on different networks.

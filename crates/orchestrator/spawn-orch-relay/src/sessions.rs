@@ -3,13 +3,14 @@
 
 use std::{
     collections::HashMap,
-    net::SocketAddr,
     sync::{Mutex, MutexGuard, PoisonError},
     time::SystemTime,
 };
 
-use quinn::{Connection, VarInt};
-use spawn_core::identity::Fingerprint;
+use spawn_core::{
+    identity::Fingerprint,
+    net::{Connection, VarInt},
+};
 use spawn_proto::{Arch, HealthSummary, NodeId, Os, PublicKeyBytes, close};
 
 /// What the relay knows about a connected node.
@@ -30,7 +31,8 @@ pub struct SessionInfo {
     /// Negotiated protocol version.
     pub proto_ver: u16,
     /// Remote address.
-    pub remote: SocketAddr,
+    /// `ip:port` of a direct connection, or `relay <url>`.
+    pub remote: String,
     /// When the session started.
     pub connected_at: SystemTime,
     /// Last heartbeat (or connect time).
@@ -122,6 +124,13 @@ impl Sessions {
             found = true;
         }
         found
+    }
+
+    /// Closes every connection with `code` (e.g. on shutdown).
+    pub fn close_all(&self, code: u32, reason: &[u8]) {
+        for entry in self.lock().by_key.values() {
+            entry.connection.close(VarInt::from_u32(code), reason);
+        }
     }
 
     /// Closes every connection so each node is admitted again. Used when

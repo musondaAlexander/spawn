@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use quinn::{RecvStream, SendStream};
+use spawn_core::net::{RecvStream, SendStream};
 use spawn_proto::{
     JobId, NodeToServer, OutputStream, ServerToNode, Shell, read_frame, write_frame,
 };

@@ -7,8 +7,9 @@
 //!   locations, files appended to an executable, and node join codes.
 //! - `install` (feature `install`): services, elevation, permissions,
 //!   firewall and PATH for the self-installing programs.
-//! - `tls` (feature `tls`): HTTPS configs with public-key pinning; with
-//!   feature `transport`, also the node QUIC configs.
+//! - `tls` (feature `tls`): HTTPS configs with public-key pinning.
+//! - `net` (feature `transport`): the node transport, iroh endpoints
+//!   addressed by public key.
 
 pub mod bundle;
 pub mod conf;
@@ -16,6 +17,8 @@ pub mod identity;
 #[cfg(feature = "install")]
 pub mod install;
 pub mod join;
+#[cfg(feature = "transport")]
+pub mod net;
 pub mod paths;
 pub mod telemetry;
 pub mod time;

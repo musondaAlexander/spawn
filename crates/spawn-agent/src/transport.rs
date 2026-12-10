@@ -12,8 +12,13 @@
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
-use quinn::{ConnectionError, Endpoint, RecvStream, VarInt};
-use spawn_core::{identity::NodeIdentity, tls};
+use spawn_core::{
+    identity::NodeIdentity,
+    net::{
+        self, Connection, ConnectionError, Endpoint, NetConfig, NetError, RecvStream, Relays,
+        Route, VarInt,
+    },
+};
 use spawn_proto::{
     Arch, Digest, EnrollToken, FrameError, NodeId, NodeToServer, Os, PROTO_VER, ServerToNode,
     close, read_frame, write_frame,
@@ -33,9 +38,9 @@ use crate::{
 
 /// Time allowed for the orchestrator to answer `Hello` or `Enroll`.
 const WELCOME_TIMEOUT: Duration = Duration::from_secs(10);
-/// Time allowed for the QUIC handshake, so a stale address is given up
-/// quickly and the next one tried.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Time allowed to reach the control machine (direct or through a relay)
+/// and complete the handshake.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Connection status, observable by the tray (S12) and tests.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -44,6 +49,10 @@ pub struct Status {
     pub connected: bool,
     /// Display name from the last `Welcome`.
     pub display_name: Option<String>,
+    /// How the connection reaches the control machine (rechecked every
+    /// heartbeat: a relayed connection often turns direct after hole
+    /// punching).
+    pub route: Option<Route>,
 }
 
 /// Why [`run`] returned.
@@ -61,9 +70,9 @@ pub enum Stop {
 /// Fatal agent errors.
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
-    /// TLS configuration could not be built from the identity.
+    /// The network endpoint could not start.
     #[error(transparent)]
-    Tls(#[from] tls::TlsError),
+    Net(#[from] NetError),
 }
 
 /// How one connection attempt ended.
@@ -102,12 +111,32 @@ enum Opening<'a> {
 /// [`AgentError`] only for unrecoverable local configuration problems;
 /// network failures are retried forever with backoff.
 pub async fn run(
-    mut config: AgentConfig,
+    config: AgentConfig,
     identity: Arc<NodeIdentity>,
     status: watch::Sender<Status>,
     shutdown: impl Future<Output = ()>,
 ) -> Result<Stop, AgentError> {
-    let client_config = tls::client_config(&identity, config.orchestrator_fingerprint)?;
+    let endpoint = net::endpoint(
+        &identity,
+        &NetConfig {
+            relays: config.relays.clone(),
+            bind: None,
+            accept: false,
+        },
+    )
+    .await?;
+    let stop = run_on(&endpoint, config, &identity, status, shutdown).await;
+    endpoint.close().await;
+    Ok(stop)
+}
+
+async fn run_on(
+    endpoint: &Endpoint,
+    mut config: AgentConfig,
+    identity: &NodeIdentity,
+    status: watch::Sender<Status>,
+    shutdown: impl Future<Output = ()>,
+) -> Stop {
     let mut backoff = Backoff::new(config.backoff_min, config.backoff_max);
     let mut probe = HealthProbe::new();
     let facts = Facts {
@@ -137,34 +166,15 @@ pub async fn run(
         token = None;
     }
     let mut pending = false;
-    let targets: Vec<String> = config
-        .orchestrator
-        .split(',')
-        .map(str::trim)
-        .filter(|target| !target.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let mut target = 0;
 
     loop {
         let opening = match &token {
             Some(token) => Opening::Enroll(token),
             None => Opening::Hello(&config.node_id),
         };
-        let address = targets
-            .get(target % targets.len().max(1))
-            .map_or("", String::as_str);
-        let attempt = session(
-            &config,
-            address,
-            &client_config,
-            &facts,
-            opening,
-            &mut probe,
-            &status,
-        );
+        let attempt = session(endpoint, &config, &facts, opening, &mut probe, &status);
         let end = tokio::select! {
-            () = &mut shutdown => return Ok(Stop::Shutdown),
+            () = &mut shutdown => return Stop::Shutdown,
             end = attempt => end,
         };
         status.send_replace(Status::default());
@@ -198,11 +208,11 @@ pub async fn run(
             }
             SessionEnd::Revoked | SessionEnd::Ended(Some(close::REVOKED)) => {
                 tracing::error!("orchestrator revoked this node; stopping");
-                return Ok(Stop::Revoked);
+                return Stop::Revoked;
             }
             SessionEnd::Ended(Some(close::ENROLL_REFUSED)) => {
                 tracing::error!("enrolment token refused; a new token is needed");
-                return Ok(Stop::EnrollRefused);
+                return Stop::EnrollRefused;
             }
             SessionEnd::Ended(Some(close::NOT_ENROLLED)) => {
                 if pending {
@@ -229,26 +239,29 @@ pub async fn run(
             }
             SessionEnd::Failed(reason) => {
                 tracing::warn!(%reason, "cannot connect to orchestrator");
-                // Try the next address the setup gave us.
-                target += 1;
             }
         }
 
         let delay = backoff.next_delay();
         tracing::debug!(?delay, "reconnecting after backoff");
         tokio::select! {
-            () = &mut shutdown => return Ok(Stop::Shutdown),
+            () = &mut shutdown => return Stop::Shutdown,
             () = sleep(delay) => {}
         }
     }
 }
 
-async fn resolve(target: &str) -> Result<SocketAddr, String> {
-    tokio::net::lookup_host(target)
-        .await
-        .map_err(|err| format!("cannot resolve {target}: {err}"))?
-        .next()
-        .ok_or_else(|| format!("{target} resolved to no address"))
+/// Resolves the direct address hints; ones that do not resolve are skipped
+/// (iroh can still reach the control machine through its relay).
+async fn resolve_hints(hints: &str) -> Vec<SocketAddr> {
+    let mut out = Vec::new();
+    for hint in hints.split(',').map(str::trim).filter(|h| !h.is_empty()) {
+        match tokio::net::lookup_host(hint).await {
+            Ok(addrs) => out.extend(addrs),
+            Err(err) => tracing::debug!(%hint, %err, "address hint does not resolve"),
+        }
+    }
+    out
 }
 
 fn first_message(opening: &Opening<'_>, facts: &Facts) -> NodeToServer {
@@ -299,36 +312,29 @@ async fn read_loop(
 }
 
 async fn session(
+    endpoint: &Endpoint,
     config: &AgentConfig,
-    address: &str,
-    client_config: &quinn::ClientConfig,
     facts: &Facts,
     opening: Opening<'_>,
     probe: &mut HealthProbe,
     status: &watch::Sender<Status>,
 ) -> SessionEnd {
-    let addr = match resolve(address).await {
+    let direct = resolve_hints(&config.orchestrator).await;
+    let relay = match &config.relays {
+        Relays::Custom(urls) => urls.first().map(String::as_str),
+        Relays::Public | Relays::Disabled => None,
+    };
+    if direct.is_empty() && config.relays == Relays::Disabled {
+        return SessionEnd::Failed("no reachable address for the control machine".into());
+    }
+    let addr = match net::control_addr(&config.orchestrator_key, relay, &direct) {
         Ok(addr) => addr,
-        Err(reason) => return SessionEnd::Failed(reason),
+        Err(err) => return SessionEnd::Failed(err.to_string()),
     };
-    let bind: SocketAddr = if addr.is_ipv4() {
-        SocketAddr::from(([0, 0, 0, 0], 0))
-    } else {
-        SocketAddr::from(([0_u16; 8], 0))
-    };
-    let mut endpoint = match Endpoint::client(bind) {
-        Ok(endpoint) => endpoint,
-        Err(err) => return SessionEnd::Failed(format!("cannot open UDP socket: {err}")),
-    };
-    endpoint.set_default_client_config(client_config.clone());
-
-    let connection = match endpoint.connect(addr, tls::SERVER_NAME) {
-        Ok(connecting) => match timeout(CONNECT_TIMEOUT, connecting).await {
-            Ok(Ok(connection)) => connection,
-            Ok(Err(err)) => return SessionEnd::Failed(format!("connect to {addr}: {err}")),
-            Err(_) => return SessionEnd::Failed(format!("connect to {addr}: timed out")),
-        },
-        Err(err) => return SessionEnd::Failed(format!("connect to {addr}: {err}")),
+    let connection = match timeout(CONNECT_TIMEOUT, endpoint.connect(addr, net::ALPN)).await {
+        Ok(Ok(connection)) => connection,
+        Ok(Err(err)) => return SessionEnd::Failed(format!("connect: {err}")),
+        Err(_) => return SessionEnd::Failed("connect: timed out".into()),
     };
 
     let first = first_message(&opening, facts);
@@ -337,17 +343,16 @@ async fn session(
         Opening::Hello(_) => control(config, &connection, &first, probe, status).await,
     };
     connection.close(VarInt::from_u32(close::NORMAL), b"");
-    endpoint.wait_idle().await;
     end
 }
 
-fn closed(connection: &quinn::Connection) -> SessionEnd {
+fn closed(connection: &Connection) -> SessionEnd {
     SessionEnd::Ended(connection.close_reason().as_ref().and_then(close_code))
 }
 
 /// Waits for the orchestrator's close after the stream ended early: the
 /// close code says why (version, enrolment, revocation).
-async fn closed_early(connection: &quinn::Connection, before: &str) -> SessionEnd {
+async fn closed_early(connection: &Connection, before: &str) -> SessionEnd {
     match timeout(WELCOME_TIMEOUT, connection.closed()).await {
         Ok(ref err @ ConnectionError::ApplicationClosed(_)) => SessionEnd::Ended(close_code(err)),
         Ok(err) => SessionEnd::Failed(format!("closed before {before}: {err}")),
@@ -356,7 +361,7 @@ async fn closed_early(connection: &quinn::Connection, before: &str) -> SessionEn
 }
 
 /// Sends `Enroll` and waits for `Enrolled` or a close.
-async fn enrol(connection: &quinn::Connection, request: &NodeToServer) -> SessionEnd {
+async fn enrol(connection: &Connection, request: &NodeToServer) -> SessionEnd {
     let Ok((mut send, mut recv)) = connection.open_bi().await else {
         return closed(connection);
     };
@@ -381,7 +386,7 @@ async fn enrol(connection: &quinn::Connection, request: &NodeToServer) -> Sessio
 
 async fn control(
     config: &AgentConfig,
-    connection: &quinn::Connection,
+    connection: &Connection,
     hello: &NodeToServer,
     probe: &mut HealthProbe,
     status: &watch::Sender<Status>,
@@ -412,10 +417,12 @@ async fn control(
         }
     };
 
-    tracing::info!(%display_name, "connected to orchestrator");
+    let mut route = Route::of(connection);
+    tracing::info!(%display_name, route = ?route, "connected to orchestrator");
     status.send_replace(Status {
         connected: true,
         display_name: Some(display_name),
+        route,
     });
 
     let mut heartbeat = interval(config.heartbeat);
@@ -432,6 +439,12 @@ async fn control(
                 Err(_) => break closed(connection),
             },
             _ = heartbeat.tick() => {
+                let now = Route::of(connection);
+                if now != route {
+                    tracing::info!(route = ?now, "connection route changed");
+                    route = now;
+                    status.send_modify(|status| status.route = now);
+                }
                 let message = NodeToServer::Heartbeat { health: probe.sample() };
                 if write_frame(&mut send, &message).await.is_err() {
                     break closed(connection);

@@ -116,14 +116,24 @@ struct ServeArgs {
     /// Node (QUIC) address [default: control.conf, else 0.0.0.0:4433].
     #[arg(long, env = "SPAWN_QUIC_LISTEN")]
     quic_listen: Option<SocketAddr>,
-    /// Addresses given to nodes, comma-separated [default: detected].
+    /// Direct address hints given to nodes, comma-separated [default: detected].
     #[arg(long, env = "SPAWN_ADVERTISE", value_delimiter = ',')]
     advertise: Vec<String>,
+    /// Relay servers: default (public), disabled, or https:// URLs
+    /// [default: control.conf, else default].
+    #[arg(long, env = "SPAWN_RELAY")]
+    relay: Option<spawn_orch_relay::Relays>,
 }
 
 impl ServeArgs {
     fn resolve(self) -> anyhow::Result<ServeConfig> {
-        ServeConfig::resolve(self.data_dir, self.listen, self.quic_listen, self.advertise)
+        ServeConfig::resolve(
+            self.data_dir,
+            self.listen,
+            self.quic_listen,
+            self.advertise,
+            self.relay,
+        )
     }
 }
 

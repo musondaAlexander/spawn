@@ -3,15 +3,17 @@
 Wire protocol between `spawn-agent` and `spawn-orchestrator` (SPAWN.md §6). All the types live in the `spawn-proto` crate.
 
 ## Transport and framing
-- The node always opens the connection (QUIC/TLS 1.3, from S2). Each job runs on its own stream.
+- The node always opens the connection. Each job runs on its own stream.
+- Transport: **iroh** (QUIC over UDP, TLS 1.3), from the iroh sprint; it was plain QUIC to a fixed address before. Endpoints are addressed by their ed25519 public key. The control machine's endpoint keeps a connection to a home relay server and publishes it through n0's address lookup, so a node that knows only the key reaches it from any network. Traffic starts through the relay and moves to a direct UDP path when hole punching succeeds; the relay forwards encrypted packets only.
+- Relay setting (`control.conf` and `agent.conf` key `relay`): `default` (n0's public relays and address lookup), `disabled` (direct addresses only), or comma-separated relay URLs (`https://…`). The node setup's join code (version 2) carries the control key, the relay setting and direct address hints (`advertise`).
 - A frame is a **`u32` big-endian body length** followed by a **postcard** body.
 - Bodies above `MAX_FRAME_LEN` (1 MiB) are refused, and the length is checked *before* any allocation. Trailing bytes after a message are an error. A clean EOF between frames ends the stream normally; an EOF inside a frame is `Truncated`.
 
 ## Connection and handshake
-- **TLS 1.3 only**, ALPN `spawn/1`, server name `spawn-orchestrator`. Both ends present **self-signed ed25519 certificates** that wrap their identity keys. Trust comes from the *public key*, not from a CA:
-  - the agent pins the orchestrator key fingerprint (`SHA256:<hex>`, written to `data/orchestrator.fingerprint` at first start);
-  - the relay accepts any well-formed ed25519 client certificate at the TLS layer; after the first message the registry admits only enrolled, **active** keys (relay → `NodeDirectory` → registry).
-- Key possession is proven by the TLS `CertificateVerify` signature. The pinned key is taken from the same parsed SPKI that rustls verifies.
+- **TLS 1.3 only**, ALPN `spawn/1`. The iroh endpoint keys *are* the Spawn identity keys (the node key, and the control key in `data/orchestrator.key`), and iroh authenticates both ends with raw public keys. Trust comes from the *public key*, not from a CA:
+  - the agent dials the control machine's key (`orchestrator_key` in `agent.conf`, 64 hex characters); a peer holding any other key fails the handshake. People compare the fingerprint (`SHA256:<hex>`, in `data/orchestrator.fingerprint`);
+  - the control endpoint accepts any key at the TLS layer; after the first message the registry admits only enrolled, **active** keys (relay module → `NodeDirectory` → registry).
+- Key possession is proven by the TLS handshake signature; the node's key is the connection's authenticated remote id.
 - Keep-alive is 15 s from the client. The idle timeout is 60 s.
 - The agent opens the first bidirectional stream, which is the **control stream**: `Hello` → (version negotiation) → admission → `Welcome`, then a `Heartbeat` every 30 s. The first message must arrive within 10 s. Jobs use their own streams (S4).
 - `Hello.node_id` is informational: the **key** identifies the node. On admission the registry refreshes OS, arch, agent version and `last_seen`. A changed hardware fingerprint raises the node's *identity flag* (and an audit row) but does not block the connection. While connected, `last_seen` is copied from heartbeats into the registry every 30 s.
@@ -19,7 +21,7 @@ Wire protocol between `spawn-agent` and `spawn-orchestrator` (SPAWN.md §6). All
 
 ### Enrolment (S3)
 - A node without a node id that was given a one-time token (`spawn-agent --enroll se_…`) sends **`Enroll`** as its first message instead of `Hello`: protocol and agent versions, OS, arch, hardware fingerprint, host name and the token. The key being enrolled is the TLS client key.
-- The relay rate-limits `Enroll` per source IP (default: a burst of 5, then one every 12 s); over the limit it closes with `UNAVAILABLE` before any lookup.
+- The relay module rate-limits `Enroll` per source IP for direct connections, per key for connections arriving through a relay server (whose source address is the relay's), and globally (default: a burst of 5, then one every 12 s per source; a burst of 30, then one every 2 s in all); over a limit it closes with `UNAVAILABLE` before any lookup.
 - The registry checks, in one transaction: the key is not already known (a known or revoked key never enrols again), and the token exists, is unused and unexpired. It then creates the node, marks the token used and writes the `node.enroll` audit row. A refusal changes nothing and does not use up the token.
 - On success the relay answers **`Enrolled`** (node id, display name, `pending`) and closes; the agent writes the node id to `node.id` next to its key and reconnects with `Hello`. With a generic token the node is `pending` and is refused with `NOT_ENROLLED` (the agent polls at maximum backoff) until an admin approves it after comparing the fingerprint the agent printed. A pre-filled token, which needs the `node:approve` scope to create, makes the node active at once.
 - Refusals close with `ENROLL_REFUSED` without saying why (the reason is logged on the orchestrator). The agent stops with exit code 4: a new token is needed.
