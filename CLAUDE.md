@@ -12,7 +12,7 @@ A Rust workspace for remote support and multi-machine build orchestration.
 - Orchestrator modules, one crate each, under `crates/orchestrator/`: `spawn-orch-{kernel,audit,registry,policy,relay,scheduler,artifacts,tickets,web}`
 
 ## Rules
-- The agent must stay tiny: no heavy dependencies in `spawn-agent`. Check the binary size after adding any dependency (guard G2, ≤ 4 MB).
+- The agent must stay tiny: no heavy dependencies in `spawn-agent`. Check the binary size after adding any dependency (guard G2, ≤ 10 MB since the iroh transport; it was 4 MB).
 - Crate dependency rules are in PLAN.md §4 and enforced by `tests/architecture` (G1). Never work around them.
 - All wire types live in `spawn-proto`. Bump `PROTO_VER` on breaking changes and keep N-1 compatibility.
 - All HTTPS/JSON types live in `spawn-api`. Internal models never leave a crate directly.

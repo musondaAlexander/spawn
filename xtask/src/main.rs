@@ -14,8 +14,10 @@ use std::{
     process::{Command, ExitCode},
 };
 
-/// Maximum size of the release `spawn-agent` binary: 4 MB (decimal, the strict reading).
-const AGENT_MAX_BYTES: u64 = 4_000_000;
+/// Maximum size of the release `spawn-agent` binary: 10 MB (decimal, the
+/// strict reading). Raised from 4 MB with the user's sign-off on 2026-12-10
+/// for the iroh transport (cross-network connections).
+const AGENT_MAX_BYTES: u64 = 10_000_000;
 
 fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
