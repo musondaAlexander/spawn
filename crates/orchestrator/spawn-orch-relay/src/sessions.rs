@@ -134,6 +134,25 @@ impl Sessions {
         }
     }
 
+    /// The live connection of a node, by registry id.
+    pub(crate) fn connection_of(&self, node_id: &NodeId) -> Option<Connection> {
+        self.lock()
+            .by_key
+            .values()
+            .find(|entry| &entry.info.node_id == node_id)
+            .map(|entry| entry.connection.clone())
+    }
+
+    /// Snapshot of one node, by registry id.
+    #[must_use]
+    pub fn get_by_node(&self, node_id: &NodeId) -> Option<SessionInfo> {
+        self.lock()
+            .by_key
+            .values()
+            .find(|entry| &entry.info.node_id == node_id)
+            .map(|entry| entry.info.clone())
+    }
+
     /// Snapshot of all connected nodes.
     #[must_use]
     pub fn snapshot(&self) -> Vec<SessionInfo> {

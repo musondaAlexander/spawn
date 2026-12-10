@@ -16,6 +16,7 @@
 //! The relay never decides who a node is: the [`NodeDirectory`] does (the
 //! registry, wired in by the orchestrator binary).
 
+mod jobs;
 mod sessions;
 
 use std::{
@@ -37,9 +38,12 @@ use spawn_core::{
 use spawn_proto::{NodeToServer, ServerToNode, close, negotiate, read_frame, write_frame};
 use tokio::time::timeout;
 
+pub use jobs::{ExecRequest, JobError, JobEvent, JobHandle};
 pub use sessions::{SessionInfo, Sessions};
-/// Protocol types that appear in the [`NodeDirectory`] interface.
-pub use spawn_proto::{Arch, Digest, EnrollToken, NodeId, Os, PublicKeyBytes};
+/// Protocol types that appear in the relay's interfaces.
+pub use spawn_proto::{
+    Arch, Digest, EnrollToken, HealthSummary, NodeId, Os, OutputStream, PublicKeyBytes, Shell,
+};
 
 /// What an agent reported in `Hello`.
 #[derive(Debug, Clone)]

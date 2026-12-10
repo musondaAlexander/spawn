@@ -29,6 +29,7 @@ pub fn migrations() -> Vec<Migrator> {
     vec![
         spawn_orch_audit::migrator(),
         spawn_orch_registry::migrator(),
+        spawn_orch_scheduler::migrator(),
     ]
 }
 

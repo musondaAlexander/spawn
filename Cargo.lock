@@ -2537,6 +2537,10 @@ dependencies = [
 [[package]]
 name = "spawn-orch-scheduler"
 version = "0.1.0"
+dependencies = [
+ "spawn-orch-kernel",
+ "sqlx",
+]
 
 [[package]]
 name = "spawn-orch-tickets"
@@ -2585,6 +2589,7 @@ dependencies = [
  "spawn-orch-kernel",
  "spawn-orch-registry",
  "spawn-orch-relay",
+ "spawn-orch-scheduler",
  "spawn-orch-web",
  "tempfile",
  "tokio",

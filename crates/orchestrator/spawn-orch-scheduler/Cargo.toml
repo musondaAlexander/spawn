@@ -8,5 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+spawn-orch-kernel.workspace = true
+sqlx.workspace = true
+
 [lints]
 workspace = true
