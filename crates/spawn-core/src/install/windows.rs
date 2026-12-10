@@ -69,18 +69,31 @@ fn ps_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
+/// Arguments for a quiet, scripted Windows PowerShell: plain-text output
+/// (not CLIXML) and, with [`quiet`], no progress records.
+const PS_ARGS: [&str; 6] = [
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-OutputFormat",
+    "Text",
+];
+
+fn quiet(script: &str) -> String {
+    format!(
+        "$ProgressPreference = 'SilentlyContinue'
+{script}"
+    )
+}
+
 pub(crate) fn run_powershell(what: &str, script: &str) -> Result<String> {
     run(
         what,
         Command::new(powershell())
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-            ])
+            .args(PS_ARGS)
             .arg("-EncodedCommand")
-            .arg(encode_command(script)),
+            .arg(encode_command(&quiet(script))),
     )
 }
 
@@ -182,14 +195,9 @@ pub fn run_elevated(args: &[&str], invoker: &Invoker) -> Result<i32> {
         ps_quote(&arguments.join(" ")),
     );
     let mut child = Command::new(powershell())
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-        ])
+        .args(PS_ARGS)
         .arg("-EncodedCommand")
-        .arg(encode_command(&script))
+        .arg(encode_command(&quiet(&script)))
         .spawn()
         .map_err(io_error("starting the administrator prompt"))?;
 
