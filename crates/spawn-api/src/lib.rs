@@ -6,6 +6,7 @@
 
 pub mod error;
 pub mod exit;
+pub mod job;
 pub mod node;
 pub mod probe;
 
@@ -58,6 +59,30 @@ pub fn json_schemas() -> Vec<(&'static str, schemars::Schema)> {
         (
             "site-added.schema.json",
             schemars::schema_for!(node::SiteAdded),
+        ),
+        (
+            "node-list.schema.json",
+            schemars::schema_for!(job::NodeList),
+        ),
+        (
+            "node-info.schema.json",
+            schemars::schema_for!(job::NodeInfo),
+        ),
+        (
+            "exec-request.schema.json",
+            schemars::schema_for!(job::ExecRequest),
+        ),
+        (
+            "exec-event.schema.json",
+            schemars::schema_for!(job::ExecEvent),
+        ),
+        (
+            "exec-result.schema.json",
+            schemars::schema_for!(job::ExecResult),
+        ),
+        (
+            "job-cancelled.schema.json",
+            schemars::schema_for!(job::JobCancelled),
         ),
     ]
 }

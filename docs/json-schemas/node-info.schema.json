@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NodeInfo",
+  "description": "`GET /api/v1/nodes/{id}` response: everything about one node.",
+  "type": "object",
+  "properties": {
+    "agent_ver": {
+      "description": "Agent version.",
+      "type": "string"
+    },
+    "alias": {
+      "description": "Alias.",
+      "type": "string"
+    },
+    "approved_at": {
+      "description": "Approval time.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
+    "arch": {
+      "description": "Architecture.",
+      "type": "string"
+    },
+    "created_at": {
+      "description": "Enrolment time.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "device_type": {
+      "description": "Device type.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "display_name": {
+      "description": "Display name.",
+      "type": "string"
+    },
+    "fingerprint": {
+      "description": "Key fingerprint.",
+      "type": "string"
+    },
+    "health": {
+      "description": "Latest health summary, while connected.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Health"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "hostname": {
+      "description": "Host name.",
+      "type": "string"
+    },
+    "identity_flag": {
+      "description": "The hardware fingerprint changed since enrolment: verify identity.",
+      "type": "boolean"
+    },
+    "last_seen": {
+      "description": "Last heartbeat.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int64"
+    },
+    "node_id": {
+      "description": "Node id.",
+      "type": "string"
+    },
+    "online": {
+      "description": "Connected now.",
+      "type": "boolean"
+    },
+    "os": {
+      "description": "OS.",
+      "type": "string"
+    },
+    "owner": {
+      "description": "Owner.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "purpose": {
+      "description": "Purpose.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "role": {
+      "description": "Role.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "site_id": {
+      "description": "Site id.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "description": "`pending`, `active` or `revoked`.",
+      "type": "string"
+    },
+    "tags": {
+      "description": "Tags, including `os` and `arch`.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "node_id",
+    "display_name",
+    "alias",
+    "hostname",
+    "os",
+    "arch",
+    "agent_ver",
+    "status",
+    "fingerprint",
+    "identity_flag",
+    "created_at",
+    "tags",
+    "online"
+  ],
+  "$defs": {
+    "Health": {
+      "description": "Health summary of a connected node.",
+      "type": "object",
+      "properties": {
+        "cpu_percent": {
+          "description": "CPU usage, 0–100.",
+          "type": "number",
+          "format": "float"
+        },
+        "mem_total_bytes": {
+          "description": "Total memory in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "mem_used_bytes": {
+          "description": "Used memory in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "uptime_s": {
+          "description": "Seconds since boot.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "uptime_s",
+        "cpu_percent",
+        "mem_used_bytes",
+        "mem_total_bytes"
+      ]
+    }
+  }
+}

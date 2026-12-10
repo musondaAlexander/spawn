@@ -231,9 +231,7 @@ fn main() -> ExitCode {
             let data_dir = data_dir.unwrap_or_else(paths::control_data_dir);
             run_admin(&data_dir, json, action)
         }
-        Some(Command::Client(command)) => {
-            spawn_cli::finish(spawn_cli::run(&cli.client, command), json)
-        }
+        Some(Command::Client(command)) => spawn_cli::execute(&cli.client, command, json),
     }
 }
 

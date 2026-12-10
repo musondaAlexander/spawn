@@ -28,13 +28,13 @@ use spawn_orch_kernel::{Clock, Db, DomainEvent, EventBus, Migrator, Timestamp, i
 use spawn_orch_registry::{
     Node, NodeFilter, NodeStatus, Principal, Registry, RegistryError, Scope,
 };
-use spawn_orch_relay::{
-    ExecRequest, HealthSummary, JobError, JobEvent, JobHandle, NodeId, OutputStream, Sessions,
-    Shell,
-};
+use spawn_orch_relay::{ExecRequest, JobError, JobEvent, JobHandle, NodeId, Sessions};
 use tokio::sync::mpsc;
 
 use crate::output::StreamOutput;
+
+/// Protocol types that appear in the scheduler's interface.
+pub use spawn_orch_relay::{HealthSummary, OutputStream, Shell};
 
 /// Default command timeout.
 pub const DEFAULT_TIMEOUT_S: u32 = 300;

@@ -296,10 +296,12 @@ pub async fn serve(
         Arc::new(DatabaseReachable(db_reachable)),
         Arc::new(RelayAccepting(relay.accepting())),
     ];
-    let state = WebState::new(metrics_handle, checks, registry.clone()).with_join(JoinInfo {
-        addresses: config.advertise.clone(),
-        fingerprint: fingerprint.to_string(),
-    });
+    let state = WebState::new(metrics_handle, checks, registry.clone())
+        .with_join(JoinInfo {
+            addresses: config.advertise.clone(),
+            fingerprint: fingerprint.to_string(),
+        })
+        .with_scheduler(scheduler.clone());
     let (app, upkeep) = spawn_orch_web::router(state, &WebConfig::default())?;
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(UPKEEP_INTERVAL);

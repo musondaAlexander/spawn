@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExecRequest",
+  "description": "`POST /api/v1/exec` request.",
+  "type": "object",
+  "properties": {
+    "command": {
+      "description": "Command line.",
+      "type": "string"
+    },
+    "cwd": {
+      "description": "Working directory on the node.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "env": {
+      "description": "Extra environment variables. Values are never stored or logged.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "selector": {
+      "description": "Node id, alias, or words of its name. Must match exactly one node.",
+      "type": "string"
+    },
+    "shell": {
+      "description": "`default` (sh on Unix, PowerShell on Windows), `sh`, `bash`, `pwsh`\nor `cmd`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "timeout_s": {
+      "description": "Seconds before the command is killed (default 300, at most 86 400).",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "selector",
+    "command"
+  ]
+}

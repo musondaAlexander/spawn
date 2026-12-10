@@ -6,6 +6,7 @@
 
 mod api;
 mod error;
+mod jobs;
 mod probes;
 mod telemetry;
 
@@ -20,6 +21,7 @@ use axum::{
 use metrics_exporter_prometheus::PrometheusHandle;
 use spawn_api::{ApiError, ErrorCode};
 use spawn_orch_registry::Registry;
+use spawn_orch_scheduler::Scheduler;
 use tower::ServiceBuilder;
 use tower_governor::{GovernorError, GovernorLayer, governor::GovernorConfigBuilder};
 use tower_http::{
@@ -64,6 +66,7 @@ pub struct WebState {
     readiness: Arc<[Arc<dyn ReadinessCheck>]>,
     registry: Registry,
     join: Option<spawn_api::node::JoinInfo>,
+    scheduler: Option<Scheduler>,
 }
 
 impl WebState {
@@ -80,7 +83,16 @@ impl WebState {
             readiness: readiness.into(),
             registry,
             join: None,
+            scheduler: None,
         }
+    }
+
+    /// Adds the scheduler: listing nodes and running commands (S4). Without
+    /// it those routes answer `unavailable`.
+    #[must_use]
+    pub fn with_scheduler(mut self, scheduler: Scheduler) -> Self {
+        self.scheduler = Some(scheduler);
+        self
     }
 
     /// Adds how nodes reach this orchestrator, returned with new enrolment
@@ -142,7 +154,11 @@ pub fn router(state: WebState, config: &WebConfig) -> Result<(Router, Upkeep), B
     // request (even to an unknown route) without a valid token gets 401.
     let api_v1 = Router::new()
         .route("/whoami", get(api::whoami))
+        .route("/nodes", get(jobs::list_nodes))
         .route("/nodes/pending", get(api::pending_nodes))
+        .route("/nodes/{id}", get(jobs::node_info))
+        .route("/exec", post(jobs::exec))
+        .route("/jobs/{id}/cancel", post(jobs::cancel_job))
         .route("/enroll-tokens", post(api::create_enroll_token))
         .route("/nodes/{id}/approve", post(api::approve_node))
         .route("/nodes/{id}/deny", post(api::deny_node))

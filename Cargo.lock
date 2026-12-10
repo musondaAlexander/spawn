@@ -2559,6 +2559,7 @@ name = "spawn-orch-web"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-core",
  "metrics",
  "metrics-exporter-prometheus",
  "serde",
@@ -2567,6 +2568,8 @@ dependencies = [
  "spawn-orch-audit",
  "spawn-orch-kernel",
  "spawn-orch-registry",
+ "spawn-orch-relay",
+ "spawn-orch-scheduler",
  "sqlx",
  "tempfile",
  "thiserror 2.0.21",

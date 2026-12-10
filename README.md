@@ -13,7 +13,7 @@ Spawn lets you (and Claude Code) manage a group of machines from one **control m
  └────────────────────────────────┘          └──────────────────────────────┘
 ```
 
-> **Status:** enrolment, approval and connections work. Commands on nodes (`spawn ls`, `spawn exec`) arrive in Sprint 4. Only enrol test machines until the policy engine lands (Sprint 9–10).
+> **Status:** enrolment, approval, connections, and running commands on one machine (`spawn ls`, `spawn info`, `spawn exec`) work. Commands on many machines at once arrive in Sprint 6. **Until the policy engine lands (Sprint 9–10), any admin or technician token can run any command on any approved machine, as SYSTEM/root (every run is audited), so only enrol test machines.**
 
 ## Two files, no typing
 
@@ -76,6 +76,9 @@ Check that the fingerprint `spawn node pending` shows matches the one the node s
 | Command | What it does |
 |---|---|
 | `spawn status` | is Spawn Control installed and running? |
+| `spawn ls [--online] [--tag k=v]` | your machines, and which are connected now |
+| `spawn info <node>` | everything about one machine: id, alias, or words of its name |
+| `spawn exec <node> <command…>` | run a command on a machine, with live output; Ctrl-C stops it there (`--shell`, `--timeout`, `--cwd`, `--env K=V`) |
 | `spawn whoami` | your user, role and permissions |
 | `spawn node pending` | machines waiting for approval |
 | `spawn node approve <id> …` / `deny <id> …` | approve or turn away a machine (admins) |
@@ -84,7 +87,7 @@ Check that the fingerprint `spawn node pending` shows matches the one the node s
 | `spawn admin create-token --user sam --role technician` | a token for another person or for Claude Code (run as administrator) |
 | `spawn admin revoke-token t_… --reason …` / `add-site …` | revoke a token, add a site |
 
-Every command supports `--json` (schemas in `docs/json-schemas/`). Exit codes: `0` ok, `1` failed, `2` usage or validation error.
+Every command supports `--json` (schemas in `docs/json-schemas/`). Exit codes: `0` ok, `1` failed (including a command that exited non-zero), `2` usage or validation error, unknown or ambiguous machine, `5` machine offline.
 
 On a node, `sudo spawn-agent status` (Linux) or double-clicking `C:\Program Files\Spawn Agent\spawn-agent.exe` (Windows) shows the service state, node id and fingerprint.
 

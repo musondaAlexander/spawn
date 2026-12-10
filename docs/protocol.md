@@ -26,6 +26,11 @@ Wire protocol between `spawn-agent` and `spawn-orchestrator` (SPAWN.md §6). All
 - Hardware fingerprint: SHA-256 over the SMBIOS/DMI product UUID, product serial and motherboard serial (vendor placeholders ignored); all zeros when none can be read.
 - The agent reconnects with jittered exponential backoff from 1 s to 60 s, drawing each delay uniformly from `[d/2, d]`.
 
+### Job streams (S4)
+- Each job runs on its own bidirectional stream, **opened by the control service** on the node's connection (SPAWN §6). It carries `Exec` (job id, command, shell, cwd, env, timeout), possibly `Cancel`, and from the node `JobOutput` chunks (at most 64 KiB each, at most 10 MB per stream) and one `JobExit` (code `-1` if killed).
+- The agent runs at most 8 jobs at once. Shells: `Default` is `sh` on Unix and Windows PowerShell on Windows (sent as `-EncodedCommand`, UTF-8 output, `-OutputFormat Text`); `cmd` gets the command line untouched. Timeout, `Cancel` or a lost stream kills the whole process tree (process group on Unix, `taskkill /T` on Windows). Commands are not logged on the node.
+- The control service applies its own deadline (timeout + 30 s), so a silent node cannot hold a job open.
+
 ### Close codes (`spawn_proto::close`)
 | Code | Name | Agent behaviour |
 |---|---|---|

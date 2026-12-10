@@ -68,6 +68,36 @@ impl Api {
         self.send(Method::POST, path, Some(body))
     }
 
+    /// `POST path` whose answer is a stream of lines (e.g. `/exec`); waits
+    /// up to `timeout` in total.
+    ///
+    /// # Errors
+    /// The server's error envelope if the request is refused before the
+    /// stream starts, or a local one if it cannot be reached.
+    pub fn post_lines<B: Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+        timeout: Duration,
+    ) -> Result<std::io::BufReader<Response>, ApiError> {
+        let url = format!("{}/api/v1{path}", self.base);
+        let response = self
+            .client
+            .post(&url)
+            .bearer_auth(&self.token)
+            .timeout(timeout)
+            .json(body)
+            .send()
+            .map_err(|err| unreachable_error(&self.base, &err))?;
+        if response.status().is_success() {
+            Ok(std::io::BufReader::new(response))
+        } else {
+            Err(decode::<serde_json::Value>(response)
+                .err()
+                .unwrap_or_else(|| local(ErrorCode::Internal, "unexpected answer".into())))
+        }
+    }
+
     fn send<B: Serialize, T: DeserializeOwned>(
         &self,
         method: Method,

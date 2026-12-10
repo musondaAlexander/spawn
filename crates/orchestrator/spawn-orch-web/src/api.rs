@@ -311,7 +311,12 @@ pub(crate) async fn approve_node(
             },
         )
         .await?;
-    Ok(Json(Node {
+    Ok(Json(node_body(node)))
+}
+
+/// The API form of a registry node.
+pub(crate) fn node_body(node: spawn_orch_registry::Node) -> Node {
+    Node {
         node_id: node.node_id,
         display_name: node.display_name,
         alias: node.alias,
@@ -331,7 +336,7 @@ pub(crate) async fn approve_node(
         approved_at: node.approved_at.map(|at| at.0),
         last_seen: node.last_seen.map(|at| at.0),
         tags: node.tags,
-    }))
+    }
 }
 
 pub(crate) async fn deny_node(

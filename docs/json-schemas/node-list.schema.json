@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NodeList",
+  "description": "`GET /api/v1/nodes` response, ordered by display name.",
+  "type": "object",
+  "properties": {
+    "nodes": {
+      "description": "The nodes.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NodeSummary"
+      }
+    }
+  },
+  "required": [
+    "nodes"
+  ],
+  "$defs": {
+    "NodeSummary": {
+      "description": "One node in `GET /api/v1/nodes`.",
+      "type": "object",
+      "properties": {
+        "alias": {
+          "description": "Alias.",
+          "type": "string"
+        },
+        "arch": {
+          "description": "Architecture.",
+          "type": "string"
+        },
+        "device_type": {
+          "description": "Device type.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "display_name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "last_seen": {
+          "description": "Last contact (Unix seconds).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "node_id": {
+          "description": "Node id.",
+          "type": "string"
+        },
+        "online": {
+          "description": "Connected now.",
+          "type": "boolean"
+        },
+        "os": {
+          "description": "OS.",
+          "type": "string"
+        },
+        "purpose": {
+          "description": "Purpose.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "site_id": {
+          "description": "Site id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "description": "`pending`, `active` or `revoked`.",
+          "type": "string"
+        },
+        "tags": {
+          "description": "Tags, including `os` and `arch`.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "node_id",
+        "alias",
+        "display_name",
+        "status",
+        "online",
+        "os",
+        "arch",
+        "tags"
+      ]
+    }
+  }
+}

@@ -16,11 +16,17 @@
 mod client;
 mod output;
 
-use std::{collections::BTreeMap, process::ExitCode, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, Write},
+    process::ExitCode,
+    time::Duration,
+};
 
 use clap::{Args, Subcommand};
 use spawn_api::{
     ApiError, ErrorCode,
+    job::{ExecEvent, ExecRequest, ExecResult, NodeInfo, NodeList},
     node::{
         ApproveNode, CreateEnrollToken, DenyNode, EnrollTokenCreated, Node, NodeDetails,
         NodeStatusChanged, PendingNodes, WhoAmI,
@@ -48,6 +54,47 @@ pub struct ClientArgs {
 /// Commands that talk to the control service.
 #[derive(Debug, Subcommand)]
 pub enum ClientCommand {
+    /// List machines, with whether they are connected now.
+    Ls {
+        /// Only machines connected now.
+        #[arg(long)]
+        online: bool,
+        /// Only machines with this tag, as key=value (repeatable; all must match).
+        #[arg(long = "tag", value_parser = parse_tag)]
+        tags: Vec<(String, String)>,
+        /// Include revoked machines.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show everything about one machine (id, alias, or words of its name).
+    Info {
+        /// Node id, alias or name.
+        node: String,
+    },
+    /// Run a command on one machine and stream its output.
+    ///
+    /// Example: spawn exec build-01 cargo test --workspace
+    /// Ctrl-C stops the command on the machine. Exit code: 0 if it exited 0,
+    /// 1 if it failed, timed out or was cancelled, 5 if the machine is offline.
+    Exec {
+        /// Node id, alias or name (must match exactly one machine).
+        node: String,
+        /// Shell: default (sh on Linux, PowerShell on Windows), sh, bash, pwsh or cmd.
+        #[arg(long)]
+        shell: Option<String>,
+        /// Seconds before the command is killed.
+        #[arg(long, default_value_t = 300)]
+        timeout: u32,
+        /// Working directory on the machine.
+        #[arg(long)]
+        cwd: Option<String>,
+        /// Environment variable as KEY=VALUE (repeatable).
+        #[arg(long = "env", value_parser = parse_tag)]
+        env: Vec<(String, String)>,
+        /// The command line (quote it, or put it after the options).
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
     /// Show the user, role and scopes behind your token.
     Whoami,
     /// Create a one-time enrolment token for `spawn-agent --enroll`.
@@ -255,6 +302,114 @@ pub fn create_installer_token(
     )
 }
 
+/// Percent-encodes a path segment or query value.
+fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Runs a client command, prints its result and returns the exit code.
+/// `exec` streams; everything else prints one document.
+#[must_use]
+pub fn execute(args: &ClientArgs, command: ClientCommand, json: bool) -> ExitCode {
+    match command {
+        ClientCommand::Exec {
+            node,
+            shell,
+            timeout,
+            cwd,
+            env,
+            command,
+        } => {
+            let request = ExecRequest {
+                selector: node,
+                command: command.join(" "),
+                shell,
+                cwd,
+                env: env.into_iter().collect(),
+                timeout_s: Some(timeout),
+            };
+            match exec(args, &request, json) {
+                Ok(code) => code,
+                Err(err) => {
+                    report(&err, json);
+                    err.code().exit_code().into()
+                }
+            }
+        }
+        other => finish(run(args, other), json),
+    }
+}
+
+/// Streams a job: live output (unless `json`), then the result.
+fn exec(args: &ClientArgs, request: &ExecRequest, json: bool) -> Result<ExitCode, ApiError> {
+    let api = Settings::resolve(args)?.connect()?;
+    let budget = Duration::from_secs(u64::from(request.timeout_s.unwrap_or(300)) + 120);
+    let lines = api.post_lines("/exec", request, budget)?;
+    let lost = |why: &str| {
+        ApiError::new(
+            ErrorCode::Unavailable,
+            format!("the job stream ended {why}"),
+        )
+    };
+    for line in lines.lines() {
+        let line = line.map_err(|err| lost(&format!("early: {err}")))?;
+        let Ok(event) = serde_json::from_str::<ExecEvent>(&line) else {
+            continue;
+        };
+        match event {
+            ExecEvent::Started { job_id, node } => {
+                if !json {
+                    eprintln!("spawn: {job_id} on {} ({})", node.alias, node.display_name);
+                }
+            }
+            ExecEvent::Output { stream, data } => {
+                if json {
+                    continue;
+                }
+                if stream == "stderr" {
+                    eprint!("{data}");
+                } else {
+                    print!("{data}");
+                    let _ = std::io::stdout().flush();
+                }
+            }
+            ExecEvent::Keepalive => {}
+            ExecEvent::Result(result) => return Ok(report_result(&result, json)),
+        }
+    }
+    Err(lost("without a result"))
+}
+
+fn report_result(result: &ExecResult, json: bool) -> ExitCode {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(result).unwrap_or_else(|_| "{}".to_owned())
+        );
+    } else {
+        for node in &result.results {
+            eprintln!("{}", output::result_line(node));
+        }
+    }
+    let code = if result.summary.offline > 0 && result.summary.ok == 0 && result.summary.failed == 0
+    {
+        spawn_api::ExitCode::NodeOffline
+    } else if result.summary.failed > 0 || result.summary.offline > 0 {
+        spawn_api::ExitCode::Failed
+    } else {
+        spawn_api::ExitCode::Ok
+    };
+    code.into()
+}
+
 /// Runs a client command; returns the JSON document and the human text.
 ///
 /// # Errors
@@ -265,6 +420,31 @@ pub fn run(
 ) -> Result<(serde_json::Value, String), ApiError> {
     let api = Settings::resolve(args)?.connect()?;
     match command {
+        ClientCommand::Ls { online, tags, all } => {
+            let mut query = vec![];
+            if online {
+                query.push("online=true".to_owned());
+            }
+            if all {
+                query.push("all=true".to_owned());
+            }
+            if !tags.is_empty() {
+                let joined: Vec<String> = tags.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                query.push(format!("tags={}", encode(&joined.join(","))));
+            }
+            let path = if query.is_empty() {
+                "/nodes".to_owned()
+            } else {
+                format!("/nodes?{}", query.join("&"))
+            };
+            let list: NodeList = api.get(&path)?;
+            Ok(output::render(&list, output::node_list(&list)))
+        }
+        ClientCommand::Info { node } => {
+            let info: NodeInfo = api.get(&format!("/nodes/{}", encode(node.trim())))?;
+            Ok(output::render(&info, output::node_info(&info)))
+        }
+        ClientCommand::Exec { .. } => Err(usage("exec streams; use spawn_cli::execute")),
         ClientCommand::Whoami => {
             let me: WhoAmI = api.get("/whoami")?;
             Ok(output::render(&me, output::whoami(&me)))

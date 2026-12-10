@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExecResult",
+  "description": "The result document of a job (SPAWN.md §9); `spawn exec --json` prints it.",
+  "type": "object",
+  "properties": {
+    "job_id": {
+      "description": "Job id.",
+      "type": "string"
+    },
+    "results": {
+      "description": "One per node (one node until fan-out, S6).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NodeResult"
+      }
+    },
+    "selector": {
+      "description": "The selector as given.",
+      "type": "string"
+    },
+    "summary": {
+      "description": "Counts.",
+      "$ref": "#/$defs/ExecSummary"
+    }
+  },
+  "required": [
+    "job_id",
+    "selector",
+    "results",
+    "summary"
+  ],
+  "$defs": {
+    "ExecSummary": {
+      "description": "Counts over a job's results.",
+      "type": "object",
+      "properties": {
+        "failed": {
+          "description": "Anything else except offline.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "offline": {
+          "description": "Not connected.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "ok": {
+          "description": "Exit code 0.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "total": {
+          "description": "Nodes targeted.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "total",
+        "ok",
+        "failed",
+        "offline"
+      ]
+    },
+    "NodeResult": {
+      "description": "One node's outcome (SPAWN.md §9).",
+      "type": "object",
+      "properties": {
+        "display_name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Duration on the node.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "exit_code": {
+          "description": "Exit code, when the command ran.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "node": {
+          "description": "The node's alias.",
+          "type": "string"
+        },
+        "node_id": {
+          "description": "Node id.",
+          "type": "string"
+        },
+        "status": {
+          "description": "`ok`, `failed`, `timeout`, `cancelled`, `offline` or `lost`.",
+          "type": "string"
+        },
+        "stderr_ref": {
+          "description": "Kept stderr, relative to the control data folder (30 days).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stderr_tail": {
+          "description": "Last 50 lines of stderr.",
+          "type": "string"
+        },
+        "stdout_ref": {
+          "description": "Kept stdout, relative to the control data folder (30 days).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stdout_tail": {
+          "description": "Last 50 lines of stdout.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "Output beyond 10 MB per stream was not kept.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "node",
+        "node_id",
+        "display_name",
+        "status",
+        "stdout_tail",
+        "stderr_tail",
+        "truncated"
+      ]
+    }
+  }
+}

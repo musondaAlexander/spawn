@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JobCancelled",
+  "description": "`POST /api/v1/jobs/{id}/cancel` response (202).",
+  "type": "object",
+  "properties": {
+    "job_id": {
+      "description": "The job being stopped; its result still arrives on the exec stream.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_id"
+  ]
+}
