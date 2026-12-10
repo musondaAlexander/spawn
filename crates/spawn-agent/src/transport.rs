@@ -23,7 +23,13 @@ use tokio::{
     time::{MissedTickBehavior, interval, sleep, timeout},
 };
 
-use crate::{backoff::Backoff, config::AgentConfig, health::HealthProbe, host};
+use crate::{
+    backoff::Backoff,
+    config::AgentConfig,
+    exec::{self, JobSlots},
+    health::HealthProbe,
+    host,
+};
 
 /// Time allowed for the orchestrator to answer `Hello` or `Enroll`.
 const WELCOME_TIMEOUT: Duration = Duration::from_secs(10);
@@ -414,8 +420,17 @@ async fn control(
 
     let mut heartbeat = interval(config.heartbeat);
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Jobs arrive on streams the control machine opens; they end with the
+    // connection (a lost stream kills the command).
+    let slots = JobSlots::default();
     let end = loop {
         tokio::select! {
+            incoming = connection.accept_bi() => match incoming {
+                Ok((job_send, job_recv)) => {
+                    tokio::spawn(exec::serve_job(job_send, job_recv, slots.clone()));
+                }
+                Err(_) => break closed(connection),
+            },
             _ = heartbeat.tick() => {
                 let message = NodeToServer::Heartbeat { health: probe.sample() };
                 if write_frame(&mut send, &message).await.is_err() {

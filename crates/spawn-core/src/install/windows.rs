@@ -35,13 +35,17 @@ fn system32(tool: &str) -> PathBuf {
         .join(tool)
 }
 
-fn powershell() -> PathBuf {
+/// Windows PowerShell (`powershell.exe`) by full path, so `PATH` cannot
+/// substitute another program.
+#[must_use]
+pub fn powershell() -> PathBuf {
     system32(r"WindowsPowerShell\v1.0\powershell.exe")
 }
 
 /// Base64 of the UTF-16LE script, for `powershell -EncodedCommand`: no
 /// quoting problems whatever paths and names contain.
-fn encode_command(script: &str) -> String {
+#[must_use]
+pub fn encode_command(script: &str) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);

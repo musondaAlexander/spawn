@@ -19,8 +19,8 @@ use std::{
 use spawn_agent::{AgentConfig, Status, Stop, host};
 use spawn_core::{identity::NodeIdentity, tls};
 use spawn_orch_relay::{
-    Admission, Denied, EnrollDenied, EnrollInfo, EnrolledNode, HelloInfo, NodeDirectory, Relay,
-    RelayConfig, Sessions,
+    Admission, Denied, EnrollDenied, EnrollInfo, EnrolledNode, ExecRequest, HelloInfo, JobEvent,
+    NodeDirectory, OutputStream, Relay, RelayConfig, Sessions, Shell,
 };
 use spawn_proto::{
     Arch, Digest, EnrollToken, NodeId, NodeToServer, Os, PublicKeyBytes, close, write_frame,
@@ -574,5 +574,85 @@ async fn the_agent_tries_each_address_and_enrols_from_a_token_file() {
     directory.set_state(&key, State::Active);
     eventually("connected", || relay.sessions.get(&key).is_some()).await;
     assert_eq!(agent.shutdown().await, Stop::Shutdown);
+    relay.shutdown().await;
+}
+
+async fn run_job(
+    sessions: &Sessions,
+    node: &NodeId,
+    command: &str,
+    cancel_after: Option<Duration>,
+) -> (String, Option<i32>) {
+    let mut job = sessions
+        .start_exec(
+            node,
+            ExecRequest {
+                job_id: format!("j_{}", command.len()),
+                command: command.into(),
+                shell: Shell::Default,
+                cwd: None,
+                env: vec![("SPAWN_E2E".into(), "from-env".into())],
+                timeout_s: 60,
+            },
+        )
+        .await
+        .unwrap();
+    if let Some(after) = cancel_after {
+        tokio::time::sleep(after).await;
+        job.cancel().await;
+    }
+    let (mut stdout, mut code) = (Vec::new(), None);
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(30), job.next())
+        .await
+        .expect("job event timed out")
+    {
+        match event.unwrap() {
+            JobEvent::Output {
+                stream: OutputStream::Stdout,
+                bytes,
+            } => stdout.extend(bytes),
+            JobEvent::Output { .. } => {}
+            JobEvent::Exit { code: exit, .. } => code = Some(exit),
+        }
+    }
+    (String::from_utf8_lossy(&stdout).into_owned(), code)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_runs_commands_and_cancels_them() {
+    let orchestrator = NodeIdentity::generate().unwrap();
+    let relay = RunningRelay::start(&orchestrator, loopback());
+    let agent = start_agent(fast_config(relay.addr, &orchestrator));
+    let key = agent.identity.public_key();
+    eventually("connected", || relay.sessions.get(&key).is_some()).await;
+    let node = relay.sessions.get(&key).unwrap().node_id;
+
+    #[cfg(windows)]
+    let (echo, sleep) = (
+        "Write-Output \"ok $env:SPAWN_E2E\"; exit 4",
+        "Start-Sleep -Seconds 60",
+    );
+    #[cfg(not(windows))]
+    let (echo, sleep) = ("echo \"ok $SPAWN_E2E\"; exit 4", "sleep 60");
+
+    let (stdout, code) = run_job(&relay.sessions, &node, echo, None).await;
+    assert_eq!(stdout.trim(), "ok from-env");
+    assert_eq!(code, Some(4));
+
+    let started = Instant::now();
+    let (_, code) = run_job(
+        &relay.sessions,
+        &node,
+        sleep,
+        Some(Duration::from_millis(1500)),
+    )
+    .await;
+    assert_eq!(code, Some(-1), "a cancelled command reports -1");
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "cancel did not stop it"
+    );
+
+    agent.shutdown().await;
     relay.shutdown().await;
 }

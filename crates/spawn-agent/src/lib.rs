@@ -3,6 +3,7 @@
 
 mod backoff;
 pub mod config;
+pub mod exec;
 mod health;
 pub mod host;
 pub mod setup;
