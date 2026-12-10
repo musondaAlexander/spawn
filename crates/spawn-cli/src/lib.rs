@@ -547,5 +547,63 @@ pub fn report(err: &ApiError, json: bool) {
         }
     } else {
         eprintln!("spawn: {}", err.error.message);
+        for line in candidate_lines(err) {
+            eprintln!("{line}");
+        }
+    }
+}
+
+/// For an ambiguous name: one line per machine it could mean (SPAWN §4.4).
+fn candidate_lines(err: &ApiError) -> Vec<String> {
+    let candidates = err
+        .error
+        .details
+        .as_ref()
+        .and_then(|details| details.get("candidates"))
+        .and_then(serde_json::Value::as_array);
+    candidates
+        .into_iter()
+        .flatten()
+        .map(|candidate| {
+            let field = |name: &str| {
+                candidate
+                    .get(name)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("-")
+            };
+            format!(
+                "  {:<24} {:<8} {} ({})",
+                field("alias"),
+                field("status"),
+                field("display_name"),
+                field("node_id")
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ambiguous_names_list_their_candidates() {
+        let err = ApiError::new(ErrorCode::AmbiguousSelector, "several nodes match").with_details(
+            serde_json::json!({ "candidates": [
+                { "node_id": "n_1", "alias": "front-desk-1", "display_name": "FRONT DESK ONE", "status": "active" },
+                { "node_id": "n_2", "alias": "front-desk-2", "display_name": "FRONT DESK TWO", "status": "active" },
+            ]}),
+        );
+        let lines = candidate_lines(&err);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("front-desk-1") && lines[0].contains("FRONT DESK ONE (n_1)"));
+        assert!(candidate_lines(&ApiError::new(ErrorCode::NotFound, "no")).is_empty());
+    }
+
+    #[test]
+    fn path_values_are_percent_encoded() {
+        assert_eq!(encode("james front desk"), "james%20front%20desk");
+        assert_eq!(encode("n_1a-2.b~"), "n_1a-2.b~");
+        assert_eq!(encode("a/b?c"), "a%2Fb%3Fc");
     }
 }
