@@ -138,4 +138,5 @@ The connection is pinned to your control machine's key, so nobody can impersonat
 - Cross-network test: `tests/e2e/cross-network.sh` puts control and a node on two Docker networks with no route between them; they connect through the public relays.
 - Docs: `docs/api.md` (HTTPS API and scopes), `docs/protocol.md` (agent protocol and enrolment), `docs/audit.md` (audit log), `docs/api-errors.md` (error envelope).
 
+- Pretend Linux machines on one computer: `bash tests/e2e/linux-nodes.sh add NAME` (on Windows, from Git Bash: PowerShell's `bash` is WSL's) starts an Ubuntu container that boots systemd and runs the real Linux node setup file from your Desktop in it; `ls`, `status`, `log`, `shell` and `rm NAME | --all` manage them. The containers run privileged (systemd needs it), so use them only for testing.
 Crates: `spawn-proto` (wire protocol), `spawn-core` (identity, TLS, install support), `spawn-api` (JSON contract), `spawn-cli` (client commands), `spawn-agent`, and the orchestrator modules under `crates/orchestrator/` (`spawn-orchestrator` builds `spawn`, the control program).
