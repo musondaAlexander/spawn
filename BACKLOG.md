@@ -24,3 +24,8 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - Client-only `spawn` build for technician workstations (server edition), reusing `spawn-cli`.
 - musl static Linux builds; test the Linux control install on a systemd VM.
 - iroh (QUIC with NAT traversal and relays) as a reachability option, in case an orchestrator ever has to run behind NAT with no reachable address. Not needed today: nodes dial out, and the CLI pins the orchestrator key over HTTPS. Raised by the user during S3 planning.
+
+## Ideas raised during the iroh sprint
+- Linux node setup without systemd (containers, GitHub Codespaces): finish the install and say how to run `spawn-agent service` in the foreground, instead of reporting "Setup did not finish".
+- `spawn-agent status` shows the current route (`Direct` / `Relayed`); today only the agent log does.
+- Tell a pending agent when it is approved, so it connects at once instead of within about a minute at its slowest retry.

@@ -190,13 +190,13 @@ Starting is cheap with an agent; finishing is the scarce resource. These rules p
 
 | Directive | Concrete Choice for This Project |
 |---|---|
-| Language / framework | Rust 1.97.1 (pinned, `rust-toolchain.toml`), edition 2024 · `tokio` · `quinn` (node transport) · `axum` (HTTPS API + dashboard) |
+| Language / framework | Rust 1.97.1 (pinned, `rust-toolchain.toml`), edition 2024 · `tokio` · `iroh` (node transport: QUIC dialled by public key, NAT traversal, relay fallback; replaced `quinn` 2026-12-14) · `axum` (HTTPS API + dashboard) |
 | Formatter | `rustfmt` — `cargo fmt --all --check` |
 | Static analyzer | `cargo clippy --workspace --all-targets -- -D warnings` with `[workspace.lints]` · `cargo-deny` (advisories, licenses, bans, sources) |
 | Test framework | `cargo test` / `cargo-nextest` · `proptest` · `insta` (JSON snapshots) · docker-compose e2e · `cargo-fuzz` (frame decoder) |
 | Module system | Cargo workspace; one crate per module; orchestrator modules under `crates/orchestrator/` |
 | Boundary enforcement | Guard G1 `tests/architecture` (`cargo_metadata` dependency-graph assertions: internal edges, transitive server/GUI bans, restricted direct deps) · Rust visibility |
-| Auth mechanism | Nodes: per-node ed25519 keys + pinned orchestrator cert over TLS 1.3 (rustls) · API: scoped bearer tokens, SHA-256 hashed at rest · Dashboard: session + TOTP (first factor: D5 open) · Human-only actions: server-side step-up (D4 open) |
+| Auth mechanism | Nodes: per-node ed25519 keys; nodes dial and pin the control machine's public key (iroh, TLS 1.3) · API: scoped bearer tokens, SHA-256 hashed at rest · Dashboard: session + TOTP (first factor: D5 open) · Human-only actions: server-side step-up (D4 open) |
 | Error tracking | Self-hosted: `tracing` JSON logs to stderr; `ERROR` events are the error stream; 5xx counts in `spawn_http_requests_total`. Seam: an extra `tracing` layer (none by default) |
 | Queue/job monitoring | Prometheus `/metrics` (connected nodes, queue depth, job latency, denials); `/healthz`, `/readyz` |
 | Guard tests (list) | G1 boundary · G2 agent footprint · G3 secret hygiene · G4 audit chain · G5 node state machine · G6 policy tiers · G7 authorization · G8 approval/ticket state machines · G9 protocol N-1 · G10 prompt-injection drill (see PLAN.md §7) |

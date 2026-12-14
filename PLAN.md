@@ -191,9 +191,10 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 
 ---
 
-## Session status (2026-12-10)
+## Session status (2026-12-14)
 
-- **Current sprint:** S4 (`spawn ls` / `info` / `exec`) **complete** (see "S4 progress", the Definition of Done and the update pass awaiting approval at the end). The self-installing setup (S5 core) shipped before it. Next: the user's real install test, then S5's remaining items or S6 (fan-out), after the update pass is approved.
+- **Current sprint:** the iroh transport sprint is **complete** (see "iroh sprint progress", its Definition of Done and the approved update pass at the end). The real cross-network test passed with a GitHub Codespace as the node. CI's `cli_exec` failure on Windows was a real database setup race, now fixed. The user's PC has a clean install of the fixed build with one node (CODESPACE), which goes offline when the Codespace is deleted. Next: the user chooses the next sprint (recommended: S6 fan-out; start by updating the yanked `serde` crates).
+- **Earlier (2026-12-10):** S4 (`spawn ls` / `info` / `exec`) complete; the self-installing setup (S5 core) shipped before it.
 - **S5 must account for:** graceful agent shutdown on SIGTERM (systemd), not only Ctrl-C. The installer must give the orchestrator data directory (database and key) an owner-only ACL on Windows. Linux release builds use musl (spec §12); the S2 check used a glibc build.
 - **Commits:** T0.1 `086d547` · D6 `0c52333` · T0.2 `acaf34c` · T0.3 `527e369` · T0.5 `af621d5` · T0.4 guards G1/G2 `337954f` (signed). T0.5 ran before T0.4 because the guard drafts were waiting on review.
 
@@ -327,4 +328,27 @@ Goal: a node on any network (home, office, mobile) reaches the control machine, 
 - **TI.2** ✅ Relay module on iroh: the node key is the connection's authenticated remote id; close codes, admission, enrolment and job streams are unchanged. The enrolment limit is per IP (direct), per key (relayed), plus a global limit.
 - **TI.3** ✅ Agent dials the control key, with the relay setting and direct address hints (unresolvable hints are skipped). `agent.conf` gains `orchestrator_key` and `relay`; status and log show the route (`Direct` / `Relayed`, rechecked every heartbeat).
 - **TI.4** ✅ `control.conf` `relay` (default public), `spawn serve --relay`, join information with `key` and `relay` (API, schema, node setup files: join code version 2). README and protocol docs updated. `deny.toml`: `webpki-roots` licence exception (DECISIONS).
-- **TI.5** 🔄 `tests/e2e/cross-network.sh` passes: control on one Docker network, a node on another with no route between them; the node enrols by key, comes online and runs a command through n0's public relay (`route: Relayed`). Remaining: the release setup files and the user's real machines on different networks.
+- **TI.5** ✅ `tests/e2e/cross-network.sh` passes: control on one Docker network, a node on another with no route between them; the node enrols by key, comes online and runs a command through n0's public relay (`route: Relayed`); rerun 2026-12-14 with fresh builds. Release setup file rebuilt (`dist/Spawn Control Setup.exe`, 31.7 MB, now build-stamped). **Real cross-network test (2026-12-14):** the control service on the user's Windows PC (behind NAT, installed from the setup file) and a GitHub Codespace on Azure (Ubuntu 24.04) as the node, through n0's relay `aps1-1`: setup → pending (fingerprints matched) → approved by the user → online about a minute later → `spawn info`, `spawn exec` (exit 0) and `--json` results. The Codespace has no systemd, so setup stopped at the service step as designed and the agent ran with `spawn-agent service` by hand.
+
+### iroh sprint: work added on 2026-12-14 (user requests, DECISIONS 2026-12-14)
+- `8d4af3c` **Container Linux nodes:** `tests/e2e/linux-nodes.sh` adds, lists and removes Ubuntu containers that boot systemd, so the real Linux node setup file can be tested many times on one computer.
+- `d6a302a` **Installer fixes**, found by uninstalling and reinstalling cleanly on the user's PC: update by double-click (build stamp from `cargo xtask dist`, never a downgrade), no `.old` copies, uninstall removes the Desktop setup files and empty Spawn folders, the program folder is now deleted when uninstalling without administrator rights (`Start-Process -Wait` waited for the clean-up script), and the setup opens no socket. Each verified on the user's PC (five UAC prompts) and, for the agent, in a Linux container.
+- **Database setup race (CI):** `cli_exec` failed on the Windows CI runner because `spawn admin` and the starting service migrated a new database at the same moment. `Db::open` and `Db::migrate` now hold a cross-process lock file (DECISIONS 2026-12-14); a regression test reproduces the race and passes.
+- The development PC was cleaned of six Windows Firewall "allow access" rules for development builds, each opening every TCP and UDP port on public networks (README: choose Cancel).
+
+### iroh sprint Definition of Done (AGENT §2.3)
+- [x] All tasks complete and committed at checkpoints: `2c69be7` (plan), `4c5fde5` (TI.1–TI.5 script), `8d4af3c`, `d6a302a`, plus this close-out
+- [x] Full test suite green on Windows (182 passed, 1 ignored: the public-relay test needs internet). CI on Linux, Windows and macOS runs on the pushed commits; the result is on GitHub (not checked from here: no `gh`)
+- [x] fmt and `clippy -D warnings` clean · `cargo deny check` ok (warning: yanked `serde`, `serde_core`, `serde_derive` in the lock file)
+- [x] New interfaces documented: `docs/protocol.md` (iroh, join code v2), README (relays, updating, removal, container nodes, firewall prompts), DECISIONS
+- [n/a] Domain events: none new (a transport change)
+- [x] No domain vocabulary hardcoded: the automated check passes
+- [x] Guards G1, G2 (agent 5.25 MB on Windows, 7.0 MB on Linux; limit 10 MB), G3, G5, G7 and G9 green
+- [x] DECISIONS.md updated · AGENT.md §9 updated for iroh (approved below)
+
+### iroh sprint post-sprint update pass (AGENT §2.4): approved by the user 2026-12-14
+- **Deviations:** the real cross-network test used a GitHub Codespace instead of a second physical machine (the user has one PC). The container test script and the installer fixes were added mid-sprint at the user's request. `spawn-agent status` does not show the route as TI.3 says; only the agent log does.
+- **Learned:** PowerShell's `Start-Process -Wait` also waits for every process the started one launches. Windows "allow access" prompts create allow-all-ports rules for the program. Codespaces (and plain containers) have no systemd. Git Bash ships its own `gpg` with an empty keyring; signing uses Gpg4win's (`gpg.program`). A pending agent still takes about a minute to connect after approval.
+- **AGENT.md §9 (applied):** "`quinn` (node transport)" → "`iroh` (node transport: QUIC dialled by public key, NAT traversal, relay fallback)", and the node auth row → "per-node ed25519 keys; nodes dial and pin the control machine's public key (iroh, TLS 1.3)".
+- **Next sprint must account for:** (1) update the yanked `serde` crates first; (2) musl static Linux builds before installing on machines outside the user's control (the glibc build needs a recent distribution); (3) exec stays unrestricted for `node:exec` holders until S9/S10; (4) no `spawn node revoke` in the CLI yet, so removed test machines stay listed as offline; (5) a node setup without systemd could say how to run the agent instead of failing (BACKLOG); (6) D1 (hosting) and D3 (domain) are due by S7.
+- **Recommended next sprint:** S6 (fan-out), tested with container nodes; or S9/S10 first if non-test machines will be enrolled soon.
