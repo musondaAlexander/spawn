@@ -106,9 +106,16 @@ fn admin_token(data_dir: &Path) -> String {
         ])
         .output()
         .unwrap();
-    json(&String::from_utf8_lossy(&output.stdout))["token"]
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    json(&stdout)["token"]
         .as_str()
-        .unwrap()
+        .unwrap_or_else(|| {
+            panic!(
+                "spawn admin create-token gave no token ({}):\n{stdout}\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            )
+        })
         .to_owned()
 }
 

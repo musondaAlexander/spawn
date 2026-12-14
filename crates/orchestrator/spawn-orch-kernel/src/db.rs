@@ -14,11 +14,21 @@
 //! exposes it as a [`Migrator`]. [`Db::migrate`] merges them into one ordered
 //! set, so sqlx still detects a migration that was applied and later removed
 //! or edited. A module only ever touches its own tables.
+//!
+//! **One process at a time sets the database up.** The service and
+//! `spawn admin` commands are separate processes that may open and migrate
+//! a new (or newly updated) database at the same moment. SQLite does not
+//! serialise that: switching a new file to WAL fails with `SQLITE_BUSY`
+//! while another connection has it open, and sqlx takes no lock for SQLite
+//! migrations, so two processes could apply the same migration. Opening
+//! and migrating therefore hold an exclusive lock on `<database>.lock`.
 
 use std::{
     collections::BTreeMap,
+    fs::{File, OpenOptions, TryLockError},
+    io,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub use sqlx::migrate::Migrator;
@@ -32,6 +42,8 @@ use sqlx::{
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// Read-only connections kept for concurrent reads.
 const READERS: u32 = 8;
+/// How long opening or migrating waits for another process doing the same.
+const SETUP_LOCK_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Store errors.
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +61,15 @@ pub enum DbError {
     #[error("cannot create database file {}: {source}", path.display())]
     CreateFile {
         /// Database path.
+        path: PathBuf,
+        /// Underlying error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The setup lock could not be taken (see the module documentation).
+    #[error("cannot lock {} to set up the database: {source}", path.display())]
+    Lock {
+        /// Lock file path.
         path: PathBuf,
         /// Underlying error.
         #[source]
@@ -77,6 +98,67 @@ pub enum DbError {
 pub struct Db {
     writer: SqlitePool,
     reader: SqlitePool,
+    /// The setup lock file, `<database>.lock`.
+    lock: PathBuf,
+}
+
+/// The exclusive setup lock (see the module documentation); released when
+/// dropped.
+struct SetupLock {
+    _file: File,
+}
+
+impl SetupLock {
+    async fn acquire(path: PathBuf) -> Result<Self, DbError> {
+        let fail = |path: &Path, source| DbError::Lock {
+            path: path.to_owned(),
+            source,
+        };
+        let shown = path.clone();
+        tokio::task::spawn_blocking(move || {
+            let file = open_lock_file(&path).map_err(|err| fail(&path, err))?;
+            let deadline = Instant::now() + SETUP_LOCK_TIMEOUT;
+            loop {
+                match file.try_lock() {
+                    Ok(()) => return Ok(Self { _file: file }),
+                    Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(TryLockError::WouldBlock) => {
+                        return Err(fail(
+                            &path,
+                            io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                "another process is still setting up the database",
+                            ),
+                        ));
+                    }
+                    Err(TryLockError::Error(err)) => return Err(fail(&path, err)),
+                }
+            }
+        })
+        .await
+        .map_err(|err| fail(&shown, io::Error::other(err)))?
+    }
+}
+
+fn lock_path(database: &Path) -> PathBuf {
+    let mut name = database.as_os_str().to_owned();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+/// Opens (creating if needed) the empty lock file; owner-only on Unix like
+/// the database.
+fn open_lock_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 impl Db {
@@ -86,9 +168,11 @@ impl Db {
     /// `-wal` and `-shm` files the same permissions.
     ///
     /// # Errors
-    /// [`DbError::CreateFile`] or [`DbError::Open`].
+    /// [`DbError::CreateFile`], [`DbError::Lock`] or [`DbError::Open`].
     pub async fn open(path: &Path) -> Result<Self, DbError> {
         create_owner_only(path)?;
+        let lock = lock_path(path);
+        let _setup = SetupLock::acquire(lock.clone()).await?;
         let open_err = |source| DbError::Open {
             path: path.to_owned(),
             source,
@@ -122,7 +206,11 @@ impl Db {
             .await
             .map_err(open_err)?;
 
-        Ok(Self { writer, reader })
+        Ok(Self {
+            writer,
+            reader,
+            lock,
+        })
     }
 
     /// The single write connection. Begin every write transaction here.
@@ -161,6 +249,7 @@ impl Db {
                 all.push(migration.clone());
             }
         }
+        let _setup = SetupLock::acquire(self.lock.clone()).await?;
         Migrator::with_migrations(all).run(&self.writer).await?;
         Ok(())
     }
@@ -301,6 +390,43 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rows, ["b", "c"]);
+    }
+
+    /// The service and `spawn admin` commands are separate processes that
+    /// may open and migrate a new database at the same moment. Separate
+    /// `Db`s have separate connections, exactly as separate processes do.
+    #[tokio::test]
+    async fn concurrent_opens_and_migrations_do_not_collide() {
+        let sets = || {
+            [set(vec![
+                migration(1, "CREATE TABLE a (x INTEGER) STRICT"),
+                migration(2, "ALTER TABLE a ADD COLUMN y INTEGER"),
+                migration(3, "CREATE TABLE b (x INTEGER) STRICT"),
+                migration(4, "ALTER TABLE b ADD COLUMN y INTEGER"),
+                migration(5, "CREATE TABLE c (x INTEGER) STRICT"),
+            ])]
+        };
+        for round in 0..10 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("spawn.db");
+            let setup = |path: PathBuf| async move {
+                let db = Db::open(&path).await?;
+                db.migrate(sets()).await?;
+                db.close().await;
+                Ok::<_, DbError>(())
+            };
+            let (a, b, c, d) = tokio::join!(
+                setup(path.clone()),
+                setup(path.clone()),
+                setup(path.clone()),
+                setup(path.clone())
+            );
+            for result in [a, b, c, d] {
+                if let Err(err) = result {
+                    panic!("round {round}: {err}");
+                }
+            }
+        }
     }
 
     #[tokio::test]
