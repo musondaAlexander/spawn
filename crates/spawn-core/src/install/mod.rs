@@ -311,8 +311,16 @@ pub fn hand_over(invoker: &Invoker, path: &Path, executable: bool) -> Result<()>
     Ok(())
 }
 
-/// Writes `bytes` to `dest` through a temporary file. An existing `dest`
-/// that is running (Windows locks it) is first renamed to `<dest>.old`.
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Writes `bytes` to `dest` through a temporary file, replacing `dest` in
+/// place. Only a `dest` that is running (Windows locks it, but allows a
+/// rename) is moved aside to `<dest>.old`; that copy, and one left by an
+/// earlier install, is deleted as soon as nothing holds it.
 ///
 /// # Errors
 /// [`InstallError::Io`].
@@ -321,21 +329,31 @@ pub fn install_file(bytes: &[u8], dest: &Path, executable: bool) -> Result<()> {
     if let Some(dir) = dest.parent() {
         fs::create_dir_all(dir).map_err(io_error(what.clone()))?;
     }
-    let mut tmp = dest.as_os_str().to_owned();
-    tmp.push(".new");
-    let tmp = PathBuf::from(tmp);
+    let tmp = with_suffix(dest, ".new");
+    let old = with_suffix(dest, ".old");
     fs::write(&tmp, bytes).map_err(io_error(what.clone()))?;
     set_executable(&tmp, executable).map_err(io_error(what.clone()))?;
-    if dest.exists() {
-        let mut old = dest.as_os_str().to_owned();
-        old.push(".old");
-        let old = PathBuf::from(old);
+    if dest.exists() && fs::remove_file(dest).is_err() {
         let _ = fs::remove_file(&old);
-        if fs::rename(dest, &old).is_err() {
-            fs::remove_file(dest).map_err(io_error(what.clone()))?;
-        }
+        fs::rename(dest, &old).map_err(io_error(what.clone()))?;
     }
-    fs::rename(&tmp, dest).map_err(io_error(what))
+    fs::rename(&tmp, dest).map_err(io_error(what))?;
+    let _ = fs::remove_file(&old);
+    Ok(())
+}
+
+/// Deletes one of Spawn's own folders if it is empty, e.g. after an
+/// uninstall removed what was in it. Only a folder named `Spawn` (any case)
+/// is touched, so a shared parent such as `/etc` or
+/// `/Library/Application Support` is never removed.
+pub fn remove_spawn_dir_if_empty(dir: &Path) {
+    if dir
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("spawn"))
+    {
+        // `remove_dir` refuses a folder that still has anything in it.
+        let _ = fs::remove_dir(dir);
+    }
 }
 
 /// Writes a small text file readable only by `invoker` (and the system),
@@ -398,6 +416,36 @@ mod tests {
         install_file(b"one", &dest, true).unwrap();
         install_file(b"two", &dest, true).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"two");
+        // A copy left beside it by an earlier install is cleaned up too.
+        fs::write(dir.join("bin").join("tool.old"), b"zero").unwrap();
+        install_file(b"three", &dest, true).unwrap();
+        let mut left: Vec<_> = fs::read_dir(dir.join("bin"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["tool"], "no .old or .new copies stay behind");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_empty_spawn_folders_are_removed() {
+        let dir = std::env::temp_dir().join(format!("spawn-dirs-{}", std::process::id()));
+        let spawn = dir.join("Spawn");
+        let other = dir.join("etc");
+        fs::create_dir_all(spawn.join("node")).unwrap();
+        fs::create_dir_all(&other).unwrap();
+
+        remove_spawn_dir_if_empty(&spawn);
+        assert!(spawn.exists(), "a folder with something in it stays");
+        fs::remove_dir(spawn.join("node")).unwrap();
+        remove_spawn_dir_if_empty(&spawn);
+        assert!(!spawn.exists(), "an empty Spawn folder goes");
+        remove_spawn_dir_if_empty(&other);
+        assert!(
+            other.exists(),
+            "folders that are not Spawn's are never touched"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -185,9 +185,15 @@ pub fn run_elevated(args: &[&str], invoker: &Invoker) -> Result<i32> {
     let mut arguments: Vec<String> = args.iter().map(|a| format!("\"{a}\"")).collect();
     arguments.push("--elevated-request".into());
     arguments.push(format!("\"{}\"", request.display()));
+    // Waits for the elevated setup only. `Start-Process -Wait` would also
+    // wait for everything it starts, such as the uninstaller's script that
+    // deletes the program folder once this program has exited: each would
+    // wait for the other until the script gave up. Reading `Handle` first
+    // keeps the exit code available after the process ends.
     let script = format!(
         "try {{ $p = Start-Process -FilePath {} -ArgumentList {} -Verb RunAs \
-         -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} \
+         -WindowStyle Hidden -PassThru -ErrorAction Stop; $null = $p.Handle; \
+         $p.WaitForExit(); if ($null -eq $p.ExitCode) {{ exit 1 }}; exit $p.ExitCode }} \
          catch {{ if ($_.Exception.NativeErrorCode -eq {CANCELLED}) {{ exit {CANCELLED} }}; \
          Write-Output ('Could not start setup as administrator: ' + $_.Exception.Message); \
          exit 1 }}",
@@ -552,8 +558,14 @@ pub fn unregister_uninstall(key: &str) {
 
 /// Deletes `dir` once no program in it is running any more (a running
 /// program cannot delete its own file on Windows): a small script retries
-/// for two minutes, then deletes itself.
+/// for two minutes, then deletes itself. It runs with no window and no
+/// output, so nothing it prints (such as cmd's "The batch file cannot be
+/// found." after the script deletes itself) reaches the setup window.
 pub fn remove_dir_later(dir: &Path) {
+    use std::{os::windows::process::CommandExt, process::Stdio};
+    /// `CREATE_NO_WINDOW`: no console window for the script.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     let script = std::env::temp_dir().join(format!("spawn-remove-{}.cmd", std::process::id()));
     let body = format!(
         "@echo off
@@ -572,6 +584,10 @@ pub fn remove_dir_later(dir: &Path) {
             .arg("/d")
             .arg("/c")
             .arg(&script)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
 }
@@ -661,6 +677,19 @@ mod tests {
         assert_eq!(encode_command("ab"), "YQBiAA==");
         assert_eq!(encode_command(""), "");
         assert_eq!(ps_quote("O'Brien"), "'O''Brien'");
+    }
+
+    #[test]
+    fn folders_are_removed_later_without_a_window() {
+        let dir = std::env::temp_dir().join(format!("spawn-later-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("inner")).unwrap();
+        std::fs::write(dir.join("inner").join("file"), b"x").unwrap();
+        remove_dir_later(&dir);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while dir.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!dir.exists(), "the folder is deleted in the background");
     }
 
     #[test]

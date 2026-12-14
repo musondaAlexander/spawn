@@ -60,7 +60,11 @@ pub struct ServeConfig {
 
 impl ServeConfig {
     /// Flags and environment first, then `control.conf` in the data
-    /// directory, then defaults. Advertised addresses are detected if unset.
+    /// directory, then defaults. Advertised addresses stay as configured:
+    /// the service detects them when it starts if none are set
+    /// ([`detect_advertise`]), because detection opens a UDP socket and a
+    /// setup that only reads the settings must not (Windows would ask
+    /// whether to allow the setup program through the firewall).
     ///
     /// # Errors
     /// If `control.conf` is malformed.
@@ -85,14 +89,11 @@ impl ServeConfig {
         };
         let listen = address(listen, "listen", DEFAULT_LISTEN)?;
         let quic_listen = address(quic_listen, "quic_listen", DEFAULT_QUIC_LISTEN)?;
-        let mut advertise = if advertise.is_empty() {
+        let advertise = if advertise.is_empty() {
             conf.list("advertise")
         } else {
             advertise
         };
-        if advertise.is_empty() {
-            advertise = detect_advertise(quic_listen);
-        }
         let relays = match relays {
             Some(relays) => relays,
             None => conf
@@ -262,10 +263,15 @@ pub async fn serve(
     let relay = Relay::bind(&identity, relay_config, directory)
         .await
         .context("starting the node relay")?;
+    let advertise = if config.advertise.is_empty() {
+        detect_advertise(config.quic_listen)
+    } else {
+        config.advertise.clone()
+    };
     tracing::info!(
         listen = %relay.local_addr()?,
         relays = %config.relays,
-        advertise = ?config.advertise,
+        ?advertise,
         "node endpoint listening (iroh)"
     );
     let sessions = relay.sessions();
@@ -320,7 +326,7 @@ pub async fn serve(
         .with_join(JoinInfo {
             key: identity.public_key().to_hex(),
             relay: config.relays.hint(),
-            addresses: config.advertise.clone(),
+            addresses: advertise,
             fingerprint: fingerprint.to_string(),
         })
         .with_scheduler(scheduler.clone());
@@ -406,7 +412,10 @@ mod tests {
             ServeConfig::resolve(Some(dir.path().into()), None, None, vec![], None).unwrap();
         assert_eq!(defaults.listen.to_string(), DEFAULT_LISTEN);
         assert_eq!(defaults.quic_listen.to_string(), DEFAULT_QUIC_LISTEN);
-        assert!(!defaults.advertise.is_empty());
+        assert!(
+            defaults.advertise.is_empty(),
+            "reading the settings detects nothing (the service does, when it starts)"
+        );
         assert_eq!(defaults.local_url(), "https://127.0.0.1:8443");
 
         std::fs::write(

@@ -54,6 +54,110 @@ const FIREWALL_RULE: &str = "Spawn Control (nodes)";
 #[cfg(windows)]
 const UNINSTALL_KEY: &str = "Spawn";
 const CLIENT_CONF: &str = "client.conf";
+/// The bundle entry `cargo xtask dist` stamps each setup file with: when it
+/// was built (`unix`, seconds since 1970 UTC) and from which `commit`.
+pub const BUILD_ENTRY: &str = "build";
+
+/// Which build a program is, from its [`BUILD_ENTRY`] stamp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Build {
+    /// Build time, seconds since 1970 (UTC).
+    pub unix: i64,
+    /// The commit it was built from (`unknown` if git was not available).
+    pub commit: String,
+}
+
+impl Build {
+    /// The stamp in a program's bytes, if it has one.
+    #[must_use]
+    pub fn of(program: &[u8]) -> Option<Self> {
+        let bundle = Bundle::parse(program).ok()?;
+        let text = std::str::from_utf8(bundle.get(BUILD_ENTRY)?).ok()?;
+        let conf = Conf::parse(text, BUILD_ENTRY).ok()?;
+        Some(Self {
+            unix: conf.get("unix")?.parse().ok()?,
+            commit: conf.get("commit").unwrap_or("unknown").to_owned(),
+        })
+    }
+}
+
+impl std::fmt::Display for Build {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "built {} from {}",
+            spawn_core::time::format_utc(self.unix),
+            self.commit
+        )
+    }
+}
+
+/// What running the control setup with no arguments (a double-click) does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupAction {
+    /// Spawn Control is not installed here: install it.
+    Install,
+    /// This setup is a newer build than the installed program, or that
+    /// program is missing or has no stamp: update it.
+    Update,
+    /// This setup is the build already installed: nothing to do.
+    Current,
+    /// This setup is older than the installed build: change nothing, since
+    /// an older program cannot open a database a newer one has migrated.
+    Older,
+    /// This program has no build stamp (it was not made by
+    /// `cargo xtask dist`): leave the installed one alone.
+    Unstamped,
+}
+
+/// Decides what a double-click does on a machine where Spawn Control is
+/// installed, from the installed program (`None` if it cannot be read)
+/// and this one.
+#[must_use]
+pub fn setup_action(installed: Option<&[u8]>, this: &[u8]) -> SetupAction {
+    if installed == Some(this) {
+        return SetupAction::Current;
+    }
+    let Some(new) = Build::of(this) else {
+        return SetupAction::Unstamped;
+    };
+    match installed.and_then(Build::of) {
+        Some(old) if new.unix < old.unix => SetupAction::Older,
+        Some(old) if new.unix == old.unix => SetupAction::Current,
+        _ => SetupAction::Update,
+    }
+}
+
+/// A double-click's decision, with both builds for the message.
+#[derive(Debug, Clone)]
+pub struct DoubleClick {
+    /// What to do.
+    pub action: SetupAction,
+    /// This program's build, if stamped.
+    pub this: Option<Build>,
+    /// The installed program's build, if installed and stamped.
+    pub installed: Option<Build>,
+}
+
+/// [`setup_action`] for this machine and this program.
+///
+/// # Errors
+/// If this program cannot be read.
+pub fn double_click() -> anyhow::Result<DoubleClick> {
+    let source = std::env::current_exe().context("finding this program")?;
+    let this = fs::read(&source).context("reading this program")?;
+    let installed = fs::read(paths::control_exe()).ok();
+    let action = if is_installed() {
+        setup_action(installed.as_deref(), &this)
+    } else {
+        SetupAction::Install
+    };
+    Ok(DoubleClick {
+        action,
+        this: Build::of(&this),
+        installed: installed.as_deref().and_then(Build::of),
+    })
+}
 
 fn same_file(a: &Path, b: &Path) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
@@ -197,14 +301,22 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
     let source = std::env::current_exe().context("finding this program")?;
     let program = paths::control_exe();
     let data_dir = paths::control_data_dir();
+    let bytes = fs::read(&source).context("reading this program")?;
     progress.say(format!(
-        "Installing Spawn Control {}…",
-        env!("CARGO_PKG_VERSION")
+        "{} Spawn Control {}{}…",
+        if is_installed() {
+            "Updating"
+        } else {
+            "Installing"
+        },
+        env!("CARGO_PKG_VERSION"),
+        Build::of(&bytes)
+            .map(|build| format!(" ({build})"))
+            .unwrap_or_default()
     ));
 
     install::stop_service(paths::CONTROL_SERVICE)?;
     if !same_file(&source, &program) {
-        let bytes = fs::read(&source).context("reading this program")?;
         install::install_file(&bytes, &program, true)?;
     }
     progress.say(format!("  program        {}", program.display()));
@@ -311,11 +423,7 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
     ));
 
     wait_until_ready(&settings, Duration::from_secs(45))?;
-    progress.say(format!(
-        "  nodes connect  by key, relays {} (on the same network also {})",
-        config.relays,
-        config.advertise.join(" or ")
-    ));
+    let connect = format!("  nodes connect  by key, relays {}", config.relays);
 
     match make_node_setups(
         &settings,
@@ -324,7 +432,17 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
         NODE_SETUP_USES,
         Some(invoker),
     ) {
-        Ok((files, _)) => {
+        Ok((files, created)) => {
+            // The addresses the running service detected and gives nodes.
+            let addresses = created
+                .join
+                .map(|join| join.addresses.join(" or "))
+                .unwrap_or_default();
+            if addresses.is_empty() {
+                progress.say(connect);
+            } else {
+                progress.say(format!("{connect} (on the same network also {addresses})"));
+            }
             progress.say("\nNode setup files (valid 30 days, up to 100 machines):");
             for file in files {
                 progress.say(format!("  {}", file.display()));
@@ -336,9 +454,12 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
                  Make new setup files any time with `spawn node-installer`.",
             );
         }
-        Err(err) => progress.say(format!(
-            "\nSpawn Control is running, but no node setup files were made: {err:#}"
-        )),
+        Err(err) => {
+            progress.say(connect);
+            progress.say(format!(
+                "\nSpawn Control is running, but no node setup files were made: {err:#}"
+            ));
+        }
     }
     progress.say("\nSpawn Control is installed and running.");
     Ok(())
@@ -356,6 +477,24 @@ pub fn uninstall(invoker: &Invoker, progress: &mut Progress, purge: bool) -> any
     #[cfg(windows)]
     install::unregister_uninstall(UNINSTALL_KEY);
     let _ = fs::remove_file(invoker.config_dir.join(CLIENT_CONF));
+    install::remove_spawn_dir_if_empty(&invoker.config_dir);
+    // The node setup files setup left on the Desktop carry an enrolment
+    // code for this machine: they go with it (also any `.old` copies an
+    // earlier version left).
+    let mut setups = 0;
+    for (_, file) in AGENT_ENTRIES {
+        for name in [file.to_owned(), format!("{file}.old")] {
+            if fs::remove_file(invoker.desktop.join(name)).is_ok() {
+                setups += 1;
+            }
+        }
+    }
+    if setups > 0 {
+        progress.say(format!(
+            "  removed        node setup files from {}",
+            invoker.desktop.display()
+        ));
+    }
     let data_dir = paths::control_data_dir();
     if purge {
         fs::remove_dir_all(&data_dir)
@@ -364,6 +503,10 @@ pub fn uninstall(invoker: &Invoker, progress: &mut Progress, purge: bool) -> any
                 _ => Err(err),
             })
             .context("removing the data")?;
+        if let Some(parent) = data_dir.parent() {
+            // Kept when a node's data is still in it.
+            install::remove_spawn_dir_if_empty(parent);
+        }
         progress.say(format!("  removed data   {}", data_dir.display()));
     } else {
         progress.say(format!(
@@ -389,9 +532,19 @@ pub fn status() -> String {
         ServiceState::Stopped => "stopped",
         ServiceState::Changing => "starting or stopping",
     };
+    let build = if is_installed() {
+        let build = fs::read(paths::control_exe())
+            .ok()
+            .as_deref()
+            .and_then(Build::of)
+            .map_or_else(|| "no build stamp".to_owned(), |build| build.to_string());
+        format!("\n  installed      {build}")
+    } else {
+        String::new()
+    };
     let client = paths::client_config_file();
     format!(
-        "Spawn Control {}\n  service        {state}\n  data           {}\n  your settings  {}",
+        "Spawn Control {}{build}\n  service        {state}\n  data           {}\n  your settings  {}",
         env!("CARGO_PKG_VERSION"),
         paths::control_data_dir().display(),
         if client.exists() {
@@ -458,5 +611,56 @@ mod tests {
 
         let plain = Bundle::parse(b"control program").unwrap();
         assert!(write_node_setups(&plain, &created, dir.path(), None).is_err());
+    }
+
+    /// A setup file as `cargo xtask dist` makes it, built at `unix`.
+    fn stamped(unix: i64, extra: &[u8]) -> Vec<u8> {
+        let stamp = format!("unix = {unix}\ncommit = abc1234\n");
+        Bundle::assemble(
+            b"control program",
+            &[
+                ("agent-windows-x86_64", extra),
+                (BUILD_ENTRY, stamp.as_bytes()),
+            ],
+        )
+    }
+
+    #[test]
+    fn builds_are_read_from_the_stamp() {
+        let build = Build::of(&stamped(1_765_702_800, b"")).unwrap();
+        assert_eq!(build.unix, 1_765_702_800);
+        assert_eq!(build.commit, "abc1234");
+        assert_eq!(build.to_string(), "built 2025-12-14T09:00:00Z from abc1234");
+        assert_eq!(Build::of(b"control program"), None, "no stamp");
+    }
+
+    #[test]
+    fn a_double_click_updates_only_to_a_newer_build() {
+        let (old, new) = (stamped(100, b"a"), stamped(200, b"b"));
+        assert_eq!(setup_action(Some(&old), &new), SetupAction::Update);
+        assert_eq!(setup_action(Some(&new), &new), SetupAction::Current);
+        assert_eq!(setup_action(Some(&new), &old), SetupAction::Older);
+        assert_eq!(
+            setup_action(Some(&new), &stamped(200, b"c")),
+            SetupAction::Current,
+            "same build time: the same build"
+        );
+        // An installed program from before stamps, or one that cannot be
+        // read, is replaced by a stamped setup.
+        assert_eq!(
+            setup_action(Some(b"control program"), &new),
+            SetupAction::Update
+        );
+        assert_eq!(setup_action(None, &new), SetupAction::Update);
+        // A program without a stamp (a development build) never replaces
+        // the installed one, unless it is that very program.
+        assert_eq!(
+            setup_action(Some(&new), b"control program"),
+            SetupAction::Unstamped
+        );
+        assert_eq!(
+            setup_action(Some(b"control program"), b"control program"),
+            SetupAction::Current
+        );
     }
 }

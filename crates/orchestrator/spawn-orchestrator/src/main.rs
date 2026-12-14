@@ -4,7 +4,7 @@
 //! library.
 //!
 //! Run with no arguments (double-click), it installs Spawn Control on this
-//! machine, or shows its status if it is already installed.
+//! machine, updates it if this is a newer build, or shows its status.
 
 use std::{
     net::SocketAddr,
@@ -27,12 +27,13 @@ use spawn_orchestrator::{
     admin::{self, AdminAction},
     migrations,
     server::{self, ServeConfig},
-    setup,
+    setup::{self, SetupAction},
 };
 
 /// Spawn Control: manage and run commands on your machines.
 ///
-/// Run with no arguments to install Spawn Control on this machine.
+/// Run with no arguments to install Spawn Control on this machine (or to
+/// update it, if this is a newer build).
 #[derive(Debug, Parser)]
 #[command(name = "spawn", version)]
 struct Cli {
@@ -249,17 +250,54 @@ fn exit(code: i32) -> ExitCode {
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
-/// No arguments: install if needed, otherwise show how to use it.
+/// No arguments: install, update to a newer build, or otherwise show how to
+/// use it.
 fn double_click() -> ExitCode {
-    if setup::is_installed() {
-        println!("{}\n", setup::status());
+    let click = match setup::double_click() {
+        Ok(click) => click,
+        Err(err) => {
+            println!("Setup did not start: {err:#}");
+            install::pause();
+            return ExitCode::FAILURE;
+        }
+    };
+    let describe = |build: Option<&setup::Build>| {
+        build.map_or_else(|| "an earlier build".to_owned(), ToString::to_string)
+    };
+    let note = match click.action {
+        SetupAction::Install => None,
+        SetupAction::Update => {
+            println!(
+                "Updating Spawn Control to this setup file's build ({}).\n\
+                 Installed now: {}. Your key, database, settings and machines are kept.\n",
+                describe(click.this.as_ref()),
+                describe(click.installed.as_ref())
+            );
+            None
+        }
+        SetupAction::Current => {
+            Some("This is the build already installed, so there is nothing to update.".to_owned())
+        }
+        SetupAction::Older => Some(format!(
+            "This setup file ({}) is older than the installed Spawn Control, so nothing\n\
+             was changed. Use the newest setup file to update.",
+            describe(click.this.as_ref())
+        )),
+        SetupAction::Unstamped => Some(
+            "This program is not a release setup file (it has no build stamp), so the\n\
+             installed Spawn Control was left as it is."
+                .to_owned(),
+        ),
+    };
+    if let Some(note) = note {
+        println!("{}\n\n{note}\n", setup::status());
         println!(
-            "Spawn Control is installed. Open a terminal and use the `spawn` command:\n  \
+            "Open a terminal and use the `spawn` command:\n  \
              spawn node pending        machines waiting for approval\n  \
              spawn node approve <id>   approve one\n  \
              spawn node-installer      new node setup files on your Desktop\n  \
              spawn --help              everything else\n\n\
-             To reinstall or update, run `spawn install`. To remove it, use Apps & Features\n\
+             To update, run a newer setup file. To remove Spawn Control, use Apps & Features\n\
              (Windows) or `sudo spawn uninstall`."
         );
         install::pause();

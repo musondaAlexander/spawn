@@ -51,7 +51,7 @@ Double-click **`dist\Spawn Control Setup.exe`** and approve the Windows administ
 - writes **`Spawn Node Setup.exe`** and **`spawn-node-setup-linux-x86_64`** to your Desktop (valid 30 days, up to 100 machines);
 - adds **Spawn Control** to Apps & Features, so you can remove it from Settings.
 
-Running the setup again updates the program and renews your admin token; your key and database are kept.
+**To update,** double-click a newer `Spawn Control Setup.exe` (each one made by `cargo xtask dist` carries its build time). It updates the program, renews your admin token and writes fresh node setup files; your key, database and machines are kept. Double-clicking the build that is already installed, or an older one, changes nothing and shows the status, including which build is installed. An older build is never installed over a newer one, because it could not open a database the newer one has updated.
 
 ### 3. Add machines (nodes)
 Copy a node setup file to the machine and run it.
@@ -124,6 +124,7 @@ The connection is pinned to your control machine's key, so nobody can impersonat
 - **Windows:** Settings → Apps → *Spawn Control* or *Spawn Agent* → Uninstall. Or run `spawn uninstall` / `spawn-agent uninstall`.
 - **Linux:** `sudo spawn-agent uninstall` (or `sudo spawn uninstall`).
 - Keys and databases are kept, so reinstalling keeps identities. Add `--purge` to delete them.
+- Removing Spawn Control also deletes the node setup files it put on your Desktop (they carry an enrolment code), your `client.conf`, and Spawn's folders once they are empty.
 
 ## Troubleshooting
 - **A node never shows up:** on the node, check the agent's status (see *Everyday commands*) and its log. Both machines need internet access (outbound HTTPS and UDP) to meet through the relay; on the same network, the node can also use UDP 4433 at an address listed in `advertise`. The agent log says whether the connection is `Direct` or `Relayed`.
@@ -134,9 +135,10 @@ The connection is pinned to your control machine's key, so nobody can impersonat
 ## For developers
 - Read `CLAUDE.md` and `AGENT.md` (how work is done here), `PLAN.md` (sprints and status), `DECISIONS.md` (why things are the way they are) and `SPAWN.md` (the full specification).
 - Build: `cargo build --workspace` · Test: `cargo test --workspace` · Lint: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` · Licences and advisories: `cargo deny check` · Agent size guard: `cargo xtask size-check` · Release files: `cargo xtask dist`.
+- **Windows Firewall prompts for development builds:** when Windows asks whether to allow `spawn.exe` or `spawn-agent.exe` from `target\`, choose **Cancel**. *Allow* adds a rule that opens every TCP and UDP port on public networks for that program. Nodes still connect through the relay, and the installed service has its own narrow rule (UDP 4433). The setup programs themselves open no listening sockets, so they never prompt.
 - Run without installing: `spawn serve --data-dir data` (control service in a terminal), and `spawn-agent --orchestrator-key <64 hex> --key-file node.key --enroll se_…` (the key is in the join information `spawn --json enroll-token` prints; add `--orchestrator 127.0.0.1:4433 --relay disabled` to stay off the relays).
 - Cross-network test: `tests/e2e/cross-network.sh` puts control and a node on two Docker networks with no route between them; they connect through the public relays.
+- Pretend Linux machines on one computer: `bash tests/e2e/linux-nodes.sh add NAME` (on Windows, from Git Bash: PowerShell's `bash` is WSL's) starts an Ubuntu container that boots systemd and runs the real Linux node setup file from your Desktop in it; `ls`, `status`, `log`, `shell` and `rm NAME | --all` manage them. The containers run privileged (systemd needs it), so use them only for testing.
 - Docs: `docs/api.md` (HTTPS API and scopes), `docs/protocol.md` (agent protocol and enrolment), `docs/audit.md` (audit log), `docs/api-errors.md` (error envelope).
 
-- Pretend Linux machines on one computer: `bash tests/e2e/linux-nodes.sh add NAME` (on Windows, from Git Bash: PowerShell's `bash` is WSL's) starts an Ubuntu container that boots systemd and runs the real Linux node setup file from your Desktop in it; `ls`, `status`, `log`, `shell` and `rm NAME | --all` manage them. The containers run privileged (systemd needs it), so use them only for testing.
 Crates: `spawn-proto` (wire protocol), `spawn-core` (identity, TLS, install support), `spawn-api` (JSON contract), `spawn-cli` (client commands), `spawn-agent`, and the orchestrator modules under `crates/orchestrator/` (`spawn-orchestrator` builds `spawn`, the control program).

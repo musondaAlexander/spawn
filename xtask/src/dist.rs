@@ -19,6 +19,34 @@ use crate::workspace_root;
 
 const MAGIC: &[u8; 8] = b"SPWNBDL1";
 const RUST_IMAGE: &str = "rust:1.97.1";
+/// The build stamp's bundle entry; `spawn` reads it as
+/// `spawn_orchestrator::setup::BUILD_ENTRY`, so a double-clicked setup can
+/// tell whether it is newer than the installed program.
+const BUILD_ENTRY: &str = "build";
+
+fn git(root: &Path, args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// The build stamp: when (seconds since 1970 UTC) and from which commit,
+/// marked `-modified` if tracked files had uncommitted changes.
+fn stamp(root: &Path, unix: u64) -> String {
+    let commit = git(root, &["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".into());
+    let modified = git(root, &["status", "--porcelain", "--untracked-files=no"])
+        .is_some_and(|changes| !changes.is_empty());
+    format!(
+        "unix = {unix}\ncommit = {commit}{}\n",
+        if modified { "-modified" } else { "" }
+    )
+}
 
 /// Appends `entries` to `exe` in `spawn_core::bundle` format.
 pub fn assemble(exe: &[u8], entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -172,6 +200,11 @@ fn build(skip_linux: bool) -> Result<PathBuf, String> {
         entries.push(("agent-linux-x86_64", host_agent));
         "spawn-control-setup-linux-x86_64"
     };
+    let unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let build = stamp(&root, unix);
+    entries.push((BUILD_ENTRY, build.clone().into_bytes()));
 
     let borrowed: Vec<(&str, &[u8])> = entries.iter().map(|(n, d)| (*n, d.as_slice())).collect();
     let setup = assemble(&control, &borrowed);
@@ -186,7 +219,11 @@ fn build(skip_linux: bool) -> Result<PathBuf, String> {
     }
     println!("dist: control program {}", size(control.len()));
     for (name, data) in &entries {
-        println!("dist:   + {name} {}", size(data.len()));
+        if *name == BUILD_ENTRY {
+            println!("dist:   + {name}: {}", build.trim().replace('\n', ", "));
+        } else {
+            println!("dist:   + {name} {}", size(data.len()));
+        }
     }
     println!("dist: {file_name} {}", size(setup.len()));
     Ok(path)
@@ -206,5 +243,13 @@ mod tests {
         assert_eq!(bundle.exe, b"program");
         assert_eq!(bundle.get("agent-windows-x86_64"), Some(&b"agent"[..]));
         assert_eq!(bundle.get("x"), Some(&b""[..]));
+    }
+
+    #[test]
+    fn the_build_stamp_is_a_settings_file_spawn_reads() {
+        let text = stamp(&crate::workspace_root(), 1_765_702_800);
+        let conf = spawn_core::conf::Conf::parse(&text, BUILD_ENTRY).unwrap();
+        assert_eq!(conf.get("unix"), Some("1765702800"));
+        assert!(conf.get("commit").is_some_and(|commit| !commit.is_empty()));
     }
 }

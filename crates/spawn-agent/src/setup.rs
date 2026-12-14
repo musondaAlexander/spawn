@@ -142,7 +142,8 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
         uninstall_args: "uninstall --pause".to_owned(),
     }) {
         progress.say(format!(
-            "  warning        not added to Apps & Features ({err}); remove with              `spawn-agent uninstall`"
+            "  warning        not added to Apps & Features ({err}); remove with \
+             `spawn-agent uninstall`"
         ));
     }
     progress.say(format!(
@@ -204,7 +205,14 @@ pub fn uninstall(_invoker: &Invoker, progress: &mut Progress, purge: bool) -> Re
     let data = paths::agent_data_dir();
     if purge {
         let _ = fs::remove_dir_all(&data);
-        let _ = fs::remove_file(paths::agent_config_file());
+        let config_file = paths::agent_config_file();
+        let _ = fs::remove_file(&config_file);
+        // Spawn's own folders that are now empty (on Windows the parent of
+        // the data, on Linux also /etc/spawn); kept while the control
+        // service's data is in them.
+        for dir in [data.parent(), config_file.parent()].into_iter().flatten() {
+            install::remove_spawn_dir_if_empty(dir);
+        }
         progress.say(format!("  removed key and settings in {}", data.display()));
     } else {
         progress.say(format!(
