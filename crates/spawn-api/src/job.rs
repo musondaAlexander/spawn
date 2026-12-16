@@ -1,9 +1,13 @@
-//! Listing nodes and running commands on them (S4).
+//! Listing nodes and running commands on them (S4); job history and full
+//! output (MVP backbone).
 //!
 //! `POST /api/v1/exec` answers with `application/x-ndjson`: one [`ExecEvent`]
 //! per line: `started`, then `output` chunks and `keepalive`s, then one
 //! `result` (the SPAWN.md §9 document). Errors found before the job starts
 //! use the normal error envelope and HTTP status instead.
+//!
+//! `GET /api/v1/jobs/{id}/output?follow=true` answers the same way with one
+//! [`OutputEvent`] per line: `output` chunks and `keepalive`s, then `end`.
 
 use std::collections::BTreeMap;
 
@@ -116,7 +120,8 @@ pub struct NodeResult {
     pub node_id: String,
     /// Display name.
     pub display_name: String,
-    /// `ok`, `failed`, `timeout`, `cancelled`, `offline` or `lost`.
+    /// `ok`, `failed`, `timeout`, `cancelled`, `offline` or `lost`; in job
+    /// history also `running`.
     pub status: String,
     /// Exit code, when the command ran.
     pub exit_code: Option<i32>,
@@ -189,6 +194,148 @@ pub enum ExecEvent {
 pub struct JobCancelled {
     /// The job being stopped; its result still arrives on the exec stream.
     pub job_id: String,
+}
+
+/// One node's part of a job, in job history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JobNodeStatus {
+    /// The node's alias (its id if the node is gone).
+    pub node: String,
+    /// Node id.
+    pub node_id: String,
+    /// Display name.
+    pub display_name: String,
+    /// `running`, `ok`, `failed`, `timeout`, `cancelled`, `offline` or `lost`.
+    pub status: String,
+    /// Exit code, when the command ran.
+    pub exit_code: Option<i32>,
+    /// Duration on the node.
+    pub duration_ms: Option<u64>,
+    /// When it was sent (Unix seconds).
+    pub started_at: i64,
+    /// When it ended (Unix seconds).
+    pub finished_at: Option<i64>,
+    /// Output beyond 10 MB per stream was not kept.
+    pub truncated: bool,
+}
+
+/// One job in `GET /api/v1/jobs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JobSummary {
+    /// Job id.
+    pub job_id: String,
+    /// User id of who ran it.
+    pub actor: String,
+    /// The selector as given.
+    pub selector: String,
+    /// Command line.
+    pub command: String,
+    /// Shell.
+    pub shell: String,
+    /// When it was created (Unix seconds).
+    pub created_at: i64,
+    /// One per node.
+    pub results: Vec<JobNodeStatus>,
+}
+
+/// `GET /api/v1/jobs` response: job history, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JobList {
+    /// The jobs.
+    pub jobs: Vec<JobSummary>,
+    /// Pass as `before` for the next page; absent on the last page.
+    pub next_before: Option<String>,
+}
+
+/// One node's part of a job, with the last lines of its output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JobNodeDetail {
+    /// The result, as `spawn exec` gives it.
+    #[serde(flatten)]
+    pub result: NodeResult,
+    /// When it was sent (Unix seconds).
+    pub started_at: i64,
+    /// When it ended (Unix seconds).
+    pub finished_at: Option<i64>,
+    /// Bytes of stdout printed (known when finished).
+    pub stdout_bytes: u64,
+    /// Bytes of stderr printed (known when finished).
+    pub stderr_bytes: u64,
+}
+
+/// `GET /api/v1/jobs/{id}` response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JobDetail {
+    /// Job id.
+    pub job_id: String,
+    /// User id of who ran it.
+    pub actor: String,
+    /// The selector as given.
+    pub selector: String,
+    /// Command line.
+    pub command: String,
+    /// Shell.
+    pub shell: String,
+    /// Working directory.
+    pub cwd: Option<String>,
+    /// Seconds before the command is killed.
+    pub timeout_s: u32,
+    /// When it was created (Unix seconds).
+    pub created_at: i64,
+    /// One per node.
+    pub results: Vec<JobNodeDetail>,
+}
+
+/// `GET /api/v1/jobs/{id}/output` response: a selection from one node's
+/// output stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JobOutput {
+    /// Job id.
+    pub job_id: String,
+    /// The node.
+    pub node: NodeRef,
+    /// `stdout` or `stderr`.
+    pub stream: String,
+    /// The job's state on the node (`running` while it runs).
+    pub status: String,
+    /// The job has ended on the node: nothing more will be printed.
+    pub complete: bool,
+    /// Bytes printed on the stream (while running: kept so far).
+    pub bytes_printed: u64,
+    /// Bytes kept (at most 10 MB).
+    pub bytes_kept: u64,
+    /// Output beyond 10 MB was not kept.
+    pub truncated: bool,
+    /// Lines kept on the stream.
+    pub total_lines: u64,
+    /// `all`, `tail`, `lines`, `grep` or `offset`.
+    pub selection: String,
+    /// Number of the first line in `text` (line selections).
+    pub first_line: Option<u64>,
+    /// Number of the last line in `text` (line selections).
+    pub last_line: Option<u64>,
+    /// Matching lines (`grep`).
+    pub matches: Option<u64>,
+    /// Byte offset to continue from with `offset=` (not for `grep`).
+    pub next_offset: Option<u64>,
+    /// The selected output as UTF-8 text (invalid bytes replaced). For
+    /// `grep`, one `<line number>:<line>` per matching line.
+    pub text: String,
+}
+
+/// One line of `GET /api/v1/jobs/{id}/output?follow=true`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum OutputEvent {
+    /// More output, as UTF-8 text (invalid bytes replaced).
+    Output {
+        /// The text.
+        data: String,
+    },
+    /// Sent during long silences; ignore it.
+    Keepalive,
+    /// The job ended on the node and all kept output was sent. The last line.
+    End(JobNodeStatus),
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@
 
 mod api;
 mod error;
+mod history;
 mod jobs;
 mod probes;
 mod telemetry;
@@ -158,6 +159,9 @@ pub fn router(state: WebState, config: &WebConfig) -> Result<(Router, Upkeep), B
         .route("/nodes/pending", get(api::pending_nodes))
         .route("/nodes/{id}", get(jobs::node_info))
         .route("/exec", post(jobs::exec))
+        .route("/jobs", get(history::list_jobs))
+        .route("/jobs/{id}", get(history::job_detail))
+        .route("/jobs/{id}/output", get(history::job_output))
         .route("/jobs/{id}/cancel", post(jobs::cancel_job))
         .route("/enroll-tokens", post(api::create_enroll_token))
         .route("/nodes/{id}/approve", post(api::approve_node))

@@ -26,7 +26,10 @@ use std::{
 use clap::{Args, Subcommand};
 use spawn_api::{
     ApiError, ErrorCode,
-    job::{ExecEvent, ExecRequest, ExecResult, NodeInfo, NodeList},
+    job::{
+        ExecEvent, ExecRequest, ExecResult, JobDetail, JobList, JobOutput, NodeInfo, NodeList,
+        OutputEvent,
+    },
     node::{
         ApproveNode, CreateEnrollToken, DenyNode, EnrollTokenCreated, Node, NodeDetails,
         NodeStatusChanged, PendingNodes, WhoAmI,
@@ -116,6 +119,64 @@ pub enum ClientCommand {
     /// Nodes.
     #[command(subcommand)]
     Node(NodeCommand),
+    /// Past and running jobs, and their full output.
+    #[command(subcommand)]
+    Job(JobCommand),
+}
+
+/// Job commands (need the job:read scope).
+#[derive(Debug, Subcommand)]
+pub enum JobCommand {
+    /// List jobs, newest first.
+    Ls {
+        /// Only jobs on this machine (id, alias or name).
+        #[arg(long)]
+        node: Option<String>,
+        /// Only jobs in this state: running, ok, failed, timeout, cancelled, offline or lost.
+        #[arg(long)]
+        status: Option<String>,
+        /// How many (1-500).
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        /// Older than this job (the `more:` line of the previous page).
+        #[arg(long)]
+        before: Option<String>,
+    },
+    /// Show one job: command, result and the last lines of its output.
+    Show {
+        /// Job id (`j_…`).
+        job: String,
+    },
+    /// Print a job's full output, or part of it.
+    ///
+    /// Examples:
+    ///   spawn job output j_5d1e                  everything kept (up to 10 MB)
+    ///   spawn job output j_5d1e --tail 100       the last 100 lines
+    ///   spawn job output j_5d1e --grep error     numbered lines containing "error"
+    ///   spawn job output j_5d1e --follow         live, until the job ends
+    #[command(verbatim_doc_comment)]
+    Output {
+        /// Job id (`j_…`).
+        job: String,
+        /// The machine, if the job ran on several.
+        #[arg(long)]
+        node: Option<String>,
+        /// Read stderr instead of stdout.
+        #[arg(long)]
+        stderr: bool,
+        /// Only the last N lines.
+        #[arg(long, conflicts_with_all = ["lines", "grep"])]
+        tail: Option<u64>,
+        /// Only these lines: A-B, A- or A (from 1).
+        #[arg(long, conflicts_with_all = ["grep", "follow"])]
+        lines: Option<String>,
+        /// Only lines containing this text (any case), as `<line>:<text>`.
+        #[arg(long, conflicts_with = "follow")]
+        grep: Option<String>,
+        /// Keep printing until the job ends (with --json: wait, then print the document).
+        #[arg(long)]
+        follow: bool,
+    },
 }
 
 /// Node commands.
@@ -344,8 +405,137 @@ pub fn execute(args: &ClientArgs, command: ClientCommand, json: bool) -> ExitCod
                 }
             }
         }
+        ClientCommand::Job(JobCommand::Output {
+            job,
+            node,
+            stderr,
+            tail,
+            lines,
+            grep,
+            follow,
+        }) => {
+            let read = OutputRead {
+                job,
+                node,
+                stderr,
+                tail,
+                lines,
+                grep,
+            };
+            match job_output(args, &read, follow, json) {
+                Ok(code) => code,
+                Err(err) => {
+                    report(&err, json);
+                    err.code().exit_code().into()
+                }
+            }
+        }
         other => finish(run(args, other), json),
     }
+}
+
+/// What `spawn job output` reads.
+struct OutputRead {
+    job: String,
+    node: Option<String>,
+    stderr: bool,
+    tail: Option<u64>,
+    lines: Option<String>,
+    grep: Option<String>,
+}
+
+impl OutputRead {
+    fn path(&self, follow: bool) -> Result<String, ApiError> {
+        let mut query = Vec::new();
+        if let Some(node) = &self.node {
+            query.push(format!("node={}", encode(node)));
+        }
+        if self.stderr {
+            query.push("stream=stderr".to_owned());
+        }
+        if let Some(n) = self.tail {
+            query.push(format!("tail={n}"));
+        }
+        if let Some(lines) = &self.lines {
+            query.push(format!("lines={}", encode(lines)));
+        }
+        if let Some(text) = &self.grep {
+            query.push(format!("grep={}", encode(text)));
+        }
+        if follow {
+            query.push("follow=true".to_owned());
+        }
+        let mut path = format!("/jobs/{}/output", job_segment(&self.job)?);
+        if !query.is_empty() {
+            path.push('?');
+            path.push_str(&query.join("&"));
+        }
+        Ok(path)
+    }
+}
+
+/// Prints a selection: the text itself on stdout, notes on stderr.
+fn print_output(output: &JobOutput, json: bool) {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(output).unwrap_or_else(|_| "{}".to_owned())
+        );
+        return;
+    }
+    print!("{}", output.text);
+    let _ = std::io::stdout().flush();
+    for note in output::output_notes(output) {
+        eprintln!("spawn: {note}");
+    }
+}
+
+/// `spawn job output`: one selection, or a live follow to the job's end.
+fn job_output(
+    args: &ClientArgs,
+    read: &OutputRead,
+    follow: bool,
+    json: bool,
+) -> Result<ExitCode, ApiError> {
+    let api = Settings::resolve(args)?.connect()?;
+    if !follow {
+        let output: JobOutput = api.get(&read.path(false)?)?;
+        print_output(&output, json);
+        return Ok(ExitCode::SUCCESS);
+    }
+    // Jobs run for at most a day.
+    let lines = api.get_lines(&read.path(true)?, Duration::from_secs(25 * 3600))?;
+    let lost = |why: &str| {
+        ApiError::new(
+            ErrorCode::Unavailable,
+            format!("the output stream ended {why}"),
+        )
+    };
+    for line in lines.lines() {
+        let line = line.map_err(|err| lost(&format!("early: {err}")))?;
+        let Ok(event) = serde_json::from_str::<OutputEvent>(&line) else {
+            continue;
+        };
+        match event {
+            OutputEvent::Output { data } => {
+                if !json {
+                    print!("{data}");
+                    let _ = std::io::stdout().flush();
+                }
+            }
+            OutputEvent::Keepalive => {}
+            OutputEvent::End(run) => {
+                if json {
+                    let output: JobOutput = api.get(&read.path(false)?)?;
+                    print_output(&output, true);
+                } else {
+                    eprintln!("{}", output::end_line(&run));
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+        }
+    }
+    Err(lost("before the job did"))
 }
 
 /// Streams a job: live output (unless `json`), then the result.
@@ -445,6 +635,32 @@ pub fn run(
             Ok(output::render(&info, output::node_info(&info)))
         }
         ClientCommand::Exec { .. } => Err(usage("exec streams; use spawn_cli::execute")),
+        ClientCommand::Job(JobCommand::Ls {
+            node,
+            status,
+            limit,
+            before,
+        }) => {
+            let mut query = vec![format!("limit={limit}")];
+            if let Some(node) = node {
+                query.push(format!("node={}", encode(node.trim())));
+            }
+            if let Some(status) = status {
+                query.push(format!("status={}", encode(status.trim())));
+            }
+            if let Some(before) = before {
+                query.push(format!("before={}", job_segment(&before)?));
+            }
+            let list: JobList = api.get(&format!("/jobs?{}", query.join("&")))?;
+            Ok(output::render(&list, output::job_list(&list)))
+        }
+        ClientCommand::Job(JobCommand::Show { job }) => {
+            let detail: JobDetail = api.get(&format!("/jobs/{}", job_segment(&job)?))?;
+            Ok(output::render(&detail, output::job_detail(&detail)))
+        }
+        ClientCommand::Job(JobCommand::Output { .. }) => {
+            Err(usage("job output streams; use spawn_cli::execute"))
+        }
         ClientCommand::Whoami => {
             let me: WhoAmI = api.get("/whoami")?;
             Ok(output::render(&me, output::whoami(&me)))
@@ -500,6 +716,20 @@ pub fn run(
             let text = format!("{} is now {}", changed.node_id, changed.status);
             Ok(output::render(&changed, text))
         }
+    }
+}
+
+/// Job ids are `j_` plus hex; anything else could alter the URL.
+fn job_segment(job_id: &str) -> Result<&str, ApiError> {
+    let job_id = job_id.trim();
+    if !job_id.is_empty()
+        && job_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        Ok(job_id)
+    } else {
+        Err(usage("invalid job id"))
     }
 }
 

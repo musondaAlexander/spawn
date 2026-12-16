@@ -1,6 +1,7 @@
 //! A job's output on the control machine: kept on disk up to
 //! [`MAX_KEPT_BYTES`](crate::MAX_KEPT_BYTES) per stream, with the last bytes
-//! in memory for the result's tail.
+//! in memory for the result's tail. Each chunk is flushed as it arrives, so
+//! someone following the job reads it at once.
 
 use std::{
     collections::VecDeque,
@@ -70,7 +71,11 @@ impl StreamOutput {
             }
         }
         if let Some(file) = &mut self.file {
-            if let Err(err) = file.write_all(&bytes[..take]).await {
+            let written = match file.write_all(&bytes[..take]).await {
+                Ok(()) => file.flush().await,
+                Err(err) => Err(err),
+            };
+            if let Err(err) = written {
                 tracing::warn!(%err, file = %self.path.display(), "cannot keep job output");
                 self.failed = true;
                 return;
@@ -107,7 +112,7 @@ impl StreamOutput {
 }
 
 /// The last `count` lines of `text`.
-fn last_lines(text: &str, count: usize) -> String {
+pub(crate) fn last_lines(text: &str, count: usize) -> String {
     let trimmed = text.trim_end_matches(['\r', '\n']);
     let mut start = trimmed.len();
     for _ in 0..count {

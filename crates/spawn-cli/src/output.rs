@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use spawn_api::{
-    job::{NodeInfo, NodeList, NodeResult},
+    job::{JobDetail, JobList, JobNodeStatus, JobOutput, NodeInfo, NodeList, NodeResult},
     node::{EnrollTokenCreated, Node, PendingNodes, WhoAmI},
 };
 use spawn_core::time::format_utc;
@@ -196,4 +196,182 @@ pub(crate) fn result_line(result: &NodeResult) -> String {
         "spawn: {} on {}{detail}{truncated}",
         result.status, result.node
     )
+}
+
+/// A byte count for people: `512 B`, `1.2 KB`, `3.4 MB`.
+pub(crate) fn size(bytes: u64) -> String {
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "display only; output sizes are far below 2^52"
+    )]
+    let value = bytes as f64;
+    if bytes < 1000 {
+        format!("{bytes} B")
+    } else if bytes < 1_000_000 {
+        format!("{:.1} KB", value / 1e3)
+    } else {
+        format!("{:.1} MB", value / 1e6)
+    }
+}
+
+/// `ok (exit 0, 1.2 s)`, `running`, `failed (exit 3)`.
+fn outcome(status: &str, exit_code: Option<i32>, duration_ms: Option<u64>) -> String {
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "display only; durations are far below 2^52 ms"
+    )]
+    let seconds = duration_ms.map(|ms| ms as f64 / 1000.0);
+    match (exit_code, seconds) {
+        (Some(code), Some(s)) => format!("{status} (exit {code}, {s:.1} s)"),
+        (Some(code), None) => format!("{status} (exit {code})"),
+        _ => status.to_owned(),
+    }
+}
+
+/// A command on one line, shortened to `width` characters.
+fn one_line(command: &str, width: usize) -> String {
+    let flat: String = command
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if flat.chars().count() > width {
+        let short: String = flat.chars().take(width.saturating_sub(1)).collect();
+        format!("{short}…")
+    } else {
+        flat
+    }
+}
+
+pub(crate) fn job_list(list: &JobList) -> String {
+    if list.jobs.is_empty() {
+        return "no jobs yet".to_owned();
+    }
+    let rows: Vec<(String, String, String, String, String)> = list
+        .jobs
+        .iter()
+        .flat_map(|job| {
+            job.results.iter().map(move |run: &JobNodeStatus| {
+                (
+                    job.job_id.clone(),
+                    format_utc(job.created_at),
+                    run.node.clone(),
+                    outcome(&run.status, run.exit_code, None),
+                    one_line(&job.command, 60),
+                )
+            })
+        })
+        .collect();
+    let width = |pick: fn(&(String, String, String, String, String)) -> &String, min: usize| {
+        rows.iter().map(|row| pick(row).chars().count()).max().unwrap_or(min).max(min)
+    };
+    let (w_job, w_node, w_status) = (
+        width(|row| &row.0, 3),
+        width(|row| &row.2, 7),
+        width(|row| &row.3, 6),
+    );
+    let mut out = format!(
+        "{:<w_job$}  {:<20}  {:<w_node$}  {:<w_status$}  COMMAND\n",
+        "JOB", "STARTED (UTC)", "MACHINE", "STATUS"
+    );
+    for (job, started, node, status, command) in &rows {
+        out.push_str(&format!(
+            "{job:<w_job$}  {started:<20}  {node:<w_node$}  {status:<w_status$}  {command}\n"
+        ));
+    }
+    if let Some(before) = &list.next_before {
+        out.push_str(&format!("(more: spawn job ls --before {before})\n"));
+    }
+    out.trim_end().to_owned()
+}
+
+pub(crate) fn job_detail(job: &JobDetail) -> String {
+    let mut out = String::new();
+    for run in &job.results {
+        let result = &run.result;
+        out.push_str(&format!(
+            "{} on {} ({})\n  command   {}\n  shell     {}, timeout {} s{}\n  \
+             run by    {} at {}\n  result    {}\n  output    {} stdout, {} stderr{}\n",
+            job.job_id,
+            result.node,
+            result.display_name,
+            one_line(&job.command, 200),
+            job.shell,
+            job.timeout_s,
+            job.cwd
+                .as_deref()
+                .map_or_else(String::new, |cwd| format!(", in {cwd}")),
+            job.actor,
+            format_utc(job.created_at),
+            if result.status == "running" {
+                format!("running since {}", format_utc(run.started_at))
+            } else {
+                outcome(&result.status, result.exit_code, result.duration_ms)
+            },
+            size(run.stdout_bytes),
+            size(run.stderr_bytes),
+            if result.truncated {
+                "; output over 10 MB was not kept"
+            } else {
+                ""
+            },
+        ));
+        for (name, tail) in [("stdout", &result.stdout_tail), ("stderr", &result.stderr_tail)] {
+            if !tail.is_empty() {
+                out.push_str(&format!("\nlast lines of {name}:\n{tail}\n"));
+            }
+        }
+    }
+    out.push_str(&format!(
+        "\nAll of it: spawn job output {} [--stderr] [--tail N | --grep TEXT]",
+        job.job_id
+    ));
+    out
+}
+
+/// Notes about a selection, for stderr.
+pub(crate) fn output_notes(output: &JobOutput) -> Vec<String> {
+    let mut notes = Vec::new();
+    if output.matches == Some(0) {
+        notes.push(format!("no lines of {} match", output.stream));
+    }
+    if output.truncated {
+        notes.push("output over 10 MB was not kept".to_owned());
+    }
+    if !output.complete {
+        notes.push(format!(
+            "{} is still running on {}: add --follow to read to the end",
+            output.job_id, output.node.alias
+        ));
+    }
+    notes
+}
+
+/// The closing line after following a job.
+pub(crate) fn end_line(run: &JobNodeStatus) -> String {
+    format!(
+        "spawn: {} on {}{}",
+        outcome(&run.status, run.exit_code, run.duration_ms),
+        run.node,
+        if run.truncated {
+            "; output over 10 MB was not kept"
+        } else {
+            ""
+        }
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_and_commands_read_well() {
+        assert_eq!(size(512), "512 B");
+        assert_eq!(size(1_234), "1.2 KB");
+        assert_eq!(size(10_485_760), "10.5 MB");
+        assert_eq!(one_line("a\nb\tc", 60), "a b c");
+        assert_eq!(one_line("abcdef", 4), "abc…");
+        assert_eq!(outcome("ok", Some(0), Some(1_200)), "ok (exit 0, 1.2 s)");
+        assert_eq!(outcome("running", None, None), "running");
+    }
 }

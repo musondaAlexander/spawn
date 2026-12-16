@@ -14,6 +14,10 @@
 //! - S4: listing nodes needs `node:read`; running and cancelling commands
 //!   need `node:exec`, which is in admins' and technicians' defaults but
 //!   never viewers'. A forbidden exec creates no job and no audit row.
+//! - MVP backbone: job history, one job and its output need `job:read`,
+//!   which is in admins' and technicians' defaults but never viewers'
+//!   (commands and output can contain passwords). A forbidden read writes
+//!   no audit row, and authorisation is checked before the job is looked up.
 
 #![allow(
     clippy::unwrap_used,
@@ -100,9 +104,14 @@ impl Api {
             Arc::new(Sessions::default()),
             dir.path().to_path_buf(),
         );
+        // G7 checks authorisation, not rate limits: the route table sends
+        // more requests from one address than the default burst (50).
         let (app, _upkeep) = router(
             WebState::new(metrics_handle(), Vec::new(), registry.clone()).with_scheduler(scheduler),
-            &WebConfig::default(),
+            &WebConfig {
+                api_replenish: Duration::from_millis(1),
+                api_burst: 10_000,
+            },
         )
         .unwrap();
 
@@ -127,6 +136,7 @@ impl Api {
             Scope::NodeApprove,
             Scope::NodeRevoke,
             Scope::NodeExec,
+            Scope::JobRead,
         ];
         let callers = vec![
             Caller {
@@ -137,7 +147,12 @@ impl Api {
             Caller {
                 name: "technician (default scopes)",
                 token: issue("technician", Role::Technician, None, None).await.1,
-                scopes: &[Scope::NodeRead, Scope::NodeEnroll, Scope::NodeExec],
+                scopes: &[
+                    Scope::NodeRead,
+                    Scope::NodeEnroll,
+                    Scope::NodeExec,
+                    Scope::JobRead,
+                ],
             },
             Caller {
                 name: "technician (node:exec only)",
@@ -154,7 +169,12 @@ impl Api {
             Caller {
                 name: "admin (default scopes)",
                 token: issue("admin", Role::Admin, None, None).await.1,
-                scopes: &[Scope::NodeRead, Scope::NodeEnroll, Scope::NodeExec],
+                scopes: &[
+                    Scope::NodeRead,
+                    Scope::NodeEnroll,
+                    Scope::NodeExec,
+                    Scope::JobRead,
+                ],
             },
             Caller {
                 name: "admin (all scopes)",
@@ -165,6 +185,7 @@ impl Api {
                     Scope::NodeApprove,
                     Scope::NodeRevoke,
                     Scope::NodeExec,
+                    Scope::JobRead,
                 ],
             },
         ];
@@ -289,7 +310,7 @@ impl Api {
     }
 }
 
-/// Every route of the API (S3, S4) with a valid body and the scopes it
+/// Every route of the API (S3, S4, MVP backbone) with a valid body and the scopes it
 /// needs. A new route must be added here (and to the router) in the same
 /// change.
 fn routes(node: &str) -> Vec<(Method, String, Value, &'static [Scope])> {
@@ -359,6 +380,24 @@ fn routes(node: &str) -> Vec<(Method, String, Value, &'static [Scope])> {
             Value::Null,
             &[Scope::NodeExec],
         ),
+        (
+            Method::GET,
+            "/api/v1/jobs".into(),
+            Value::Null,
+            &[Scope::JobRead],
+        ),
+        (
+            Method::GET,
+            "/api/v1/jobs/j_g7none".into(),
+            Value::Null,
+            &[Scope::JobRead],
+        ),
+        (
+            Method::GET,
+            format!("/api/v1/jobs/j_g7none/output?node={node}"),
+            Value::Null,
+            &[Scope::JobRead],
+        ),
     ]
 }
 
@@ -371,6 +410,11 @@ fn allowed_outcome(method: &Method, uri: &str) -> Option<(StatusCode, &'static s
         ("POST", "/api/v1/exec") => Some((StatusCode::CONFLICT, "conflict")),
         // No such running job.
         ("POST", "/api/v1/jobs/j_g7none/cancel") => Some((StatusCode::NOT_FOUND, "not_found")),
+        // No such job: only a caller allowed to read jobs learns that.
+        ("GET", "/api/v1/jobs/j_g7none") => Some((StatusCode::NOT_FOUND, "not_found")),
+        ("GET", uri) if uri.starts_with("/api/v1/jobs/j_g7none/output?") => {
+            Some((StatusCode::NOT_FOUND, "not_found"))
+        }
         _ => None,
     }
 }

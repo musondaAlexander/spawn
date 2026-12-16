@@ -117,16 +117,20 @@ pub enum Scope {
     /// Run commands on active nodes (S4). Until the policy engine (S9/S10)
     /// any command is allowed, as SYSTEM/root, and every run is audited.
     NodeExec,
+    /// Read job history and the full output of jobs (MVP backbone). Commands
+    /// and output can contain passwords, so viewers never hold it.
+    JobRead,
 }
 
 impl Scope {
     /// Every scope.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::NodeRead,
         Self::NodeEnroll,
         Self::NodeApprove,
         Self::NodeRevoke,
         Self::NodeExec,
+        Self::JobRead,
     ];
 
     /// The contract name, e.g. `node:read`.
@@ -138,6 +142,7 @@ impl Scope {
             Self::NodeApprove => "node:approve",
             Self::NodeRevoke => "node:revoke",
             Self::NodeExec => "node:exec",
+            Self::JobRead => "job:read",
         }
     }
 
@@ -172,7 +177,7 @@ pub enum Role {
     /// Everything, including the human-only scopes on request.
     Admin,
     /// Day-to-day work (and Claude Code's credential): read nodes, create
-    /// generic enrolment tokens, run commands.
+    /// generic enrolment tokens, run commands and read their output.
     Technician,
     /// Read only.
     Viewer,
@@ -197,9 +202,10 @@ impl Role {
     pub const fn allows(self, scope: Scope) -> bool {
         match self {
             Self::Admin => true,
-            Self::Technician => {
-                matches!(scope, Scope::NodeRead | Scope::NodeEnroll | Scope::NodeExec)
-            }
+            Self::Technician => matches!(
+                scope,
+                Scope::NodeRead | Scope::NodeEnroll | Scope::NodeExec | Scope::JobRead
+            ),
             Self::Viewer => matches!(scope, Scope::NodeRead),
         }
     }
@@ -253,13 +259,14 @@ mod tests {
     #[test]
     fn default_scopes_never_include_human_only_ones() {
         assert_eq!(Role::Viewer.default_scopes(), [Scope::NodeRead]);
-        assert_eq!(
-            Role::Technician.default_scopes(),
-            [Scope::NodeRead, Scope::NodeEnroll, Scope::NodeExec]
-        );
-        assert_eq!(
-            Role::Admin.default_scopes(),
-            [Scope::NodeRead, Scope::NodeEnroll, Scope::NodeExec]
-        );
+        let working = [
+            Scope::NodeRead,
+            Scope::NodeEnroll,
+            Scope::NodeExec,
+            Scope::JobRead,
+        ];
+        assert_eq!(Role::Technician.default_scopes(), working);
+        assert_eq!(Role::Admin.default_scopes(), working);
+        assert!(!Role::Viewer.allows(Scope::JobRead));
     }
 }

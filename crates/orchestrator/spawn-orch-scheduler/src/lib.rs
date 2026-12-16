@@ -9,11 +9,14 @@
 //! - **Resolution** goes through the registry, which never guesses.
 //! - **Output** is kept per job in `jobs/<job>/<node>.stdout|stderr` in the
 //!   data folder, at most [`MAX_KEPT_BYTES`] per stream, for 30 days;
-//!   results carry the last [`TAIL_LINES`] lines.
+//!   results carry the last [`TAIL_LINES`] lines, and `job:read` holders
+//!   read history and full output through [`history`].
 //! - **Timeouts** are enforced twice: by the agent, and here, with a grace
 //!   period, so a silent node cannot hold a job open.
 
+pub mod history;
 mod output;
+pub mod read;
 
 use std::{
     collections::HashMap,
@@ -29,9 +32,16 @@ use spawn_orch_registry::{
     Node, NodeFilter, NodeStatus, Principal, Registry, RegistryError, Scope,
 };
 use spawn_orch_relay::{ExecRequest, JobError, JobEvent, JobHandle, NodeId, Sessions};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::output::StreamOutput;
+pub use crate::{
+    history::{
+        FollowFrom, FollowUpdate, JobDetail, JobPage, JobQuery, JobRecord, NodeRun, OutputFollow,
+        OutputPage, RunTails,
+    },
+    read::OutputSelect,
+};
 
 /// Protocol types that appear in the scheduler's interface.
 pub use spawn_orch_relay::{HealthSummary, OutputStream, Shell};
@@ -91,6 +101,23 @@ impl JobStatus {
             Self::Offline => "offline",
             Self::Lost => "lost",
         }
+    }
+
+    /// Every state.
+    pub const ALL: [Self; 7] = [
+        Self::Running,
+        Self::Ok,
+        Self::Failed,
+        Self::Timeout,
+        Self::Cancelled,
+        Self::Offline,
+        Self::Lost,
+    ];
+
+    /// The state with this stored name.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|status| status.as_str() == name)
     }
 }
 
@@ -200,6 +227,21 @@ pub enum SchedulerError {
     /// No running job with this id.
     #[error("no such running job")]
     NoSuchJob,
+    /// No job with this id.
+    #[error("no such job")]
+    JobNotFound,
+    /// The job did not run on the machine named.
+    #[error("this job did not run on that machine")]
+    NotInJob,
+    /// The job ran on several machines and the request named none.
+    #[error("this job ran on several machines; name one")]
+    ChooseNode(Vec<String>),
+    /// The job printed output that is no longer (or was never) kept.
+    #[error("the output of this job is no longer kept")]
+    OutputGone,
+    /// Reading kept output failed.
+    #[error("cannot read job output")]
+    Io(#[from] std::io::Error),
     /// Storage failed.
     #[error("storage error")]
     Store(#[source] sqlx::Error),
@@ -278,6 +320,14 @@ const fn shell_name(shell: Shell) -> &'static str {
     }
 }
 
+/// A job running now: how to cancel it, and a counter that goes up each
+/// time output is kept (followers wait on it; it closes when the job's
+/// result is stored).
+struct Running {
+    cancel: mpsc::Sender<()>,
+    progress: watch::Receiver<u64>,
+}
+
 struct Inner {
     db: Db,
     clock: Arc<dyn Clock>,
@@ -285,7 +335,7 @@ struct Inner {
     registry: Registry,
     sessions: Arc<Sessions>,
     data_dir: PathBuf,
-    running: Mutex<HashMap<String, mpsc::Sender<()>>>,
+    running: Mutex<HashMap<String, Running>>,
 }
 
 /// The scheduler service. Cheap to clone.
@@ -317,6 +367,16 @@ impl Scheduler {
                 running: Mutex::new(HashMap::new()),
             }),
         }
+    }
+
+    /// The progress counter of a running job.
+    fn progress(&self, job_id: &str) -> Option<watch::Receiver<u64>> {
+        self.inner
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(job_id)
+            .map(|running| running.progress.clone())
     }
 
     fn publish(&self, kind: &'static str, subject: &str, actor: &str) {
@@ -484,11 +544,18 @@ impl Scheduler {
 
         let (updates_tx, updates) = mpsc::channel(256);
         let (cancel_tx, cancel_rx) = mpsc::channel(1);
+        let (progress_tx, progress_rx) = watch::channel(0_u64);
         self.inner
             .running
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(job_id.clone(), cancel_tx);
+            .insert(
+                job_id.clone(),
+                Running {
+                    cancel: cancel_tx,
+                    progress: progress_rx,
+                },
+            );
 
         let request = ExecRequest {
             job_id: job_id.clone(),
@@ -507,13 +574,14 @@ impl Scheduler {
             let result = match started {
                 Ok(handle) => {
                     scheduler
-                        .follow(
+                        .run_job(
                             &task_job,
                             &task_node,
                             handle,
                             timeout_s,
                             cancel_rx,
                             &updates_tx,
+                            &progress_tx,
                         )
                         .await
                 }
@@ -527,6 +595,8 @@ impl Scheduler {
                 }
             };
             scheduler.finish(&result, &actor).await;
+            // Followers read the rest once the result is stored.
+            drop(progress_tx);
             let _ = updates_tx
                 .send(ExecUpdate::Finished(Box::new(result)))
                 .await;
@@ -539,7 +609,11 @@ impl Scheduler {
     }
 
     /// Follows a running job to its end, keeping and forwarding output.
-    async fn follow(
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one call site; the pieces of one job"
+    )]
+    async fn run_job(
         &self,
         job_id: &str,
         node: &Node,
@@ -547,6 +621,7 @@ impl Scheduler {
         timeout_s: u32,
         mut cancel: mpsc::Receiver<()>,
         updates: &mpsc::Sender<ExecUpdate>,
+        progress: &watch::Sender<u64>,
     ) -> JobResult {
         let dir = self.inner.data_dir.join("jobs").join(job_id);
         let mut stdout = StreamOutput::new(dir.join(format!("{}.stdout", node.node_id)));
@@ -563,6 +638,7 @@ impl Scheduler {
                             OutputStream::Stdout => stdout.write(&bytes).await,
                             OutputStream::Stderr => stderr.write(&bytes).await,
                         }
+                        progress.send_modify(|count| *count += 1);
                         // A caller that went away does not stop the job.
                         if forward && updates.send(ExecUpdate::Output { stream, bytes }).await.is_err() {
                             forward = false;
@@ -605,13 +681,10 @@ impl Scheduler {
         }
     }
 
-    /// Stores the result and announces it.
+    /// Stores the result and announces it. The job stays in the running
+    /// list until its result is stored, so a follower never sees it gone
+    /// while the stored status still says running.
     async fn finish(&self, result: &JobResult, actor: &str) {
-        self.inner
-            .running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&result.job_id);
         let stored = sqlx::query(
             "UPDATE job_results SET status = ?, exit_code = ?, duration_ms = ?, finished_at = ?, \
              stdout_bytes = ?, stderr_bytes = ?, truncated = ?, stdout_ref = ?, stderr_ref = ? \
@@ -637,6 +710,11 @@ impl Scheduler {
         if let Err(err) = stored {
             tracing::error!(job = %result.job_id, %err, "cannot store the job result");
         }
+        self.inner
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&result.job_id);
         self.publish("job.finished", &result.job_id, actor);
         tracing::info!(
             job = %result.job_id,
@@ -661,7 +739,7 @@ impl Scheduler {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(job_id)
-            .cloned()
+            .map(|running| running.cancel.clone())
             .ok_or(SchedulerError::NoSuchJob)?;
         let _ = sender.try_send(());
         tracing::info!(job = %job_id, user = %by.user_id(), "job cancel requested");

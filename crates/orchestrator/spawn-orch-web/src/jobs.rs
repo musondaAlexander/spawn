@@ -52,7 +52,26 @@ impl From<SchedulerError> for WebError {
             ),
             SchedulerError::Offline => (ErrorCode::NodeOffline, "the node is offline".to_owned()),
             SchedulerError::NoSuchJob => (ErrorCode::NotFound, "no such running job".to_owned()),
-            SchedulerError::Store(_) | SchedulerError::Audit(_) => {
+            SchedulerError::JobNotFound => (ErrorCode::NotFound, "no such job".to_owned()),
+            SchedulerError::NotInJob => (
+                ErrorCode::NotFound,
+                "this job did not run on that machine".to_owned(),
+            ),
+            SchedulerError::OutputGone => (
+                ErrorCode::NotFound,
+                "the output of this job is no longer kept (it is deleted after 30 days)"
+                    .to_owned(),
+            ),
+            SchedulerError::ChooseNode(nodes) => {
+                return Self(
+                    ApiError::new(
+                        ErrorCode::ValidationFailed,
+                        "this job ran on several machines; choose one with node=",
+                    )
+                    .with_details(serde_json::json!({ "nodes": nodes })),
+                );
+            }
+            SchedulerError::Store(_) | SchedulerError::Audit(_) | SchedulerError::Io(_) => {
                 tracing::error!(%err, "scheduler operation failed");
                 return Self::internal();
             }
@@ -61,7 +80,7 @@ impl From<SchedulerError> for WebError {
     }
 }
 
-fn scheduler(state: &WebState) -> Result<&Scheduler, WebError> {
+pub(crate) fn scheduler(state: &WebState) -> Result<&Scheduler, WebError> {
     state.scheduler.as_ref().ok_or_else(|| {
         WebError(ApiError::new(
             ErrorCode::Unavailable,
@@ -198,10 +217,10 @@ fn shell(name: Option<&str>) -> Result<Shell, WebError> {
 /// Turns output bytes into text without splitting a UTF-8 character
 /// across two chunks.
 #[derive(Default)]
-struct Utf8Carry(Vec<u8>);
+pub(crate) struct Utf8Carry(Vec<u8>);
 
 impl Utf8Carry {
-    fn push(&mut self, bytes: &[u8]) -> String {
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> String {
         self.0.extend_from_slice(bytes);
         let (text, rest) = match std::str::from_utf8(&self.0) {
             Ok(text) => (text.to_owned(), Vec::new()),
@@ -254,7 +273,7 @@ fn line(event: &ExecEvent) -> Bytes {
 }
 
 /// The response body: lines from the job task.
-struct Lines(mpsc::Receiver<Bytes>);
+pub(crate) struct Lines(pub(crate) mpsc::Receiver<Bytes>);
 
 impl futures_core::Stream for Lines {
     type Item = Result<Bytes, Infallible>;

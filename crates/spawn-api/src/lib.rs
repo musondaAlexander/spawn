@@ -84,5 +84,18 @@ pub fn json_schemas() -> Vec<(&'static str, schemars::Schema)> {
             "job-cancelled.schema.json",
             schemars::schema_for!(job::JobCancelled),
         ),
+        ("job-list.schema.json", schemars::schema_for!(job::JobList)),
+        (
+            "job-detail.schema.json",
+            schemars::schema_for!(job::JobDetail),
+        ),
+        (
+            "job-output.schema.json",
+            schemars::schema_for!(job::JobOutput),
+        ),
+        (
+            "job-output-event.schema.json",
+            schemars::schema_for!(job::OutputEvent),
+        ),
     ]
 }

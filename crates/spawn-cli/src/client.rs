@@ -98,6 +98,33 @@ impl Api {
         }
     }
 
+    /// `GET path` whose answer is a stream of lines (e.g. following a
+    /// job's output); waits up to `timeout` in total.
+    ///
+    /// # Errors
+    /// As [`Api::post_lines`].
+    pub fn get_lines(
+        &self,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<std::io::BufReader<Response>, ApiError> {
+        let url = format!("{}/api/v1{path}", self.base);
+        let response = self
+            .client
+            .get(&url)
+            .bearer_auth(&self.token)
+            .timeout(timeout)
+            .send()
+            .map_err(|err| unreachable_error(&self.base, &err))?;
+        if response.status().is_success() {
+            Ok(std::io::BufReader::new(response))
+        } else {
+            Err(decode::<serde_json::Value>(response)
+                .err()
+                .unwrap_or_else(|| local(ErrorCode::Internal, "unexpected answer".into())))
+        }
+    }
+
     fn send<B: Serialize, T: DeserializeOwned>(
         &self,
         method: Method,
