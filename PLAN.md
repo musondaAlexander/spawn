@@ -191,9 +191,9 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 
 ---
 
-## Session status (2026-12-14)
+## Session status (2026-12-21)
 
-- **Current sprint:** the iroh transport sprint is **complete** (see "iroh sprint progress", its Definition of Done and the approved update pass at the end). The real cross-network test passed with a GitHub Codespace as the node. CI's `cli_exec` failure on Windows was a real database setup race, now fixed. The user's PC has a clean install of the fixed build with one node (CODESPACE), which goes offline when the Codespace is deleted. Next: the user chose an MVP first (2026-12-14): Claude runs commands on a connected machine and reads the full output, with a local dashboard. The sprint "MVP backbone" (end of this file) is approved and in progress; S6 fan-out comes after.
+- **Current sprint:** the iroh transport sprint is **complete** (see "iroh sprint progress", its Definition of Done and the approved update pass at the end). The real cross-network test passed with a GitHub Codespace as the node. CI's `cli_exec` failure on Windows was a real database setup race, now fixed. The user's PC has a clean install of the fixed build with one node (CODESPACE), which goes offline when the Codespace is deleted. Next: the user chose an MVP first (2026-12-14): Claude runs commands on a connected machine and reads the full output, with a local dashboard. The sprint "MVP backbone" (end of this file) is approved and in progress; S6 fan-out comes after. On 2026-12-21 the local dashboard was built, with connecting by code (TM.1, TM.3 and TM.4 done; TM.2 and TM.5 open): see "MVP backbone progress".
 - **Earlier (2026-12-10):** S4 (`spawn ls` / `info` / `exec`) complete; the self-installing setup (S5 core) shipped before it.
 - **S5 must account for:** graceful agent shutdown on SIGTERM (systemd), not only Ctrl-C. The installer must give the orchestrator data directory (database and key) an owner-only ACL on Windows. Linux release builds use musl (spec §12); the S2 check used a glibc build.
 - **Commits:** T0.1 `086d547` · D6 `0c52333` · T0.2 `acaf34c` · T0.3 `527e369` · T0.5 `af621d5` · T0.4 guards G1/G2 `337954f` (signed). T0.5 ran before T0.4 because the guard drafts were waiting on review.
@@ -377,4 +377,15 @@ Goal (the user, 2026-12-14): when a machine connects, Claude can reach it, send 
 - **Human-eyes:** the `job:read` scope; the dashboard's login link, sessions and anti-forgery code; the G7 additions; any migration (an index for job history).
 - **Size:** 5 tasks, about 2–3 weeks.
 
-### MVP backbone progress (2026-12-14)
+### MVP backbone progress (2026-12-21)
+- **TM.1** ✅ Job history and full output, as planned. The commit "Module Build" left six JSON schemas missing or out of date and unformatted files; both are fixed. **Waiting for the user:** that commit also changed guard G7 (rows for the job routes, higher rate limits inside the test) with no sign-off on record.
+- **TM.3 and TM.4** ✅ Local dashboard, reshaped by the user's request of 2026-12-21: support must be able to connect by asking the person for the code on their screen (DECISIONS.md, same date).
+  - **The support flow:** Add a computer (download the setup file) → the person runs it and it ends with a nine-digit code → support types the code on the Computers page → confirm the name → connected. In the real programs, about 3 seconds from the click to connected.
+  - **On the computer:** setup ends with the code; `spawn-agent code`, `spawn-agent status` and a Start-menu entry show it again. An agent waiting for approval asks every 2–4 s for 10 minutes, every 6–13 s up to an hour, then at its usual maximum.
+  - **Pages:** Computers (code field, waiting, list), a computer (status, health, run a command, recent commands, details, remove), Activity, a command (result, live output, copy, open as text, download, stop), Add a computer. They refresh by themselves, work by keyboard, on a phone-sized window and in dark mode, and never rely on colour alone.
+  - **Opening it:** `spawn dashboard [--no-open]`, the Start menu, or a double-click on the installed control setup. `dashboard_port` in `control.conf` (8444; 0 turns it off).
+  - **Not built from the plan:** search inside the output on the page (`spawn job output --grep` has it), and highlighted error lines (errors have their own panel instead).
+  - **Tests:** `spawn-orch-web/tests/dashboard.rs` (12: sign-in, other websites, permissions, escaping, downloads) and `spawn-orchestrator/tests/dashboard.rs` (the whole flow with a real agent). Checked by hand in Chrome.
+- **Fixed on the way:** PowerShell errors arrived as XML (CLIXML) on Windows build 26300, which ignores `-OutputFormat Text`; the agent now starts PowerShell with `-Command`, tested with awkward quoting and unchanged exit codes.
+- **For the user's review:** G7 needs a row for `POST /api/v1/dashboard-links`, and `tests/dashboard.rs` in `spawn-orch-web` is the draft of its other additions. Human-eyes paths touched: registry (`node_by_code`, `renew`), dashboard sign-in and forms, both installers, agent exec.
+- **Next:** TM.2 (a dropped `spawn exec` connection still stops its command), then TM.5.

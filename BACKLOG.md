@@ -28,4 +28,12 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 ## Ideas raised during the iroh sprint
 - Linux node setup without systemd (containers, GitHub Codespaces): finish the install and say how to run `spawn-agent service` in the foreground, instead of reporting "Setup did not finish".
 - `spawn-agent status` shows the current route (`Direct` / `Relayed`); today only the agent log does.
-- Tell a pending agent when it is approved, so it connects at once instead of within about a minute at its slowest retry.
+- Tell a pending agent when it is approved, so it connects at once. Less pressing since 2026-12-21: it asks every 2–4 s for the first 10 minutes.
+
+## Ideas raised with the dashboard (2026-12-21)
+- Seeing and controlling the screen of a connected computer. Spawn runs commands; it is not a remote desktop. Needs its own design (consent of the person, capture in the user's session, bandwidth).
+- A short dialogue on the client ("Support wants to connect. Allow?") for computers people use themselves.
+- Notice a computer that lost power sooner: it shows as connected for up to 60 s (the transport's idle timeout).
+- The installers still start PowerShell with `-EncodedCommand`, so a failing step can report its error as XML.
+- Search inside a command's output on its page.
+- A Start-menu shortcut that opens the dashboard without a console window flashing up.
