@@ -162,7 +162,7 @@ impl From<spawn_orch_audit::AuditError> for Failure {
 }
 
 /// Agent-reported text: 1–253 printable characters.
-fn agent_text(value: &str) -> Option<String> {
+pub(crate) fn agent_text(value: &str) -> Option<String> {
     let value = value.trim();
     (!value.is_empty() && value.len() <= 253 && !value.chars().any(char::is_control))
         .then(|| value.to_owned())

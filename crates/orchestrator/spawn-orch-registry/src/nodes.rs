@@ -11,7 +11,7 @@ use sqlx::SqliteConnection;
 
 use crate::{
     Registry,
-    error::{Refusal, RegistryError, invalid},
+    error::{Refusal, RegistryError},
     model::{NodeEvent, NodeStatus, Scope},
     tokens::Principal,
     validate,
@@ -262,7 +262,10 @@ fn node_from(row: NodeRow, tags: BTreeMap<String, String>) -> Result<Node, Regis
     })
 }
 
-async fn load(conn: &mut SqliteConnection, node_id: &str) -> Result<Node, RegistryError> {
+pub(crate) async fn load(
+    conn: &mut SqliteConnection,
+    node_id: &str,
+) -> Result<Node, RegistryError> {
     let row: NodeRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM nodes WHERE node_id = ?"
     )))
@@ -303,7 +306,7 @@ pub(crate) async fn load_all(conn: &mut SqliteConnection) -> Result<Vec<Node>, R
 }
 
 /// Checks that `event` is legal for the node's current state.
-async fn transition(
+pub(crate) async fn transition(
     conn: &mut SqliteConnection,
     node_id: &str,
     event: NodeEvent,
@@ -492,13 +495,7 @@ impl Registry {
     /// code (then neither is chosen).
     pub async fn node_by_code(&self, by: &Principal, code: &str) -> Result<Node, RegistryError> {
         by.require(Scope::NodeRead)?;
-        let digits: String = code
-            .chars()
-            .filter(|c| !c.is_whitespace() && *c != '-')
-            .collect();
-        if digits.len() != CONNECT_CODE_DIGITS || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(invalid("a connect code has 9 digits"));
-        }
+        let digits = crate::ask::code_digits(code)?;
         let mut conn = self.db.reader().acquire().await?;
         let matching: Vec<Node> = load_all(&mut conn)
             .await?

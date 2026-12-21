@@ -11,6 +11,7 @@
 //! - Every change writes its audit row in the same transaction and publishes
 //!   a domain event after commit.
 
+mod ask;
 mod enrol;
 mod error;
 mod model;
@@ -25,6 +26,7 @@ use std::sync::Arc;
 use spawn_orch_kernel::{Clock, DomainEvent, EventBus, Migrator, Timestamp, ids};
 use sqlx::SqliteConnection;
 
+pub use ask::Adoption;
 pub use enrol::{
     Enrolled, Enrolment, IssuedEnrollToken, MAX_INSTALLER_USES, NewEnrollToken, NewInstallerToken,
     Prefill,
