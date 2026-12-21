@@ -11,7 +11,10 @@
 //!    unless the node is already enrolled with the same control machine.
 //! 4. Registers and starts the agent service; the service enrols, deletes
 //!    the token file, and connects once an admin approves the node.
-//! 5. Waits briefly to report the outcome, and ends with the computer's
+//! 5. On Windows, installs the Spawn window that came with it (a node setup
+//!    file made by the window's program): in the Start menu as "Spawn", and
+//!    its icon near the clock for everyone who signs in.
+//! 6. Waits briefly to report the outcome, and ends with the computer's
 //!    connect code for the person to read out to support.
 
 use std::{
@@ -24,18 +27,27 @@ use spawn_core::{
     bundle::Bundle,
     conf::Conf,
     install::{self, Invoker, Progress, ServiceSpec, ServiceState},
+    ipc::{self as channel, Address},
     join::{self, JoinCode},
     paths,
 };
+use spawn_proto::{
+    ipc::{AgentToWindow, ClientKind, IPC_VER, LinkState, WindowToAgent},
+    read_frame, write_frame,
+};
 
-use crate::{config, host};
+use crate::{config, controls, host};
 
 #[cfg(windows)]
 const UNINSTALL_KEY: &str = "SpawnAgent";
 /// The public key fingerprint the agent writes next to its key.
 pub const FINGERPRINT_FILE: &str = "node.fingerprint";
-/// The Start menu entry that shows the connect code.
+/// The Start menu entry that shows the connect code in a terminal, where
+/// there is no Spawn window (setup files from before it).
 pub const CODE_SHORTCUT: &str = "Spawn - My connect code";
+/// The Spawn window's Start menu entry, and its icon's entry among the
+/// programs that start at sign-in.
+pub const WINDOW_NAME: &str = "Spawn";
 /// How long setup waits for the machine to enrol…
 const ENROL_WAIT: Duration = Duration::from_secs(40);
 /// …and for its code, once it has enrolled.
@@ -131,6 +143,11 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
     let _ = fs::remove_file(&code_file);
     progress.say(format!("  settings       {}", config_file.display()));
     progress.say(format!("  control        {}", code.fingerprint()));
+    // Running this control machine's setup file lets it in again, also if
+    // the person had ended its access.
+    controls::Store::beside(&key_file)
+        .set_home_off(false)
+        .map_err(|err| format!("writing the access settings: {err}"))?;
 
     install::install_service(&ServiceSpec {
         name: paths::AGENT_SERVICE.to_owned(),
@@ -161,14 +178,7 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
         paths::AGENT_SERVICE
     ));
 
-    if let Err(err) = install::add_start_menu_shortcut(
-        CODE_SHORTCUT,
-        &paths::agent_exe(),
-        "code --pause",
-        "Shows the code your support person needs to connect to this computer",
-    ) {
-        progress.say(format!("  warning        no Start menu shortcut ({err})"));
-    }
+    let window = install_window(&bundle, progress);
 
     progress.say("\nConnecting to your support team…");
     let started = Instant::now();
@@ -178,10 +188,7 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
         // The agent writes the code as soon as it starts, so once the
         // machine has enrolled there is little left to wait for.
         let limit = if id.is_some() { CODE_WAIT } else { ENROL_WAIT };
-        if (id.is_some() && code.is_some())
-            || started.elapsed() >= limit
-            || install::service_state(paths::AGENT_SERVICE) == ServiceState::Stopped
-        {
+        if (id.is_some() && code.is_some()) || started.elapsed() >= limit || refused() {
             break (id, code);
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -189,7 +196,7 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
     let outcome = match (&id, &already) {
         (Some(_), Some(_)) => Outcome::Updated,
         (Some(_), None) => Outcome::Ready,
-        (None, _) if install::service_state(paths::AGENT_SERVICE) == ServiceState::Stopped => {
+        (None, _) if refused() => {
             return Err(
                 "the control machine refused this setup file (expired, used up, or this \
                  machine was removed). Ask your support person for a new setup file."
@@ -203,8 +210,97 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
         id.as_deref().unwrap_or("(not enrolled yet)"),
         read_trimmed(&data.join(FINGERPRINT_FILE)).unwrap_or_else(|| "(not known yet)".into()),
     ));
-    progress.say(closing_message(outcome, code.as_deref()));
+    progress.say(closing_message(outcome, code.as_deref(), window));
     Ok(())
+}
+
+/// Installs the Spawn window if this setup file carries it; returns whether
+/// this computer has one. Without it, a Start menu entry shows the code in
+/// a terminal.
+fn install_window(bundle: &Bundle, progress: &mut Progress) -> bool {
+    let exe = paths::agent_window_exe();
+    let installed = match bundle.get(join::WINDOW_ENTRY) {
+        Some(window) if cfg!(windows) => match add_window(window, &exe) {
+            Ok(()) => {
+                progress.say(format!("  window         {}", exe.display()));
+                true
+            }
+            Err(err) => {
+                progress.say(format!("  warning        no Spawn window ({err})"));
+                false
+            }
+        },
+        // A setup file from before the window leaves an installed one alone.
+        _ => cfg!(windows) && exe.exists(),
+    };
+    if installed {
+        install::remove_start_menu_shortcut(CODE_SHORTCUT);
+    } else if let Err(err) = install::add_start_menu_shortcut(
+        CODE_SHORTCUT,
+        &paths::agent_exe(),
+        "code --pause",
+        "Shows the code your support person needs to connect to this computer",
+    ) {
+        progress.say(format!("  warning        no Start menu shortcut ({err})"));
+    }
+    installed
+}
+
+#[cfg(windows)]
+fn add_window(program: &[u8], exe: &Path) -> Result<(), String> {
+    let fail = |err: install::InstallError| err.to_string();
+    // A copy that is running keeps running until a newer one replaces it.
+    install::install_file(program, exe, true).map_err(fail)?;
+    install::add_autostart(WINDOW_NAME, exe, "--background").map_err(fail)?;
+    install::add_start_menu_shortcut(
+        WINDOW_NAME,
+        exe,
+        "",
+        "Shows your code, and who can connect to this computer",
+    )
+    .map_err(fail)
+}
+
+#[cfg(not(windows))]
+fn add_window(_program: &[u8], _exe: &Path) -> Result<(), String> {
+    Err("the Spawn window is for Windows".into())
+}
+
+/// Whether the control machine has refused this computer: the agent says
+/// so, or stopped because nobody else can connect either.
+fn refused() -> bool {
+    install::service_state(paths::AGENT_SERVICE) == ServiceState::Stopped
+        || home_link(&Address::installed()) == Some(LinkState::Removed)
+}
+
+/// The state of the link to the control machine that made the setup file,
+/// as the agent at `address` tells it.
+fn home_link(address: &Address) -> Option<LinkState> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let mut stream = channel::connect(address).await.ok()?;
+            let hello = WindowToAgent::Hello {
+                ipc_ver: IPC_VER,
+                kind: ClientKind::Console,
+            };
+            write_frame(&mut stream, &hello).await.ok()?;
+            match read_frame::<_, AgentToWindow>(&mut stream).await.ok()?? {
+                AgentToWindow::State(state) => state
+                    .controls
+                    .iter()
+                    .find(|control| control.home)
+                    .map(|control| control.link),
+                _ => None,
+            }
+        })
+        .await
+        .ok()
+        .flatten()
+    })
 }
 
 /// How setup went, for the person at the computer.
@@ -220,7 +316,7 @@ enum Outcome {
 
 /// The last thing setup says: the code, big and alone, and what to do with
 /// it. No technical words: whoever ran the setup file reads this.
-fn closing_message(outcome: Outcome, code: Option<&str>) -> String {
+fn closing_message(outcome: Outcome, code: Option<&str>, window: bool) -> String {
     let before = match outcome {
         Outcome::Ready => "This computer is ready.",
         Outcome::Updated => "This computer was already set up, and is now up to date.",
@@ -233,7 +329,7 @@ fn closing_message(outcome: Outcome, code: Option<&str>) -> String {
     let Some(code) = code else {
         return format!(
             "\n{before}\n\nYour code is not ready yet. In a minute, {}.",
-            see_code_again()
+            see_code_again(window)
         );
     };
     let after = match outcome {
@@ -253,12 +349,14 @@ fn closing_message(outcome: Outcome, code: Option<&str>) -> String {
     format!(
         "\n{before}\n\n{}\n\n{after}\n\nTo see the code again, {}.",
         code_box(code),
-        see_code_again()
+        see_code_again(window)
     )
 }
 
-fn see_code_again() -> String {
-    if cfg!(windows) {
+fn see_code_again(window: bool) -> String {
+    if window {
+        format!("open {WINDOW_NAME} from the Start menu")
+    } else if cfg!(windows) {
         format!("open \"{CODE_SHORTCUT}\" in the Start menu")
     } else {
         "run `spawn-agent code`".to_owned()
@@ -349,6 +447,13 @@ pub fn uninstall(_invoker: &Invoker, progress: &mut Progress, purge: bool) -> Re
     #[cfg(windows)]
     install::unregister_uninstall(UNINSTALL_KEY);
     install::remove_start_menu_shortcut(CODE_SHORTCUT);
+    install::remove_start_menu_shortcut(WINDOW_NAME);
+    #[cfg(windows)]
+    {
+        install::remove_autostart(WINDOW_NAME);
+        // Running copies would keep the program folder from being deleted.
+        install::end_program(&paths::agent_window_exe());
+    }
     let _ = fs::remove_file(paths::connect_code_file());
     let data = paths::agent_data_dir();
     if purge {
@@ -419,17 +524,30 @@ mod tests {
     #[test]
     fn setup_ends_with_the_code_in_every_outcome() {
         for outcome in [Outcome::Ready, Outcome::Updated, Outcome::NotReached] {
-            let text = closing_message(outcome, Some(CODE));
+            let text = closing_message(outcome, Some(CODE), false);
             assert!(text.contains(CODE), "{outcome:?}");
             assert!(text.contains("support person"), "{outcome:?}");
             for word in ["node", "enrol", "fingerprint", "control machine", "approve"] {
                 assert!(!text.contains(word), "{outcome:?} says {word:?}:\n{text}");
             }
         }
-        assert!(closing_message(Outcome::NotReached, Some(CODE)).contains("internet"));
-        assert!(closing_message(Outcome::Updated, Some(CODE)).contains("already set up"));
-        let waiting = closing_message(Outcome::Ready, None);
-        assert!(waiting.contains("not ready yet") && waiting.contains(&see_code_again()));
+        assert!(closing_message(Outcome::NotReached, Some(CODE), false).contains("internet"));
+        assert!(closing_message(Outcome::Updated, Some(CODE), false).contains("already set up"));
+        let waiting = closing_message(Outcome::Ready, None, false);
+        assert!(waiting.contains("not ready yet") && waiting.contains(&see_code_again(false)));
+        // With the window, that is where the code is.
+        let windowed = closing_message(Outcome::Ready, Some(CODE), true);
+        assert!(
+            windowed.contains("open Spawn from the Start menu"),
+            "{windowed}"
+        );
+        assert!(!windowed.contains(CODE_SHORTCUT));
+    }
+
+    #[test]
+    fn setup_reads_the_link_from_the_agent() {
+        // Nothing listens there.
+        assert_eq!(home_link(&Address::custom("spawn-setup-test-nobody")), None);
     }
 
     #[test]
