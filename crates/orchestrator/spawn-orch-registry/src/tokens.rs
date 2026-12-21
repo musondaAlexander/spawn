@@ -19,9 +19,11 @@ const USER_CREATE: Action = Action::new("user.create");
 const API_TOKEN_ISSUE: Action = Action::new("api_token.issue");
 const API_TOKEN_REVOKE: Action = Action::requiring_reason("api_token.revoke");
 const SITE_CREATE: Action = Action::new("site.create");
+const DASHBOARD_OPEN: Action = Action::new("dashboard.open");
 
 /// An authenticated caller: a user acting through one API token.
-/// Only [`Registry::authenticate`] creates one.
+/// Only [`Registry::authenticate`] creates one, and [`Registry::renew`]
+/// checks one again.
 #[derive(Debug, Clone)]
 pub struct Principal {
     user_id: String,
@@ -319,6 +321,73 @@ impl Registry {
             tracing::debug!("authentication failed: unknown token");
             return Err(AuthError::Invalid);
         };
+        self.principal(row)
+    }
+
+    /// Checks an earlier [`Principal`]'s token again, so a dashboard session
+    /// ends when its token is revoked or expires, and shrinks with the
+    /// user's role. Takes a principal, never a bare id: it cannot be used to
+    /// become someone else.
+    ///
+    /// # Errors
+    /// As [`Registry::authenticate`].
+    pub async fn renew(&self, principal: &Principal) -> Result<Principal, AuthError> {
+        let row: Option<TokenRow> = sqlx::query_as(
+            "SELECT t.token_id, t.scopes, t.expires_at, t.revoked_at, u.user_id, u.name, u.role \
+             FROM api_tokens t JOIN users u ON u.user_id = t.user_id \
+             WHERE t.token_id = ? AND t.user_id = ?",
+        )
+        .bind(&principal.token_id)
+        .bind(&principal.user_id)
+        .fetch_optional(self.db.reader())
+        .await
+        .map_err(AuthError::Store)?;
+        self.principal(row.ok_or(AuthError::Invalid)?)
+    }
+
+    /// Records that `by` opened the dashboard: what is done there is then
+    /// audited as this user.
+    ///
+    /// # Errors
+    /// [`RegistryError::Store`] or [`RegistryError::Audit`].
+    pub async fn record_dashboard_opened(&self, by: &Principal) -> Result<(), RegistryError> {
+        let now = self.now();
+        let mut tx = self.db.writer().begin().await?;
+        append(
+            &mut tx,
+            now,
+            &Entry {
+                action: DASHBOARD_OPEN,
+                actor: by.user_id(),
+                subject: by.user_id(),
+                node_id: None,
+                reason: None,
+                detail: json!({ "api_token": by.token_id() }),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        self.publish("dashboard.opened", by.user_id(), by.user_id(), now);
+        Ok(())
+    }
+
+    /// User names by user id, for showing who did something.
+    ///
+    /// # Errors
+    /// [`RegistryError::Forbidden`] without `node:read`.
+    pub async fn user_names(
+        &self,
+        by: &Principal,
+    ) -> Result<std::collections::BTreeMap<String, String>, RegistryError> {
+        by.require(Scope::NodeRead)?;
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT user_id, name FROM users")
+            .fetch_all(self.db.reader())
+            .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// A stored token's principal, if the token is still good.
+    fn principal(&self, row: TokenRow) -> Result<Principal, AuthError> {
         if row.revoked_at.is_some() {
             tracing::debug!(token = %row.token_id, "authentication failed: revoked token");
             return Err(AuthError::Invalid);

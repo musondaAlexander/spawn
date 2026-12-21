@@ -31,8 +31,10 @@ pub use enrol::{
 };
 pub use error::{AuthError, EnrollRefused, Refusal, RegistryError};
 pub use model::{InvalidTransition, NodeEvent, NodeStatus, Role, Scope, UnknownValue};
-pub use nodes::{Admitted, Approval, Connect, Node, PendingNode, fingerprint};
-pub use resolve::{Candidate, NodeFilter};
+pub use nodes::{
+    Admitted, Approval, CONNECT_CODE_DIGITS, Connect, Node, PendingNode, connect_code, fingerprint,
+};
+pub use resolve::{Candidate, Choice, NodeFilter, Vocabulary};
 pub use secret::Secret;
 pub use tokens::{IssueApiToken, IssuedApiToken, Principal};
 

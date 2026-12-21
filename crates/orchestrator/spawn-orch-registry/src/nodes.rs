@@ -11,7 +11,7 @@ use sqlx::SqliteConnection;
 
 use crate::{
     Registry,
-    error::{Refusal, RegistryError},
+    error::{Refusal, RegistryError, invalid},
     model::{NodeEvent, NodeStatus, Scope},
     tokens::Principal,
     validate,
@@ -32,6 +32,31 @@ pub fn fingerprint(public_key: &[u8; 32]) -> String {
         let _ = write!(out, "{byte:02x}");
     }
     out
+}
+
+/// How many digits a connect code has.
+pub const CONNECT_CODE_DIGITS: usize = 9;
+
+/// The connect code of a public key, e.g. `813 542 116`: what the person at
+/// a machine reads out so support can pick it from the machines waiting for
+/// approval. The same derivation as `spawn-core`'s `connect_code` (what the
+/// agent shows), so support and the machine agree without a server.
+///
+/// It comes from the public key, so it is not a secret and grants nothing:
+/// it only finds a machine, which an admin then approves.
+#[must_use]
+pub fn connect_code(public_key: &[u8; 32]) -> String {
+    let digest = Sha256::new()
+        .chain_update(b"spawn connect code v1")
+        .chain_update(public_key)
+        .finalize();
+    let number = digest
+        .iter()
+        .take(8)
+        .fold(0_u64, |number, byte| (number << 8) | u64::from(*byte))
+        % 1_000_000_000;
+    let digits = format!("{number:09}");
+    format!("{} {} {}", &digits[..3], &digits[3..6], &digits[6..])
 }
 
 /// What a connecting agent reports in `Hello`.
@@ -66,6 +91,9 @@ pub struct PendingNode {
     /// Key fingerprint, to compare with what the agent printed.
     #[sqlx(skip)]
     pub fingerprint: String,
+    /// The code the machine shows its user ([`connect_code`]).
+    #[sqlx(skip)]
+    pub connect_code: String,
     /// OS.
     pub os: String,
     /// Architecture.
@@ -133,6 +161,8 @@ pub struct Node {
     pub status: NodeStatus,
     /// Key fingerprint.
     pub fingerprint: String,
+    /// The code the machine shows its user ([`connect_code`]).
+    pub connect_code: String,
     /// The hardware fingerprint changed since enrolment ("verify identity").
     pub identity_flag: bool,
     /// Enrolment time.
@@ -210,6 +240,7 @@ fn node_from(row: NodeRow, tags: BTreeMap<String, String>) -> Result<Node, Regis
         .map_err(|_| RegistryError::Conflict("stored node status is unknown".into()))?;
     Ok(Node {
         fingerprint: fingerprint(&key_of(&row.pubkey)),
+        connect_code: connect_code(&key_of(&row.pubkey)),
         node_id: row.node_id,
         display_name: row.display_name,
         alias: row.alias,
@@ -433,7 +464,9 @@ impl Registry {
         Ok(rows
             .into_iter()
             .map(|(mut node, key)| {
-                node.fingerprint = fingerprint(&key_of(&key));
+                let key = key_of(&key);
+                node.fingerprint = fingerprint(&key);
+                node.connect_code = connect_code(&key);
                 node
             })
             .collect())
@@ -447,6 +480,44 @@ impl Registry {
         by.require(Scope::NodeRead)?;
         let mut conn = self.db.reader().acquire().await?;
         load(&mut conn, node_id).await
+    }
+
+    /// The machine whose connect code is `code` (spaces and dashes are
+    /// ignored). A machine that is waiting or approved comes before one
+    /// that was removed; check the status of the result.
+    ///
+    /// # Errors
+    /// [`RegistryError::Forbidden`] without `node:read`, `Validation` if it
+    /// is not a code, `NotFound`, or `Conflict` if two machines share the
+    /// code (then neither is chosen).
+    pub async fn node_by_code(&self, by: &Principal, code: &str) -> Result<Node, RegistryError> {
+        by.require(Scope::NodeRead)?;
+        let digits: String = code
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-')
+            .collect();
+        if digits.len() != CONNECT_CODE_DIGITS || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid("a connect code has 9 digits"));
+        }
+        let mut conn = self.db.reader().acquire().await?;
+        let matching: Vec<Node> = load_all(&mut conn)
+            .await?
+            .into_iter()
+            .filter(|node| node.connect_code.replace(' ', "") == digits)
+            .collect();
+        let (removed, mut live): (Vec<Node>, Vec<Node>) = matching
+            .into_iter()
+            .partition(|node| node.status == NodeStatus::Revoked);
+        match live.len() {
+            0 => removed.into_iter().next().ok_or(RegistryError::NotFound),
+            1 => live.pop().ok_or(RegistryError::NotFound),
+            _ => {
+                tracing::warn!("two live nodes share a connect code; refusing to choose");
+                Err(RegistryError::Conflict(
+                    "two computers have this code; approve by node id instead".into(),
+                ))
+            }
+        }
     }
 
     /// Approves a pending node: names it and makes it active.
@@ -645,4 +716,21 @@ struct PendingNodeRow {
     #[sqlx(flatten)]
     node: PendingNode,
     pubkey: Vec<u8>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same vectors are tested in `spawn-core`: what the machine shows
+    /// must be what support finds.
+    #[test]
+    fn connect_codes_match_the_agent() {
+        assert_eq!(connect_code(&[7; 32]), "813 542 116");
+        let mut counting = [0_u8; 32];
+        for (value, byte) in (0_u8..).zip(counting.iter_mut()) {
+            *byte = value;
+        }
+        assert_eq!(connect_code(&counting), "747 336 624");
+    }
 }

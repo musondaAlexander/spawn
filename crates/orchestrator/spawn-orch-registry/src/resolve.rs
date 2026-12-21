@@ -119,7 +119,43 @@ fn resolve_in(nodes: &[Node], selector: &str) -> Result<Node, RegistryError> {
     one_of(&matching)
 }
 
+/// One entry of a managed list: the stored value and what people see.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct Choice {
+    /// Stored value.
+    pub value: String,
+    /// Label.
+    pub label: String,
+}
+
+/// The managed lists a machine is classified with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vocabulary {
+    /// Device types, in list order.
+    pub device_types: Vec<Choice>,
+    /// Purposes, in the order they were added.
+    pub purposes: Vec<Choice>,
+}
+
 impl Registry {
+    /// The managed lists of device types and purposes, for forms.
+    ///
+    /// # Errors
+    /// [`RegistryError::Forbidden`] without `node:read`.
+    pub async fn vocabulary(&self, by: &Principal) -> Result<Vocabulary, RegistryError> {
+        by.require(Scope::NodeRead)?;
+        Ok(Vocabulary {
+            device_types: sqlx::query_as(
+                "SELECT device_type AS value, label FROM device_types ORDER BY sort, label",
+            )
+            .fetch_all(self.db.reader())
+            .await?,
+            purposes: sqlx::query_as("SELECT purpose AS value, label FROM purposes ORDER BY rowid")
+                .fetch_all(self.db.reader())
+                .await?,
+        })
+    }
+
     /// Lists nodes, ordered by display name.
     ///
     /// # Errors
@@ -188,6 +224,7 @@ mod tests {
             agent_ver: "0.1.0".into(),
             status,
             fingerprint: String::new(),
+            connect_code: String::new(),
             identity_flag: false,
             created_at: Timestamp(0),
             approved_at: None,
