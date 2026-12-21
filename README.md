@@ -62,12 +62,14 @@ Double-click **`dist\Spawn Control Setup.exe`** and approve the Windows administ
    chmod +x spawn-node-setup-linux-x86_64
    sudo ./spawn-node-setup-linux-x86_64
    ```
-   It shows them a **code** of 9 digits, such as `813 542 116`. They can see it again from the Start menu (*Spawn - My connect code*) or with `spawn-agent code`.
+   On Windows a window opens with a **code** of 9 digits, such as `813 542 116`. They can open it again from the Start menu (*Spawn*), or from the Spawn icon near the clock. On Linux the setup prints the code, and `spawn-agent code` shows it again.
 4. **They read you the code, you type it in on the Computers page.** Check that the computer it finds is theirs, give it a name, and choose *Connect this computer*. It comes online within seconds.
 
 Its page then shows how it is doing, runs commands on it and keeps their output. *Remove this computer* there cuts it off at once and for good; to add it again, its user installs from a new setup file.
 
-The code is not a password: it only tells you which waiting computer is theirs, and works only on your control machine. The setup file is one: anyone holding it can *ask* to join (nothing joins until you connect it). The files on your Desktop work for 30 days, on up to 100 machines.
+**A computer someone else set up** (from another control machine's setup file) works too: type its code on the Computers page. Spawn finds it over the internet and asks the person there; their Spawn window shows your name, your machine and a number that your screen shows as well. Once they choose *Accept*, the computer is added to your list and you can work on it; next time you need not ask. Accepting needs an administrator of that computer (on Linux: `sudo spawn-agent accept`). The person sees in their window who has access and can end it at any time, or choose *Get a new code*, which ends everyone's access.
+
+The code is not a password: it tells you which computer is theirs, and on its own gives no access. The setup file is one: anyone holding it can *ask* to join (nothing joins until you connect it). The files on your Desktop work for 30 days, on up to 100 machines.
 
 The dashboard only opens on the control machine itself. Each `spawn dashboard` link signs in one browser, once, with your permissions.
 
@@ -136,7 +138,9 @@ The connection is pinned to your control machine's key, so nobody can impersonat
 - **Node setup files from before the iroh update** (they carry only an address and a fingerprint) no longer work: make new ones with `spawn node-installer`.
 - **"the control machine refused this setup file":** the file expired (30 days), was used up, or the machine was removed. Make a new one with `spawn node-installer`.
 - **The dashboard does not open:** run `spawn dashboard` in a terminal; it says why. If another program uses port 8444, set `dashboard_port` in `control.conf` and restart the **Spawn** service.
-- **The dashboard does not know the code:** the setup must have finished on the other computer, which needs internet access. On that computer, *Spawn - My connect code* in the Start menu (or `spawn-agent code`) shows the code again. A file made by another control machine connects to that one, not yours.
+- **The dashboard does not know the code:** the setup must have finished on the other computer, which needs internet access. On that computer, *Spawn* in the Start menu (or `spawn-agent code`; *Spawn - My connect code* on computers set up before the window) shows the code again.
+- **"Nobody can answer at that computer":** nobody there has the Spawn window or icon open (nobody is signed in, or the icon was closed). They open *Spawn* from the Start menu, then you try again.
+- **They pressed *Accept* and Windows asked for a password:** their account is not an administrator. Someone who knows an administrator's password types it there; otherwise nobody at that computer can let you in.
 - **`spawn` says this computer is not set up:** run the control setup again; it rewrites your `client.conf`.
 
 ## For developers
@@ -145,6 +149,7 @@ The connection is pinned to your control machine's key, so nobody can impersonat
 - **Windows Firewall prompts for development builds:** when Windows asks whether to allow `spawn.exe` or `spawn-agent.exe` from `target\`, choose **Cancel**. *Allow* adds a rule that opens every TCP and UDP port on public networks for that program. Nodes still connect through the relay, and the installed service has its own narrow rule (UDP 4433). The setup programs themselves open no listening sockets, so they never prompt.
 - Run without installing: `spawn serve --data-dir data` (control service in a terminal), and `spawn-agent --orchestrator-key <64 hex> --key-file node.key --enroll se_…` (the key is in the join information `spawn --json enroll-token` prints; add `--orchestrator 127.0.0.1:4433 --relay disabled` to stay off the relays).
 - Cross-network test: `tests/e2e/cross-network.sh` puts control and a node on two Docker networks with no route between them; they connect through the public relays.
+- **The Spawn window** (`crates/spawn-tray`): `cargo run -p spawn-tray --example pretend_agent -- asked` plays an agent in one of its states (`asked`, `connected`, `offline`, …) and `cargo run -p spawn-tray -- --channel spawn-pretend` shows the window for it. `cargo test -p spawn-orchestrator --test dashboard -- --ignored` (after `cargo build -p spawn-tray`) answers a real call in the real window, pressing its buttons through UI Automation; it opens windows on your desktop.
 - Pretend Linux machines on one computer: `bash tests/e2e/linux-nodes.sh add NAME` (on Windows, from Git Bash: PowerShell's `bash` is WSL's) starts an Ubuntu container that boots systemd and runs the real Linux node setup file from your Desktop in it; `ls`, `status`, `log`, `shell` and `rm NAME | --all` manage them. The containers run privileged (systemd needs it), so use them only for testing.
 - Docs: `docs/api.md` (HTTPS API and scopes), `docs/protocol.md` (agent protocol and enrolment), `docs/audit.md` (audit log), `docs/api-errors.md` (error envelope).
 

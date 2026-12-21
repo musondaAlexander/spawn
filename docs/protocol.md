@@ -60,6 +60,18 @@ Wire protocol between `spawn-agent` and `spawn-orchestrator` (SPAWN.md §6). All
 
 Messages are added as their sprints need them (for example, tray⇄agent IPC in S12). The enrolment token type `EnrollToken` prints as `EnrollToken(<redacted>)` in `Debug` output.
 
+## Asking to connect (`spawn-ask/1`)
+How a control machine that only has a computer's connect code gets access, once the person there accepts. Here the **control machine dials the node**; both ends are authenticated by key, as on `spawn/1`.
+- **Finding the node.** A node that may be asked publishes a signed pkarr record under a key derived from its code (`SHA-256("spawn code record v1" || code)`), renewed hourly, naming its real key (`spawn1:<hex>`). The control machine reads it and believes it only if the named key has the code asked for; the connection then proves that key. Setting `code_directory`: `default` (n0's pkarr server, only where the public relays are used), `off`, or an `https://` address.
+- **One bidirectional stream.** The control machine sends `AskToNode::Ask` (technician, machine name, its relay setting and direct address hints). The node answers `Ringing` once the question is on a screen, then one final answer: `Accepted` (agent version, OS, arch, hardware fingerprint, host name, as in `Enroll`), `Declined`, `NoAnswer` (2 minutes), `NobodyThere` (no window, icon or terminal open) or `Busy` (another question, more than 6 in 10 minutes, or 16 control machines already). After `Accepted` the control machine registers the node and sends `Joined` (its node id); the node saves the control machine and dials it on `spawn/1` with `Hello`. Closing the connection before an answer withdraws the question.
+- A control machine that already has access is accepted without asking. These enums are separate from the node channel's and do not change `PROTO_VER`; they are append-only too, and an incompatible change gets a new ALPN.
+
+## The local channel (agent ⇄ Spawn window)
+- **Where:** the named pipe `\\.\pipe\SpawnAgent` on Windows (SYSTEM and Administrators: full access; interactive users: read and write only), the socket `/run/spawn/agent.sock` on Linux (root only). Same framing as above; types in `spawn_proto::ipc`, version `IPC_VER` = 1.
+- **Who:** the agent reads who connected (the pipe client's token, `SO_PEERCRED`) and decides what they may do. `WindowToAgent::Hello` says what connects: `Window`, `Icon` or `Console` (`spawn-agent accept`). A newer window or icon of the same person replaces the older one (`Replaced`); another `IPC_VER` gets `Outdated`.
+- **From the agent:** `State(DeskState)` after every change: the code, whether it is online, the control machines with access and their link (`Connecting`, `Waiting` for approval, `Connected`, `Off` after the person ended it, `Removed` by that control machine) and how many commands each is running, the open question with the caller's number and the seconds left, whether this person may accept, and how many windows are open.
+- **From the window:** `Answer` (accept or decline a question), `Disconnect` / `Reconnect` (end, or allow again, a control machine's access), `NewCode`. Accepting and a new code need an administrator (`AdminNeeded` otherwise); the window then asks Windows for one and an elevated copy of itself sends the same message.
+
 ## Compatibility rules (postcard is not self-describing)
 1. **Enum variants are append-only.** Never reorder, remove, or change the fields of an existing variant. To change a message, add a new variant and bump `PROTO_VER`.
 2. The orchestrator accepts versions **N and N-1** (`negotiate`).

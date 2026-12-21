@@ -32,8 +32,16 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 
 ## Ideas raised with the dashboard (2026-12-21)
 - Seeing and controlling the screen of a connected computer. Spawn runs commands; it is not a remote desktop. Needs its own design (consent of the person, capture in the user's session, bandwidth).
-- A short dialogue on the client ("Support wants to connect. Allow?") for computers people use themselves.
+- ~~A short dialogue on the client ("Support wants to connect. Allow?")~~ Built: connecting by code, 2026-12-21.
 - Notice a computer that lost power sooner: it shows as connected for up to 60 s (the transport's idle timeout).
 - The installers still start PowerShell with `-EncodedCommand`, so a failing step can report its error as XML.
 - Search inside a command's output on its page.
 - A Start-menu shortcut that opens the dashboard without a console window flashing up.
+
+## Ideas raised with connecting by code (2026-12-21)
+- `spawn connect <code>` in the CLI, which calls like the dashboard does.
+- Tell support why a computer went away: the person ended the access, chose a new code, or the computer was uninstalled. Today it only shows as offline.
+- An audit row on the control machine when the person ends access (the agent could say so before closing).
+- `spawn-agent disconnect` and `spawn-agent new-code` for Linux, where there is no window.
+- The window could check that the pipe belongs to the agent service (`GetNamedPipeServerProcessId`) before showing anything.
+- Sending a file to a computer, and signed self-update (S14): until then, updating a computer remotely means sending its setup file in pieces through commands.
