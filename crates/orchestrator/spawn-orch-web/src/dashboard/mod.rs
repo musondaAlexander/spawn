@@ -38,6 +38,7 @@ use axum::{
 use serde::Deserialize;
 use spawn_api::{ApiError, ErrorCode, dashboard::DashboardLink};
 use spawn_orch_registry::{AuthError, Principal, Registry};
+use spawn_orch_relay::Caller;
 use spawn_orch_scheduler::Scheduler;
 use tower::ServiceBuilder;
 use tower_http::{
@@ -45,7 +46,7 @@ use tower_http::{
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
 };
 
-use crate::{WebError, WebState, telemetry};
+use crate::{WebError, WebState, calls::Calls, telemetry};
 use pages::Problem;
 use sessions::Store;
 
@@ -114,6 +115,7 @@ struct Inner {
     scheduler: Scheduler,
     address: SocketAddr,
     setup: Arc<dyn SetupFiles>,
+    calls: Option<Calls>,
     store: Mutex<Store>,
 }
 
@@ -124,19 +126,24 @@ pub struct Dashboard(Arc<Inner>);
 
 impl Dashboard {
     /// A dashboard served at `address` (the loopback listener's own address,
-    /// since login links and the `Host` check use it).
+    /// since login links and the `Host` check use it). `calls` asks people
+    /// at other computers for access, with this machine's name; without it
+    /// only computers that enrolled here can be connected.
     #[must_use]
     pub fn new(
         registry: Registry,
         scheduler: Scheduler,
         address: SocketAddr,
         setup: Arc<dyn SetupFiles>,
+        calls: Option<(Caller, String)>,
     ) -> Self {
+        let calls = calls.map(|(caller, machine)| Calls::new(registry.clone(), caller, machine));
         Self(Arc::new(Inner {
             registry,
             scheduler,
             address,
             setup,
+            calls,
             store: Mutex::new(Store::default()),
         }))
     }
@@ -412,7 +419,10 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
         .route("/connect", post(pages::find))
         .route("/connect/{id}", get(pages::confirm).post(pages::connect))
         .route("/connect/{id}/refuse", post(pages::refuse))
+        .route("/calls/{id}", get(pages::call))
+        .route("/calls/{id}/cancel", post(pages::hang_up))
         .route("/computers/{id}", get(pages::computer))
+        .route("/computers/{id}/call", post(pages::call_again))
         .route("/computers/{id}/run", post(pages::run))
         .route("/computers/{id}/remove", post(pages::remove))
         .route("/activity", get(pages::activity))

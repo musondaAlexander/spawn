@@ -26,15 +26,24 @@ use spawn_agent::{AgentConfig, Status};
 use spawn_api::dashboard::DashboardLink;
 use spawn_cli::Settings;
 use spawn_core::{
+    codes::CodeDirectory,
     identity::{NodeIdentity, connect_code},
+    ipc::{self, Address},
     join,
 };
 use spawn_orch_relay::{EnrollToken, Relays};
 use spawn_orchestrator::server::{self, ServeConfig};
+use spawn_proto::{
+    ipc::{AgentToWindow, AskState, ClientKind, DeskState, IPC_VER, LinkState, WindowToAgent},
+    read_frame, write_frame,
+};
 use tokio::{
     sync::{oneshot, watch},
     task::JoinHandle,
 };
+
+#[path = "../../../spawn-agent/tests/common/codes.rs"]
+mod codes;
 
 const DEADLINE: Duration = Duration::from_secs(30);
 /// Typed as people type it: the node's page must show what it prints.
@@ -474,9 +483,10 @@ fn admin_token(data: &Path) -> String {
     issued["token"].as_str().unwrap().to_owned()
 }
 
-/// Starts the control service; `dashboard` is its dashboard address.
+/// Starts the control service, which looks codes up in `codes`.
 async fn control(
     data: &Path,
+    codes: &CodeDirectory,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> (Settings, SocketAddr, JoinHandle<anyhow::Result<()>>) {
     let listen = TcpListener::bind("127.0.0.1:0")
@@ -490,12 +500,14 @@ async fn control(
     let mut config = ServeConfig::resolve(
         Some(data.to_path_buf()),
         Some(listen),
-        Some(nodes),
+        // On every address, as installed: it calls computers by code.
+        Some(SocketAddr::from(([0, 0, 0, 0], nodes.port()))),
         vec![nodes.to_string()],
         Some(Relays::Disabled),
     )
     .unwrap();
     config.dashboard = Some(SocketAddr::from(([127, 0, 0, 1], 0)));
+    config.codes = codes.clone();
     // One service per process: `serve` installs the global metrics recorder.
     let service = tokio::spawn(server::serve(config, shutdown));
     let data = data.to_path_buf();
@@ -571,14 +583,18 @@ fn split_url(url: &str) -> (SocketAddr, String) {
 async fn support_connects_a_machine_with_the_code_its_user_reads_out() {
     let data = tempfile::tempdir().unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
-    let (settings, nodes, service) = control(data.path(), async {
+    let codes = codes::code_directory().await;
+    let (settings, nodes, service) = control(data.path(), &codes, async {
         let _ = stopped.await;
     })
     .await;
     let (code, status) = waiting_machine(&settings, nodes).await;
     let (other_code, _other_status) = waiting_machine(&settings, nodes).await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let stranger = strangers_machine(elsewhere.path(), &codes);
     let open_page = tokio::task::spawn_blocking(move || {
-        let browser = support(&settings, &code, &status);
+        let mut browser = support(&settings, &code, &status);
+        call_a_strangers_machine(&mut browser, &stranger);
         leave_a_page_open(browser, &other_code)
     })
     .await
@@ -596,6 +612,207 @@ async fn support_connects_a_machine_with_the_code_its_user_reads_out() {
     let took = stopping.elapsed();
     assert!(took < Duration::from_secs(15), "stopped after {took:?}");
     drop(open_page);
+}
+
+// ------------------------------------------------ a computer set up by others
+
+/// A computer with Spawn from somebody else's setup file: this control
+/// machine knows nothing of it but the code its user reads out.
+struct Stranger {
+    code: String,
+    window: Address,
+    runtime: tokio::runtime::Handle,
+}
+
+fn strangers_machine(dir: &Path, codes: &CodeDirectory) -> Stranger {
+    let somebody_else = NodeIdentity::generate().unwrap().public_key();
+    let mut agent = AgentConfig::new(somebody_else, "127.0.0.1:9".into(), dir.join("node.key"));
+    agent.relays = Relays::Disabled;
+    agent.codes = codes.clone();
+    let name = format!("spawn-test-dashboard-{}", std::process::id());
+    let window = if cfg!(windows) {
+        Address::custom(&name)
+    } else {
+        Address::custom(&dir.join(name).display().to_string())
+    };
+    agent.window = Some(window.clone());
+    let (identity, _) = NodeIdentity::load_or_create(&agent.key_file).unwrap();
+    let code = connect_code(&identity.public_key());
+    let (status, _) = watch::channel(Status::default());
+    let run = spawn_agent::run(agent, Arc::new(identity), status, std::future::pending());
+    tokio::spawn(run);
+    Stranger {
+        code,
+        window,
+        runtime: tokio::runtime::Handle::current(),
+    }
+}
+
+/// The person there, with their Spawn window open.
+struct Person {
+    window: Box<dyn ipc::Stream>,
+    state: DeskState,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Stranger {
+    fn sits_down(&self) -> Person {
+        let window = self.runtime.block_on(async {
+            let mut window = ipc::connect(&self.window).await.unwrap();
+            let hello = WindowToAgent::Hello {
+                ipc_ver: IPC_VER,
+                kind: ClientKind::Window,
+            };
+            write_frame(&mut window, &hello).await.unwrap();
+            window
+        });
+        let mut person = Person {
+            window,
+            state: DeskState::default(),
+            runtime: self.runtime.clone(),
+        };
+        person.sees("their code", |state| state.code == self.code);
+        person
+    }
+}
+
+impl Person {
+    fn sees(&mut self, what: &str, fits: impl Fn(&DeskState) -> bool) {
+        while !fits(&self.state) {
+            let next = tokio::time::timeout(DEADLINE, read_frame(&mut self.window));
+            match self.runtime.block_on(next) {
+                Ok(Ok(Some(AgentToWindow::State(state)))) => self.state = state,
+                other => panic!("waiting for {what}: {other:?}"),
+            }
+        }
+    }
+
+    fn says(&mut self, message: &WindowToAgent) {
+        self.runtime
+            .block_on(write_frame(&mut self.window, message))
+            .unwrap();
+    }
+
+    fn answers(&mut self, accept: bool) -> AskState {
+        self.sees("a question", |state| state.ask.is_some());
+        let ask = self.state.ask.clone().unwrap();
+        self.says(&WindowToAgent::Answer {
+            request_id: ask.request_id.clone(),
+            accept,
+        });
+        self.sees("the question gone", |state| state.ask.is_none());
+        ask
+    }
+}
+
+/// Support has only the code. The person says no, then yes, then ends the
+/// access, and is asked again.
+fn call_a_strangers_machine(browser: &mut Browser, stranger: &Stranger) {
+    let home = browser.get("/");
+    let dial = |browser: &mut Browser| {
+        let page = browser.submit(&home.form("code"), &[("code", &stranger.code)]);
+        assert!(
+            page.path.starts_with("/calls/"),
+            "{} {}",
+            page.path,
+            page.body
+        );
+        page
+    };
+    // Nobody is there; the code itself may take a moment to be published.
+    wait_for("a call that nobody can answer", || {
+        let call = dial(browser).path;
+        wait_for("the call to end", || {
+            let page = browser.get(&call);
+            page.shows("Try again").then_some(page)
+        })
+        .shows("Nobody can answer at that computer")
+        .then_some(())
+    });
+
+    let mut person = stranger.sits_down();
+    let call = dial(browser).path;
+    let ringing = wait_for("the question to be on their screen", || {
+        let page = browser.get(&call);
+        page.shows("Ask them to press Accept").then_some(page)
+    });
+    let ask = person.answers(false);
+    assert_eq!(ask.who, "alex", "the person sees who asks");
+    assert!(
+        ringing.shows(&ask.number),
+        "both sides show the same number: {}",
+        ringing.body
+    );
+    let declined = wait_for("the refusal", || {
+        let page = browser.get(&call);
+        page.shows("They declined").then_some(page)
+    });
+    assert!(!browser.get("/").body.contains("Remove this computer"));
+
+    // Support tries again from that page; now the person accepts.
+    let call = browser.submit(&declined.form("code"), &[]).path;
+    person.answers(true);
+    let computer = wait_for("the call to lead to the computer", || {
+        let page = browser.get(&call);
+        page.path.starts_with("/computers/").then_some(page.path)
+    });
+    let connected = |browser: &mut Browser| {
+        wait_for("their computer to connect", || {
+            let page = browser.get(&computer);
+            page.shows("Connected").then_some(page)
+        })
+    };
+    let page = connected(browser);
+    person.sees("who is connected", |state| {
+        state
+            .controls
+            .iter()
+            .any(|control| control.who == "alex" && control.link == LinkState::Connected)
+    });
+    let job = browser.submit(&page.form("command"), &[("command", COMMAND)]);
+    let output = browser.request(&job.outputs()[0], None);
+    assert_eq!(output.body.trim(), PRINTED);
+
+    // They end it. Support has to ask, and may not simply come back.
+    let control = person
+        .state
+        .controls
+        .iter()
+        .find(|control| control.who == "alex")
+        .unwrap()
+        .key;
+    person.says(&WindowToAgent::Disconnect { control });
+    let page = wait_for("their computer to be offline", || {
+        let page = browser.get(&computer);
+        page.shows("Ask to connect").then_some(page)
+    });
+    let ask = forms(&page.body)
+        .into_iter()
+        .find(|form| form.action.ends_with("/call"))
+        .unwrap();
+    let call = browser.submit(&ask, &[]);
+    assert!(call.path.starts_with("/calls/"), "{}", call.path);
+    person.answers(true);
+    connected(browser);
+
+    // A call belongs to the person who made it, and can be cancelled.
+    person.says(&WindowToAgent::Disconnect { control });
+    person.sees("access ended", |state| {
+        state.controls.iter().all(|control| control.who != "alex")
+    });
+    wait_for("their computer to be offline again", || {
+        browser.get(&computer).shows("Ask to connect").then_some(())
+    });
+    let call = dial(browser).path;
+    person.sees("the question", |state| state.ask.is_some());
+    let page = browser.get(&call);
+    let cancel = forms(&page.body)
+        .into_iter()
+        .find(|form| form.action.ends_with("/cancel"))
+        .unwrap();
+    assert_eq!(browser.submit(&cancel, &[]).path, "/");
+    person.sees("the question withdrawn", |state| state.ask.is_none());
+    assert_eq!(browser.get(&call).path, "/", "a cancelled call is gone");
 }
 
 /// Connects the machine with `code`, starts a long command on it and follows

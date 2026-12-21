@@ -69,6 +69,11 @@ async function refresh() {
     say("You are signed out. Open Spawn Dashboard from the Start menu, or run spawn dashboard in a terminal.");
     return false;
   }
+  // The page has moved on, e.g. a call was accepted: go along.
+  if (response.redirected && new URL(response.url).origin === location.origin) {
+    location.assign(response.url);
+    return false;
+  }
   // An error answer (or a page shown after a form) is left as it is.
   if (!response.ok) return true;
   say("");

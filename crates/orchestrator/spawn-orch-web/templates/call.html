@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block head %}{% if !finished %}<noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}{% endblock %}
+{% block content %}
+<section class="display" data-live id="live-call" aria-live="polite">
+  <h1>{{ heading }}</h1>
+  <p class="readout">{{ code }}</p>
+  <p>{{ detail }}</p>
+  {% if ringing %}<p>Their screen shows your number, <strong class="number">{{ number }}</strong>. If they ask, read it to them.</p>{% endif %}
+</section>
+<div data-live id="live-call-actions">
+  {% if finished %}
+  <form class="actions" method="post" action="/connect">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    <input type="hidden" name="code" value="{{ code }}">
+    <button>Try again</button> <a href="/">Type another code</a>
+  </form>
+  {% else %}
+  <form class="actions" method="post" action="/calls/{{ id }}/cancel">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    <button class="plain">Cancel</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

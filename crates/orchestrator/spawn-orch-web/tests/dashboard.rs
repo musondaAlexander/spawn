@@ -23,12 +23,16 @@ use axum::{
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
+use spawn_core::identity::NodeIdentity;
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::{
     Enrolment, IssueApiToken, NewInstallerToken, NodeStatus, Principal, Registry, Role, Scope,
     connect_code,
 };
-use spawn_orch_relay::Sessions;
+use spawn_orch_relay::{
+    Admission, Caller, CodeDirectory, Denied, EnrollDenied, EnrollInfo, EnrolledNode, HelloInfo,
+    NodeDirectory, PublicKeyBytes, Relay, RelayConfig, Sessions,
+};
 use spawn_orch_scheduler::Scheduler;
 use spawn_orch_web::{
     Dashboard, SetupFile, SetupFiles, SetupPlatform, WebConfig, WebState, dashboard_router, router,
@@ -109,7 +113,36 @@ async fn issue(
     (issued.secret.expose().to_owned(), issued.token_id)
 }
 
+/// A dashboard that cannot call computers.
 async fn app() -> App {
+    app_with(None).await
+}
+
+/// One that can, but whose code directory does not answer.
+async fn calling_app() -> App {
+    let identity = NodeIdentity::generate().unwrap();
+    let mut config = RelayConfig::new(SocketAddr::from(([127, 0, 0, 1], 0)));
+    config.codes = CodeDirectory::Custom("http://127.0.0.1:9/pkarr".into());
+    let relay = Relay::bind(&identity, config, Arc::new(Nobody))
+        .await
+        .unwrap();
+    app_with(Some((relay.caller(), "ALEX-PC".into()))).await
+}
+
+/// No node ever connects in these tests.
+struct Nobody;
+
+impl NodeDirectory for Nobody {
+    async fn admit(&self, _: PublicKeyBytes, _: HelloInfo) -> Result<Admission, Denied> {
+        Err(Denied::NotEnrolled)
+    }
+
+    async fn enroll(&self, _: PublicKeyBytes, _: EnrollInfo) -> Result<EnrolledNode, EnrollDenied> {
+        Err(EnrollDenied::Refused)
+    }
+}
+
+async fn app_with(calls: Option<(Caller, String)>) -> App {
     let dir = tempfile::tempdir().unwrap();
     let db = Db::open(&dir.path().join("spawn.db")).await.unwrap();
     db.migrate([
@@ -136,6 +169,7 @@ async fn app() -> App {
         scheduler.clone(),
         HOST.parse().unwrap(),
         Arc::new(Setup),
+        calls,
     );
     let (api, _upkeep) = router(
         WebState::new(metrics_handle(), Vec::new(), registry.clone())
@@ -433,6 +467,7 @@ async fn every_page_and_form_needs_a_session() {
         "/add".into(),
         format!("/connect/{id}"),
         format!("/computers/{id}"),
+        "/calls/c_1".into(),
         "/no-such-page".into(),
     ];
     for path in &pages {
@@ -464,6 +499,8 @@ fn forms(id: &str) -> Vec<String> {
         format!("/connect/{id}/refuse"),
         format!("/computers/{id}/run"),
         format!("/computers/{id}/remove"),
+        format!("/computers/{id}/call"),
+        "/calls/c_1/cancel".into(),
         "/activity/j_1/stop".into(),
         "/add/windows".into(),
         "/logout".into(),
@@ -698,4 +735,76 @@ async fn unknown_methods_do_not_reach_a_handler() {
         .unwrap();
     let answer = call(&app.pages, request).await;
     assert_eq!(answer.status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+/// Calling a computer is approving it in advance: it needs that permission,
+/// is on record before anything is contacted, and belongs to the caller.
+#[tokio::test]
+async fn only_those_who_may_approve_can_call() {
+    let app = calling_app().await;
+    let (id, _) = app.waiting(7, "PC").await;
+    let admin = owner(&app).await;
+    app.submit(
+        &admin,
+        &format!("/connect/{id}"),
+        "name=PC&device_type=laptop&purpose=support",
+    )
+    .await;
+
+    // Nobody here has this code. Without the permission, that is the answer.
+    for (user, role) in [("tech", Role::Technician), ("viewer", Role::Viewer)] {
+        let (token, _) = issue(&app.registry, user, role, None).await;
+        let browser = app.browser(&token).await;
+        let answer = app.submit(&browser, "/connect", "code=000 000 001").await;
+        assert_ne!(answer.status, StatusCode::SEE_OTHER, "{user}");
+        let answer = app
+            .submit(&browser, &format!("/computers/{id}/call"), "")
+            .await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{user}");
+        let page = app
+            .open(&format!("/computers/{id}"), Some(&browser.cookie))
+            .await;
+        assert!(!page.text.contains("Ask to connect"), "{user}");
+    }
+    assert!(app.audited("node.ask").await.is_empty());
+
+    let answer = app.submit(&admin, "/connect", "code=000 000 001").await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.text);
+    let call = answer.location().to_owned();
+    assert!(call.starts_with("/calls/"), "{call}");
+    assert_eq!(app.audited("node.ask").await.len(), 1);
+    // The directory does not answer; the page says what to do about it.
+    let page = loop {
+        let page = app.open(&call, Some(&admin.cookie)).await;
+        assert_eq!(page.status, StatusCode::OK);
+        if page.text.contains("Try again") {
+            break page;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(page.text.contains("connected to the internet"));
+
+    // Someone else, even with every permission, does not see it.
+    let (token, _) = issue(
+        &app.registry,
+        "other",
+        Role::Admin,
+        Some(Scope::ALL.to_vec()),
+    )
+    .await;
+    let other = app.browser(&token).await;
+    let answer = app.open(&call, Some(&other.cookie)).await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+
+    // A code that is not one never becomes a call.
+    let answer = app.submit(&admin, "/connect", "code=12345").await;
+    assert_ne!(answer.status, StatusCode::SEE_OTHER);
+    assert_eq!(app.audited("node.ask").await.len(), 1);
+
+    // A computer that is offline is asked, by its page or its code.
+    let answer = app
+        .submit(&admin, &format!("/computers/{id}/call"), "")
+        .await;
+    assert!(answer.location().starts_with("/calls/"));
+    assert_eq!(app.audited("node.ask").await.len(), 2);
 }

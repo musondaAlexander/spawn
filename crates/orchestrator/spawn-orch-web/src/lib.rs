@@ -5,6 +5,7 @@
 //! unknown routes, wrong methods, rate limiting and handler panics.
 
 mod api;
+mod calls;
 mod dashboard;
 mod error;
 mod history;

@@ -17,7 +17,7 @@ use spawn_api::node::JoinInfo;
 use spawn_core::{conf::Conf, identity::NodeIdentity, paths};
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::Registry;
-use spawn_orch_relay::{Relay, RelayConfig, Relays};
+use spawn_orch_relay::{CodeDirectory, Relay, RelayConfig, Relays};
 use spawn_orch_scheduler::{OUTPUT_RETENTION, Scheduler};
 use spawn_orch_web::{Dashboard, ReadinessCheck, WebConfig, WebState};
 use tokio::sync::watch;
@@ -61,6 +61,10 @@ pub struct ServeConfig {
     pub advertise: Vec<String>,
     /// Relay servers: the public ones by default.
     pub relays: Relays,
+    /// Where computers are looked up by connect code (`code_directory` in
+    /// `control.conf`): the public directory unless the relays are custom
+    /// or off.
+    pub codes: CodeDirectory,
     /// The local dashboard's address; `None` when it is turned off. Plain
     /// HTTP, so [`ServeConfig::resolve`] only ever puts it on 127.0.0.1 (the
     /// setting is a port, not an address) and [`serve`] refuses any other.
@@ -111,6 +115,12 @@ impl ServeConfig {
                 .parse()
                 .with_context(|| format!("{CONTROL_CONF}: invalid relay"))?,
         };
+        let codes = match conf.get("code_directory") {
+            Some(codes) => codes
+                .parse()
+                .with_context(|| format!("{CONTROL_CONF}: invalid code_directory"))?,
+            None => CodeDirectory::for_relays(&relays),
+        };
         let dashboard_port: u16 = conf
             .get("dashboard_port")
             .map_or(Ok(DEFAULT_DASHBOARD_PORT), str::parse)
@@ -123,6 +133,7 @@ impl ServeConfig {
             quic_listen,
             advertise,
             relays,
+            codes,
             dashboard,
         })
     }
@@ -159,18 +170,22 @@ pub fn detect_advertise(quic_listen: SocketAddr) -> Vec<String> {
     {
         out.push(format!("{ip}:{port}"));
     }
-    let host = std::env::var("COMPUTERNAME")
-        .ok()
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty());
-    if let Some(host) = host {
+    if let Some(host) = machine_name() {
         out.push(format!("{host}:{port}"));
     }
     if out.is_empty() {
         out.push(format!("127.0.0.1:{port}"));
     }
     out
+}
+
+/// This computer's name, if it has one.
+fn machine_name() -> Option<String> {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
 }
 
 /// Loads (or creates) the control key and writes its public fingerprint
@@ -303,19 +318,22 @@ pub async fn serve(
     let events = EventBus::new();
     let registry = Registry::new(db.clone(), Arc::new(SystemClock), events.clone());
     let directory = Arc::new(RegistryDirectory::new(registry.clone()));
-    let mut relay_config = RelayConfig::new(config.quic_listen);
-    relay_config.relays = config.relays.clone();
-    let relay = Relay::bind(&identity, relay_config, directory)
-        .await
-        .context("starting the node relay")?;
     let advertise = if config.advertise.is_empty() {
         detect_advertise(config.quic_listen)
     } else {
         config.advertise.clone()
     };
+    let mut relay_config = RelayConfig::new(config.quic_listen);
+    relay_config.relays = config.relays.clone();
+    relay_config.codes = config.codes.clone();
+    relay_config.addresses.clone_from(&advertise);
+    let relay = Relay::bind(&identity, relay_config, directory)
+        .await
+        .context("starting the node relay")?;
     tracing::info!(
         listen = %relay.local_addr()?,
         relays = %config.relays,
+        codes = %config.codes,
         ?advertise,
         "node endpoint listening (iroh)"
     );
@@ -386,6 +404,7 @@ pub async fn serve(
                 scheduler.clone(),
                 address,
                 Arc::new(setup),
+                Some((relay.caller(), machine_name().unwrap_or_default())),
             );
             state = state.with_dashboard(dashboard.clone());
             Some((listener, address, dashboard))

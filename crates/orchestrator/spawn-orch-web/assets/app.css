@@ -100,6 +100,7 @@ input, select, textarea {
 }
 .dial input { flex: 1 1 11ch; min-width: 0; padding: .5rem 1.25rem; color: var(--lcd-ink); background: var(--lcd-well); border: 2px solid var(--lcd-ink); }
 .dial button { flex: 0 0 auto; font-size: 1.25rem; padding-inline: 2rem; color: #fff; background: var(--lcd-ink); border-color: var(--lcd-ink); }
+.display .number { font: 600 1.25em/1 var(--digits); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .display .wrong { color: #7d1508; }
 .display :focus-visible { outline-color: var(--lcd-ink); }
 
@@ -126,6 +127,8 @@ a.row:hover { background: var(--ground); }
 /* One computer */
 .back { color: var(--soft); }
 .heading { gap: .75rem; }
+.ask { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; }
+.ask p { color: var(--soft); flex: 1 1 20rem; }
 .vitals { display: flex; flex-wrap: wrap; gap: .75rem 2.5rem; margin: .5rem 0 0; }
 .vitals dt { color: var(--soft); }
 .vitals dd { margin: 0; font: 600 1.25rem/1.3 var(--digits); font-variant-numeric: tabular-nums; }

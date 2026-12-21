@@ -14,6 +14,13 @@
   {% if identity_flag %}<p class="wrong">The hardware of this computer changed since it was added. Check that it is still the same machine before you run anything on it.</p>{% endif %}
 </div>
 
+{% if can_call %}
+<form class="ask" method="post" action="/computers/{{ id }}/call">
+  <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+  <button class="plain">Ask to connect</button>
+  <p>Puts a request on its screen, for when they ended your access. The computer has to be switched on.</p>
+</form>
+{% endif %}
 {% if can_run %}
 <form class="run" method="post" action="/computers/{{ id }}/run" aria-labelledby="run-title">
   <input type="hidden" name="csrf" value="{{ frame.csrf }}">
@@ -62,7 +69,7 @@
   <summary>Remove this computer</summary>
   <form class="sheet" method="post" action="/computers/{{ id }}/remove">
     <input type="hidden" name="csrf" value="{{ frame.csrf }}">
-    <p>It is disconnected at once and nobody can run commands on it any more. This cannot be undone: to add it again, the person has to reinstall from a new setup file.</p>
+    <p>It is disconnected at once and nobody can run commands on it any more. To add it again later, they open Spawn on it, choose Get a new code, and read you the new one.</p>
     <p class="field">
       <label for="reason">Why are you removing it?</label>
       <input id="reason" name="reason" maxlength="200" required>

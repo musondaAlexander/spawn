@@ -28,10 +28,13 @@ use spawn_orch_scheduler::{
 use tokio::sync::mpsc;
 
 use super::{
-    Checked, Dashboard, SetupPlatform, Signed,
+    Checked, Dashboard, Nothing, SetupPlatform, Signed,
     view::{self, Computer, Entry, State},
 };
-use crate::jobs::{Lines, Utf8Carry};
+use crate::{
+    calls::{Calls, Stage, Why},
+    jobs::{Lines, Utf8Carry},
+};
 
 /// Setup files made here work this long, on this many computers.
 const SETUP_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
@@ -360,28 +363,40 @@ pub(super) struct FindForm {
     code: String,
 }
 
-/// The code the person read out: find their computer.
+/// The code the person read out: find their computer. One that waits here
+/// is a click away; any other is called, and its user accepts or declines.
 pub(super) async fn find(
     Shared(dashboard): Shared<Dashboard>,
     Extension(signed): Extension<Signed>,
     Checked(form): Checked<FindForm>,
 ) -> Result<Response, Problem> {
-    let found = dashboard
+    let by = &signed.principal;
+    let found = dashboard.0.registry.node_by_code(by, &form.code).await;
+    let calls = dashboard
         .0
-        .registry
-        .node_by_code(&signed.principal, &form.code)
-        .await;
+        .calls
+        .as_ref()
+        .filter(|_| by.has(Scope::NodeApprove));
     let (status, error) = match found {
         Ok(node) => match node.status {
             NodeStatus::Pending => return Ok(see_other(&format!("/connect/{}", node.node_id))),
-            NodeStatus::Active => return Ok(see_other(&format!("/computers/{}", node.node_id))),
-            NodeStatus::Revoked => (
-                StatusCode::CONFLICT,
-                "That computer was removed or refused earlier, so its code cannot be used \
-                 again. Ask them to uninstall Spawn Agent with its data (spawn-agent \
-                 uninstall --purge), then run a new setup file.",
-            ),
+            NodeStatus::Active => {
+                let online = dashboard.0.scheduler.node(by, &node.node_id).await?.online;
+                if let Some(calls) = calls.filter(|_| !online) {
+                    let id = calls.start(by, &form.code, Some(&node)).await?;
+                    return Ok(see_other(&format!("/calls/{id}")));
+                }
+                return Ok(see_other(&format!("/computers/{}", node.node_id)));
+            }
+            NodeStatus::Revoked => (StatusCode::CONFLICT, REMOVED),
         },
+        Err(RegistryError::NotFound) if calls.is_some_and(Calls::finds_any_computer) => {
+            let Some(calls) = calls else {
+                return Err(Problem::internal());
+            };
+            let id = calls.start(by, &form.code, None).await?;
+            return Ok(see_other(&format!("/calls/{id}")));
+        }
         Err(RegistryError::Validation(_)) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             "A code has 9 digits. Ask them to read it again.",
@@ -401,6 +416,138 @@ pub(super) async fn find(
         Some(error.to_owned()),
     )
     .await
+}
+
+/// A code whose computer was removed or refused here (guard G5: that key
+/// stays out for good).
+const REMOVED: &str = "You removed or refused that computer earlier, so this code cannot be used \
+     again. Ask them to open Spawn, choose \"Get a new code\", and read you the new one.";
+
+#[derive(Template)]
+#[template(path = "call.html")]
+struct CallPage {
+    frame: Frame,
+    id: String,
+    code: String,
+    heading: &'static str,
+    detail: &'static str,
+    number: String,
+    ringing: bool,
+    finished: bool,
+}
+
+fn why_words(why: Why) -> (&'static str, &'static str) {
+    match why {
+        Why::UnknownCode => (
+            "No computer has this code",
+            "Check the digits with them. If they are right, ask them to check that their \
+             computer is connected to the internet, then try again.",
+        ),
+        Why::NoDirectory => (
+            "The code could not be looked up",
+            "Check that this computer is connected to the internet, then try again.",
+        ),
+        Why::Unreachable => (
+            "That computer is not answering",
+            "Ask them to check that it is switched on and connected to the internet, then try \
+             again.",
+        ),
+        Why::Declined => (
+            "They declined",
+            "Nothing was changed on their computer. If they pressed the wrong button, ask again.",
+        ),
+        Why::NoAnswer => (
+            "Nobody answered",
+            "The question was on their screen, but nobody accepted. Try again when they are at \
+             the computer.",
+        ),
+        Why::NobodyThere => (
+            "Nobody can answer at that computer",
+            "Ask them to sign in to it and open Spawn from the Start menu, then try again.",
+        ),
+        Why::Busy => (
+            "That computer is busy",
+            "It is showing another request, or had too many in a short time. Wait a few minutes, \
+             then try again.",
+        ),
+        Why::Removed => ("This computer was removed", REMOVED),
+        Why::Lost => (
+            "The connection was lost",
+            "The computer went offline during the call. Try again.",
+        ),
+        Why::Internal => (
+            "Something went wrong in Spawn Control",
+            "The details are in its log. Try again.",
+        ),
+    }
+}
+
+/// A call while it runs and when it failed; once accepted, the computer.
+pub(super) async fn call(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+) -> Result<Response, Problem> {
+    let Some(calls) = &dashboard.0.calls else {
+        return Ok(see_other("/"));
+    };
+    // Unknown after a restart, or hung up: start again from the code.
+    let Some(call) = calls.get(&signed.principal, &id) else {
+        return Ok(see_other("/"));
+    };
+    let (heading, detail) = match &call.stage {
+        Stage::Connected { node_id } => return Ok(see_other(&format!("/computers/{node_id}"))),
+        Stage::Looking => ("Looking for their computer", "This takes a few seconds."),
+        Stage::Calling => ("Calling their computer", "This takes a few seconds."),
+        Stage::Ringing => (
+            "Ask them to press Accept",
+            "Your request is on their screen now.",
+        ),
+        Stage::Failed(why) => why_words(*why),
+    };
+    page(
+        StatusCode::OK,
+        &CallPage {
+            frame: Frame::new("Connect a computer", "computers", &signed),
+            id,
+            code: call.code,
+            heading,
+            detail,
+            number: calls.number().to_owned(),
+            ringing: call.stage == Stage::Ringing,
+            finished: call.stage.finished(),
+        },
+    )
+}
+
+/// Hangs up; the question leaves their screen.
+pub(super) async fn hang_up(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(Nothing {}): Checked<Nothing>,
+) -> Response {
+    if let Some(calls) = &dashboard.0.calls {
+        calls.cancel(&signed.principal, &id);
+    }
+    see_other("/")
+}
+
+/// Asks at a computer that has access turned off, or moved elsewhere.
+pub(super) async fn call_again(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(Nothing {}): Checked<Nothing>,
+) -> Result<Response, Problem> {
+    let node = dashboard.0.registry.node(&signed.principal, &id).await?;
+    let Some(calls) = &dashboard.0.calls else {
+        return Ok(see_other(&format!("/computers/{}", node.node_id)));
+    };
+    let call = calls
+        .start(&signed.principal, &node.connect_code, Some(&node))
+        .await?;
+    Ok(see_other(&format!("/calls/{call}")))
 }
 
 #[derive(Template)]
@@ -599,6 +746,7 @@ struct ComputerPage {
     identity_flag: bool,
     vitals: Option<Vitals>,
     can_run: bool,
+    can_call: bool,
     can_remove: bool,
     error: Option<String>,
     command: String,
@@ -675,6 +823,10 @@ async fn computer_page(
                 uptime: view::length(i64::try_from(health.uptime_s).unwrap_or(i64::MAX)),
             }),
             can_run: active && by.has(Scope::NodeExec),
+            can_call: active
+                && !view.online
+                && dashboard.0.calls.is_some()
+                && by.has(Scope::NodeApprove),
             can_remove: active && by.has(Scope::NodeRevoke),
             error: error.map(|error| error.message),
             command,

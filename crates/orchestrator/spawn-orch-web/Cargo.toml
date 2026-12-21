@@ -19,6 +19,7 @@ serde_json.workspace = true
 sha2.workspace = true
 spawn-api.workspace = true
 spawn-orch-registry.workspace = true
+spawn-orch-relay.workspace = true
 spawn-orch-scheduler.workspace = true
 futures-core.workspace = true
 tokio = { workspace = true, features = ["sync", "time", "rt"] }
@@ -29,9 +30,9 @@ tower_governor.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+spawn-core.workspace = true
 spawn-orch-audit.workspace = true
 spawn-orch-kernel.workspace = true
-spawn-orch-relay.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

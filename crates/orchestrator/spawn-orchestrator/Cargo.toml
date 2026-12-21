@@ -38,8 +38,11 @@ tracing.workspace = true
 
 [dev-dependencies]
 spawn-agent.workspace = true
+spawn-core = { workspace = true, features = ["ipc", "transport"] }
+spawn-proto.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 
 [lints]
 workspace = true
