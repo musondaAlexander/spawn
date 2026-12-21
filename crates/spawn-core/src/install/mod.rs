@@ -9,8 +9,8 @@
 //!   or systemd units.
 //! - **Permissions:** data directories readable only by the system and
 //!   administrators (root); per-user files readable only by that user.
-//! - **Integration:** firewall rule, machine PATH and an Apps & Features
-//!   entry on Windows.
+//! - **Integration:** firewall rule, machine PATH, Start menu shortcuts and
+//!   an Apps & Features entry on Windows.
 //!
 //! No `unsafe`: Windows APIs are reached through `windows-service` and the
 //! system's own tools (`icacls`, `netsh`, PowerShell), like `identity`.
@@ -67,6 +67,9 @@ pub enum InstallError {
     /// The user declined the administrator prompt.
     #[error("the administrator prompt was declined, so nothing was installed")]
     Declined,
+    /// An address this program must not open in a browser.
+    #[error("refusing to open an address that is not https:// or on this computer")]
+    UnsafeUrl,
     /// No supported service manager was found (Linux without systemd).
     #[error("systemd was not found; start it manually: {command}")]
     NoServiceManager {
@@ -97,6 +100,20 @@ pub(crate) fn run(what: &str, command: &mut Command) -> Result<String> {
             what: what.to_owned(),
             detail: format!("{} ({})", detail, output.status),
         })
+    }
+}
+
+/// Only secure addresses and this computer's own pages are opened, and
+/// nothing that a system tool could read as a second argument.
+pub(crate) fn safe_url(url: &str) -> Result<&str> {
+    let allowed = url.starts_with("http://127.0.0.1:") || url.starts_with("https://");
+    let plain = url
+        .chars()
+        .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '`' | '<' | '>' | '\\'));
+    if allowed && plain {
+        Ok(url)
+    } else {
+        Err(InstallError::UnsafeUrl)
     }
 }
 
@@ -407,6 +424,34 @@ mod tests {
         };
         let conf = Conf::parse(&invoker.to_conf(), "t").unwrap();
         assert_eq!(Invoker::from_conf(&conf), Some(invoker));
+    }
+
+    #[test]
+    fn only_safe_addresses_are_opened() {
+        for url in [
+            "http://127.0.0.1:8444/login?code=ab12&x=1",
+            "https://example.com/path?a=b&c=d",
+        ] {
+            assert_eq!(safe_url(url).unwrap(), url);
+        }
+        for url in [
+            "",
+            "http://example.com/",
+            "http://127.0.0.1.example.com/",
+            "http://localhost:8444/",
+            "file:///C:/Windows/System32/calc.exe",
+            "C:\\Windows\\System32\\calc.exe",
+            "javascript:alert(1)",
+            "https://example.com/ --flag",
+            "https://example.com/\"x",
+            "https://example.com/\nx",
+        ] {
+            assert!(
+                matches!(safe_url(url), Err(InstallError::UnsafeUrl)),
+                "{url:?}"
+            );
+            assert!(open_url(url).is_err(), "{url:?}");
+        }
     }
 
     #[test]

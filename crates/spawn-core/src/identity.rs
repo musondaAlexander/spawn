@@ -115,6 +115,34 @@ impl fmt::Debug for Fingerprint {
     }
 }
 
+/// What [`connect_code`] hashes before the key, so the code is unrelated to
+/// the fingerprint.
+const CONNECT_CODE_DOMAIN: &[u8] = b"spawn connect code v1";
+
+/// The short code a person reads out so that support can find their
+/// computer: nine digits in three groups, e.g. `813 542 116`.
+///
+/// It is derived from the public key, so it is **not a secret** and grants
+/// nothing by itself: it only says which waiting machine is meant, and an
+/// admin still approves that machine on the control side. The control
+/// service computes the same code from the key the machine enrolled with
+/// (`spawn-orch-registry`), so the two must never drift apart: both test the
+/// same vectors.
+#[must_use]
+pub fn connect_code(public_key: &PublicKeyBytes) -> String {
+    let digest = Sha256::new()
+        .chain_update(CONNECT_CODE_DOMAIN)
+        .chain_update(public_key.as_ref())
+        .finalize();
+    let number = digest
+        .iter()
+        .take(8)
+        .fold(0_u64, |number, byte| (number << 8) | u64::from(*byte))
+        % 1_000_000_000;
+    let digits = format!("{number:09}");
+    [&digits[..3], &digits[3..6], &digits[6..]].join(" ")
+}
+
 /// A fingerprint string could not be parsed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid fingerprint: expected `SHA256:` followed by 64 hex characters")]
@@ -445,6 +473,17 @@ mod tests {
                 .parse::<Fingerprint>()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn connect_codes_match_the_shared_vectors() {
+        // The same vectors are tested in spawn-orch-registry.
+        assert_eq!(connect_code(&PublicKeyBytes::from([7; 32])), "813 542 116");
+        let mut key = [0_u8; 32];
+        for (value, byte) in (0_u8..).zip(key.iter_mut()) {
+            *byte = value;
+        }
+        assert_eq!(connect_code(&PublicKeyBytes::from(key)), "747 336 624");
     }
 
     #[test]

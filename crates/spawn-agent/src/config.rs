@@ -20,6 +20,7 @@ pub const USAGE: &str = "\
 usage: spawn-agent                    install from a node setup file (what double-click does)
        spawn-agent install            the same, explicitly (Linux: run with sudo)
        spawn-agent uninstall [--purge] remove the agent (--purge also deletes its key)
+       spawn-agent code               show this computer's connect code
        spawn-agent status             show whether the agent is installed and enrolled
        spawn-agent [options]          run in this window (for testing)
 
@@ -138,6 +139,11 @@ pub enum Command {
         /// Set in the elevated copy (Windows).
         elevated_request: Option<PathBuf>,
     },
+    /// Show this computer's connect code, for the person at it.
+    Code {
+        /// Wait for Enter before closing.
+        pause: bool,
+    },
     /// Show the installation status.
     Status,
     /// Print the node key fingerprint.
@@ -185,6 +191,18 @@ pub fn enroll_token_file(key_file: &Path) -> PathBuf {
     key_file.with_file_name("enroll.token")
 }
 
+/// Where the agent using `key_file` keeps the computer's connect code: the
+/// place everyone on the computer can read for the installed agent, else
+/// (testing) next to the key.
+#[must_use]
+pub fn connect_code_file(key_file: &Path) -> PathBuf {
+    if key_file == default_key_file() {
+        paths::connect_code_file()
+    } else {
+        key_file.with_file_name("connect-code.txt")
+    }
+}
+
 fn subcommand(name: &str, args: impl Iterator<Item = String>) -> Result<Command, ConfigError> {
     let (mut purge, mut pause, mut elevated_request) = (false, false, None);
     let mut args = args;
@@ -192,7 +210,7 @@ fn subcommand(name: &str, args: impl Iterator<Item = String>) -> Result<Command,
         match arg.as_str() {
             "--purge" if name == "uninstall" => purge = true,
             "--pause" => pause = true,
-            "--elevated-request" => {
+            "--elevated-request" if name != "code" => {
                 elevated_request = Some(PathBuf::from(args.next().ok_or_else(|| {
                     ConfigError::BadArgument("--elevated-request needs a value".into())
                 })?));
@@ -211,6 +229,7 @@ fn subcommand(name: &str, args: impl Iterator<Item = String>) -> Result<Command,
             elevated_request,
         },
         "service" => Command::Service,
+        "code" => Command::Code { pause },
         _ => Command::Status,
     })
 }
@@ -228,7 +247,7 @@ pub fn parse(
     let mut args = args.into_iter().peekable();
     match args.peek().map(String::as_str) {
         None => return Ok(Command::DoubleClick),
-        Some(name @ ("install" | "uninstall" | "service" | "status")) => {
+        Some(name @ ("install" | "uninstall" | "service" | "status" | "code")) => {
             let name = name.to_owned();
             args.next();
             return subcommand(&name, args);
@@ -423,6 +442,18 @@ mod tests {
     }
 
     #[test]
+    fn the_code_is_public_only_for_the_installed_agent() {
+        assert_eq!(
+            connect_code_file(&default_key_file()),
+            paths::connect_code_file()
+        );
+        assert_eq!(
+            connect_code_file(Path::new("data/node.key")),
+            PathBuf::from("data/connect-code.txt")
+        );
+    }
+
+    #[test]
     fn missing_and_bad_settings_are_reported() {
         let dir = tempfile::tempdir().unwrap();
         let defaults = defaults(dir.path());
@@ -470,6 +501,14 @@ mod tests {
         ));
         assert!(matches!(
             parse(args(&["install", "--purge"]), |_| None, &defaults),
+            Err(ConfigError::BadArgument(_))
+        ));
+        assert!(matches!(
+            parse(args(&["code", "--pause"]), |_| None, &defaults),
+            Ok(Command::Code { pause: true })
+        ));
+        assert!(matches!(
+            parse(args(&["code", "--purge"]), |_| None, &defaults),
             Err(ConfigError::BadArgument(_))
         ));
         assert!(matches!(

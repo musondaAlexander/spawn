@@ -4,7 +4,7 @@
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::{OnceLock, mpsc},
     time::{Duration, Instant},
 };
@@ -21,7 +21,9 @@ use windows_service::{
     service_manager::{ServiceManager, ServiceManagerAccess},
 };
 
-use super::{InstallError, Invoker, Result, ServiceSpec, ServiceState, follow, io_error, run};
+use super::{
+    InstallError, Invoker, Result, ServiceSpec, ServiceState, follow, io_error, run, safe_url,
+};
 
 const LOCAL_SYSTEM: &str = "*S-1-5-18";
 const ADMINISTRATORS: &str = "*S-1-5-32-544";
@@ -44,8 +46,7 @@ pub fn powershell() -> PathBuf {
 
 /// Base64 of the UTF-16LE script, for `powershell -EncodedCommand`: no
 /// quoting problems whatever paths and names contain.
-#[must_use]
-pub fn encode_command(script: &str) -> String {
+pub(crate) fn encode_command(script: &str) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -556,13 +557,88 @@ pub fn unregister_uninstall(key: &str) {
     );
 }
 
+/// Where the all-users Start menu keeps the shortcut called `name`.
+fn start_menu_shortcut(name: &str) -> PathBuf {
+    std::env::var_os("ProgramData")
+        .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)
+        .join(r"Microsoft\Windows\Start Menu\Programs")
+        .join(format!("{name}.lnk"))
+}
+
+fn write_shortcut(link: &Path, exe: &Path, args: &str, description: &str) -> Result<()> {
+    let folder = exe
+        .parent()
+        .map(|dir| dir.display().to_string())
+        .unwrap_or_default();
+    let exe = exe.display().to_string();
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'; \
+         $s = (New-Object -ComObject WScript.Shell).CreateShortcut({link}); \
+         $s.TargetPath = {exe}; $s.Arguments = {args}; $s.WorkingDirectory = {folder}; \
+         $s.IconLocation = {icon}; $s.Description = {description}; $s.Save()",
+        link = ps_quote(&link.display().to_string()),
+        icon = ps_quote(&format!("{exe},0")),
+        exe = ps_quote(&exe),
+        args = ps_quote(args),
+        folder = ps_quote(&folder),
+        description = ps_quote(description),
+    );
+    run_powershell("adding the Start menu shortcut", &script).map(|_| ())
+}
+
+/// Adds (or replaces) an all-users Start menu shortcut that runs `exe` with
+/// `args`. Needs administrator rights.
+///
+/// # Errors
+/// If PowerShell fails.
+pub fn add_start_menu_shortcut(
+    name: &str,
+    exe: &Path,
+    args: &str,
+    description: &str,
+) -> Result<()> {
+    write_shortcut(&start_menu_shortcut(name), exe, args, description)
+}
+
+/// Removes an all-users Start menu shortcut (no error if absent).
+pub fn remove_start_menu_shortcut(name: &str) {
+    let _ = std::fs::remove_file(start_menu_shortcut(name));
+}
+
+/// Opens `url` in the current user's default browser. No shell is involved,
+/// so `&` and `?` in it mean nothing special.
+///
+/// # Errors
+/// [`InstallError::UnsafeUrl`] for anything but `https://` and this
+/// computer's own pages, or if Windows cannot open it.
+pub fn open_url(url: &str) -> Result<()> {
+    let url = safe_url(url)?;
+    // No pipes: the browser could inherit them and keep this waiting.
+    let status = Command::new(system32("rundll32.exe"))
+        .arg("url.dll,FileProtocolHandler")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(io_error("opening the browser"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(InstallError::Command {
+            what: "opening the browser".to_owned(),
+            detail: status.to_string(),
+        })
+    }
+}
+
 /// Deletes `dir` once no program in it is running any more (a running
 /// program cannot delete its own file on Windows): a small script retries
 /// for two minutes, then deletes itself. It runs with no window and no
 /// output, so nothing it prints (such as cmd's "The batch file cannot be
 /// found." after the script deletes itself) reaches the setup window.
 pub fn remove_dir_later(dir: &Path) {
-    use std::{os::windows::process::CommandExt, process::Stdio};
+    use std::os::windows::process::CommandExt;
     /// `CREATE_NO_WINDOW`: no console window for the script.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -690,6 +766,34 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert!(!dir.exists(), "the folder is deleted in the background");
+    }
+
+    #[test]
+    fn shortcuts_are_written_whatever_the_names_contain() {
+        let dir = std::env::temp_dir().join(format!("spawn-link-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("O'Brien's code.lnk");
+        let exe = system32("whoami.exe");
+        write_shortcut(&link, &exe, "code --pause", "Shows this computer's code").unwrap();
+        let read = run_powershell(
+            "test",
+            &format!(
+                "$s = (New-Object -ComObject WScript.Shell).CreateShortcut({}); \
+                 Write-Output ($s.TargetPath + '|' + $s.Arguments + '|' + $s.Description)",
+                ps_quote(&link.display().to_string())
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            read.trim().to_lowercase(),
+            format!(
+                "{}|code --pause|shows this computer's code",
+                exe.display().to_string().to_lowercase()
+            )
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(start_menu_shortcut("X").ends_with(r"Start Menu\Programs\X.lnk"));
+        remove_start_menu_shortcut("Spawn no such shortcut");
     }
 
     #[test]

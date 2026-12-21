@@ -6,6 +6,7 @@
 //! | Control data (key, database, logs) | `C:\ProgramData\Spawn\control` | `/var/lib/spawn/control` |
 //! | Agent program | `C:\Program Files\Spawn Agent\spawn-agent.exe` | `/usr/local/bin/spawn-agent` |
 //! | Agent configuration | `C:\ProgramData\Spawn\node\agent.conf` | `/etc/spawn/agent.conf` |
+//! | Agent connect code (readable by everyone) | `C:\Program Files\Spawn Agent\connect-code.txt` | `/etc/spawn/connect-code` |
 //! | Agent data (key, node id) | `C:\ProgramData\Spawn\node` | `/var/lib/spawn/node` |
 //! | CLI settings (per user) | `%APPDATA%\Spawn\client.conf` | `~/.config/spawn/client.conf` |
 
@@ -76,6 +77,18 @@ pub fn agent_exe() -> PathBuf {
     } else {
         "spawn-agent"
     })
+}
+
+/// The computer's connect code, for the person sitting at it: every user may
+/// read it (the data directory is closed to them), only administrators can
+/// change it. The code is not a secret (`identity::connect_code`).
+#[must_use]
+pub fn connect_code_file() -> PathBuf {
+    if cfg!(windows) {
+        agent_install_dir().join("connect-code.txt")
+    } else {
+        PathBuf::from("/etc/spawn/connect-code")
+    }
 }
 
 /// Agent data: key, node id, pending enrolment token, logs.

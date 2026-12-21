@@ -11,7 +11,7 @@ use spawn_agent::{
     setup,
 };
 use spawn_core::{
-    identity::NodeIdentity,
+    identity::{NodeIdentity, connect_code},
     install,
     telemetry::{self, LogFormat, LogOutput},
 };
@@ -54,12 +54,7 @@ fn main() -> ExitCode {
             let code = if setup::own_join_code().is_some() {
                 install::with_admin_rights(&["install"], None, setup::install)
             } else {
-                println!("{}\n", setup::status());
-                println!(
-                    "This is the plain agent program. To add this machine to Spawn, run the\n\
-                     node setup file from your control machine (`spawn node-installer` makes it).\n\n\
-                     {USAGE}"
-                );
+                println!("{}", setup::status());
                 0
             };
             install::pause();
@@ -98,6 +93,14 @@ fn main() -> ExitCode {
                 install::pause();
             }
             exit(code)
+        }
+        Command::Code { pause } => {
+            let (text, found) = setup::code_text();
+            println!("{text}");
+            if pause {
+                install::pause();
+            }
+            exit(i32::from(!found))
         }
         Command::Status => {
             println!("{}", setup::status());
@@ -203,6 +206,10 @@ fn run_agent(config: AgentConfig, shutdown: impl Future<Output = ()>) -> i32 {
             let public = config.key_file.with_file_name(setup::FINGERPRINT_FILE);
             if let Err(err) = std::fs::write(&public, format!("{}\n", identity.fingerprint())) {
                 tracing::warn!(%err, file = %public.display(), "cannot write the fingerprint file");
+            }
+            let code = config::connect_code_file(&config.key_file);
+            if let Err(err) = setup::write_code(&code, &connect_code(&identity.public_key())) {
+                tracing::warn!(%err, file = %code.display(), "cannot write the connect code file");
             }
             Arc::new(identity)
         }

@@ -11,7 +11,8 @@
 //!    unless the node is already enrolled with the same control machine.
 //! 4. Registers and starts the agent service; the service enrols, deletes
 //!    the token file, and connects once an admin approves the node.
-//! 5. Waits briefly to report the outcome and the key fingerprint.
+//! 5. Waits briefly to report the outcome, and ends with the computer's
+//!    connect code for the person to read out to support.
 
 use std::{
     fs,
@@ -33,6 +34,12 @@ use crate::{config, host};
 const UNINSTALL_KEY: &str = "SpawnAgent";
 /// The public key fingerprint the agent writes next to its key.
 pub const FINGERPRINT_FILE: &str = "node.fingerprint";
+/// The Start menu entry that shows the connect code.
+pub const CODE_SHORTCUT: &str = "Spawn - My connect code";
+/// How long setup waits for the machine to enrol…
+const ENROL_WAIT: Duration = Duration::from_secs(40);
+/// …and for its code, once it has enrolled.
+const CODE_WAIT: Duration = Duration::from_secs(10);
 
 /// The join code appended to this program, if it is a node setup file.
 #[must_use]
@@ -119,6 +126,9 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
     } else {
         let _ = fs::remove_file(&token_file);
     }
+    // Written afresh by the agent, so a code shown below is this key's.
+    let code_file = paths::connect_code_file();
+    let _ = fs::remove_file(&code_file);
     progress.say(format!("  settings       {}", config_file.display()));
     progress.say(format!("  control        {}", code.fingerprint()));
 
@@ -151,46 +161,182 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
         paths::AGENT_SERVICE
     ));
 
-    progress.say("\nConnecting to the control machine…");
-    let deadline = Instant::now() + Duration::from_secs(40);
-    let fingerprint_file = data.join(FINGERPRINT_FILE);
-    let outcome = loop {
-        if let Some(id) = read_trimmed(&node_id_file) {
-            break Some(id);
-        }
-        if Instant::now() >= deadline
+    if let Err(err) = install::add_start_menu_shortcut(
+        CODE_SHORTCUT,
+        &paths::agent_exe(),
+        "code --pause",
+        "Shows the code your support person needs to connect to this computer",
+    ) {
+        progress.say(format!("  warning        no Start menu shortcut ({err})"));
+    }
+
+    progress.say("\nConnecting to your support team…");
+    let started = Instant::now();
+    let (id, code) = loop {
+        let id = read_trimmed(&node_id_file);
+        let code = read_code(&code_file);
+        // The agent writes the code as soon as it starts, so once the
+        // machine has enrolled there is little left to wait for.
+        let limit = if id.is_some() { CODE_WAIT } else { ENROL_WAIT };
+        if (id.is_some() && code.is_some())
+            || started.elapsed() >= limit
             || install::service_state(paths::AGENT_SERVICE) == ServiceState::Stopped
         {
-            break None;
+            break (id, code);
         }
         std::thread::sleep(Duration::from_millis(500));
     };
-    let fingerprint = read_trimmed(&fingerprint_file).unwrap_or_else(|| "(not known yet)".into());
-    match (outcome, already) {
-        (Some(id), Some(_)) => progress.say(format!(
-            "This machine is already enrolled as {id}; the agent was updated."
-        )),
-        (Some(id), None) => progress.say(format!(
-            "Enrolled as {id}.\n\n\
-             Ask your administrator to approve this machine. They will see it in\n\
-             `spawn node pending` and should check this fingerprint:\n  {fingerprint}"
-        )),
+    let outcome = match (&id, &already) {
+        (Some(_), Some(_)) => Outcome::Updated,
+        (Some(_), None) => Outcome::Ready,
         (None, _) if install::service_state(paths::AGENT_SERVICE) == ServiceState::Stopped => {
             return Err(
                 "the control machine refused this setup file (expired, used up, or this \
-                 machine was removed). Ask for a new node setup file."
+                 machine was removed). Ask your support person for a new setup file."
                     .into(),
             );
         }
-        (None, _) => progress.say(format!(
-            "The control machine has not answered yet. The agent keeps trying in the\n\
-             background and enrols as soon as it can reach it (check that the control\n\
-             machine is on and has internet access).\n\
-             This machine's fingerprint: {fingerprint}"
-        )),
-    }
-    progress.say("\nSpawn Agent is installed.");
+        (None, _) => Outcome::NotReached,
+    };
+    progress.say(format!(
+        "\nSpawn Agent is installed.\n  machine        {}\n  fingerprint    {}",
+        id.as_deref().unwrap_or("(not enrolled yet)"),
+        read_trimmed(&data.join(FINGERPRINT_FILE)).unwrap_or_else(|| "(not known yet)".into()),
+    ));
+    progress.say(closing_message(outcome, code.as_deref()));
     Ok(())
+}
+
+/// How setup went, for the person at the computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    /// Enrolled just now: support can find it by its code.
+    Ready,
+    /// It had enrolled before (approved or not); the program was updated.
+    Updated,
+    /// The control machine has not answered yet.
+    NotReached,
+}
+
+/// The last thing setup says: the code, big and alone, and what to do with
+/// it. No technical words: whoever ran the setup file reads this.
+fn closing_message(outcome: Outcome, code: Option<&str>) -> String {
+    let before = match outcome {
+        Outcome::Ready => "This computer is ready.",
+        Outcome::Updated => "This computer was already set up, and is now up to date.",
+        Outcome::NotReached => {
+            "This computer could not reach your support team yet. Check that it is\n\
+             connected to the internet. It keeps trying by itself, also after you\n\
+             close this window."
+        }
+    };
+    let Some(code) = code else {
+        return format!(
+            "\n{before}\n\nYour code is not ready yet. In a minute, {}.",
+            see_code_again()
+        );
+    };
+    let after = match outcome {
+        Outcome::Ready => {
+            "Read this code to your support person.\n\
+             They type it in and are connected to this computer."
+        }
+        Outcome::Updated => {
+            "If your support person asks for your code, read it to them.\n\
+             They type it in and are connected to this computer."
+        }
+        Outcome::NotReached => {
+            "Read this code to your support person. They type it in and are\n\
+             connected, as soon as this computer has reached them."
+        }
+    };
+    format!(
+        "\n{before}\n\n{}\n\n{after}\n\nTo see the code again, {}.",
+        code_box(code),
+        see_code_again()
+    )
+}
+
+fn see_code_again() -> String {
+    if cfg!(windows) {
+        format!("open \"{CODE_SHORTCUT}\" in the Start menu")
+    } else {
+        "run `spawn-agent code`".to_owned()
+    }
+}
+
+fn code_box(code: &str) -> String {
+    let line = "=".repeat(35);
+    format!("  {line}\n\n     Your code:   {code}\n\n  {line}")
+}
+
+/// The connect code in `path`, if it holds one (`813 542 116`).
+#[must_use]
+pub fn read_code(path: &Path) -> Option<String> {
+    let code = read_trimmed(path)?;
+    let groups: Vec<&str> = code.split(' ').collect();
+    (groups.len() == 3
+        && groups
+            .iter()
+            .all(|group| group.len() == 3 && group.bytes().all(|b| b.is_ascii_digit())))
+    .then_some(code)
+}
+
+/// Writes the connect code where everyone on this computer can read it.
+///
+/// # Errors
+/// If the file cannot be written.
+pub fn write_code(path: &Path, code: &str) -> std::io::Result<()> {
+    fs::write(path, format!("{code}\n"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644))?;
+    }
+    Ok(())
+}
+
+/// What `spawn-agent code` shows, and whether there is a code to show.
+#[must_use]
+pub fn code_text() -> (String, bool) {
+    describe_code(
+        read_code(&paths::connect_code_file()).as_deref(),
+        install::service_state(paths::AGENT_SERVICE),
+    )
+}
+
+fn describe_code(code: Option<&str>, service: ServiceState) -> (String, bool) {
+    match (code, service) {
+        (_, ServiceState::Missing) => (
+            "This computer has no code yet. Run the setup file your support person\n\
+             gave you, and it will show you the code."
+                .to_owned(),
+            false,
+        ),
+        (None, _) => (
+            "The code is not ready yet. Wait a minute and try again. If it still does\n\
+             not appear, restart the computer."
+                .to_owned(),
+            false,
+        ),
+        (Some(code), ServiceState::Stopped) => (
+            format!(
+                "{}\n\nSpawn is not running on this computer, so nobody can connect to it.\n\
+                 Restart the computer. If this message comes back, ask your support\n\
+                 person for a new setup file.",
+                code_box(code)
+            ),
+            true,
+        ),
+        (Some(code), _) => (
+            format!(
+                "{}\n\nRead this code to your support person.\n\
+                 They type it in and are connected to this computer.",
+                code_box(code)
+            ),
+            true,
+        ),
+    }
 }
 
 /// Removes the agent. Keeps its key and enrolment unless `purge`.
@@ -202,6 +348,8 @@ pub fn uninstall(_invoker: &Invoker, progress: &mut Progress, purge: bool) -> Re
     install::remove_service(paths::AGENT_SERVICE).map_err(|err| err.to_string())?;
     #[cfg(windows)]
     install::unregister_uninstall(UNINSTALL_KEY);
+    install::remove_start_menu_shortcut(CODE_SHORTCUT);
+    let _ = fs::remove_file(paths::connect_code_file());
     let data = paths::agent_data_dir();
     if purge {
         let _ = fs::remove_dir_all(&data);
@@ -229,7 +377,20 @@ pub fn uninstall(_invoker: &Invoker, progress: &mut Progress, purge: bool) -> Re
     Ok(())
 }
 
-/// A short status report for people.
+/// A detail kept in the agent's data directory, which only administrators
+/// may read.
+fn detail(path: &Path, missing: &str) -> String {
+    match fs::read_to_string(path) {
+        Ok(text) if !text.trim().is_empty() => text.trim().to_owned(),
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            "(only administrators can see this)".to_owned()
+        }
+        _ => missing.to_owned(),
+    }
+}
+
+/// A short status report for people: the connect code first, then the
+/// details a support person may ask for.
 #[must_use]
 pub fn status() -> String {
     let state = match install::service_state(paths::AGENT_SERVICE) {
@@ -239,11 +400,67 @@ pub fn status() -> String {
         ServiceState::Changing => "starting or stopping",
     };
     let data = paths::agent_data_dir();
-    let node = read_trimmed(&data.join("node.id")).unwrap_or_else(|| "not enrolled".into());
-    let fingerprint = read_trimmed(&data.join(FINGERPRINT_FILE)).unwrap_or_else(|| "-".into());
+    let node = detail(&data.join("node.id"), "not enrolled");
+    let fingerprint = detail(&data.join(FINGERPRINT_FILE), "-");
+    let (code, _) = code_text();
     format!(
-        "Spawn Agent {}\n  service        {state}\n  node           {node}\n  fingerprint    {fingerprint}\n  settings       {}",
+        "{code}\n\nSpawn Agent {}\n  service        {state}\n  node           {node}\n  fingerprint    {fingerprint}\n  settings       {}",
         env!("CARGO_PKG_VERSION"),
         paths::agent_config_file().display(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CODE: &str = "813 542 116";
+
+    #[test]
+    fn setup_ends_with_the_code_in_every_outcome() {
+        for outcome in [Outcome::Ready, Outcome::Updated, Outcome::NotReached] {
+            let text = closing_message(outcome, Some(CODE));
+            assert!(text.contains(CODE), "{outcome:?}");
+            assert!(text.contains("support person"), "{outcome:?}");
+            for word in ["node", "enrol", "fingerprint", "control machine", "approve"] {
+                assert!(!text.contains(word), "{outcome:?} says {word:?}:\n{text}");
+            }
+        }
+        assert!(closing_message(Outcome::NotReached, Some(CODE)).contains("internet"));
+        assert!(closing_message(Outcome::Updated, Some(CODE)).contains("already set up"));
+        let waiting = closing_message(Outcome::Ready, None);
+        assert!(waiting.contains("not ready yet") && waiting.contains(&see_code_again()));
+    }
+
+    #[test]
+    fn the_code_screen_says_what_to_do() {
+        let (text, found) = describe_code(Some(CODE), ServiceState::Running);
+        assert!(found && text.contains(CODE) && text.contains("support person"));
+        let (text, found) = describe_code(Some(CODE), ServiceState::Stopped);
+        assert!(found && text.contains("not running"));
+        let (text, found) = describe_code(None, ServiceState::Running);
+        assert!(!found && text.contains("Wait a minute"));
+        // A code left behind by a removed agent connects nobody.
+        let (text, found) = describe_code(Some(CODE), ServiceState::Missing);
+        assert!(!found && !text.contains(CODE) && text.contains("setup file"));
+    }
+
+    #[test]
+    fn code_files_hold_a_code_or_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connect-code.txt");
+        assert_eq!(read_code(&path), None);
+        write_code(&path, CODE).unwrap();
+        assert_eq!(read_code(&path).as_deref(), Some(CODE));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o644, "everyone reads, only the owner writes");
+        }
+        for damaged in ["", "813 542", "813 542 11x", "813542116", "813 542 116 1"] {
+            fs::write(&path, damaged).unwrap();
+            assert_eq!(read_code(&path), None, "{damaged:?}");
+        }
+    }
 }

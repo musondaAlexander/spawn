@@ -6,10 +6,10 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
-use super::{InstallError, Invoker, Result, ServiceSpec, ServiceState, io_error, run};
+use super::{InstallError, Invoker, Result, ServiceSpec, ServiceState, io_error, run, safe_url};
 
 pub(crate) fn set_executable(path: &Path, executable: bool) -> std::io::Result<()> {
     let mode = if executable { 0o755 } else { 0o644 };
@@ -217,6 +217,38 @@ pub fn add_to_path(_dir: &Path) -> Result<()> {
 /// Never.
 pub fn remove_from_path(_dir: &Path) -> Result<()> {
     Ok(())
+}
+
+/// Nothing to do: there is no Start menu to add to.
+///
+/// # Errors
+/// Never.
+pub fn add_start_menu_shortcut(
+    _name: &str,
+    _exe: &Path,
+    _args: &str,
+    _description: &str,
+) -> Result<()> {
+    Ok(())
+}
+
+/// Nothing to remove.
+pub fn remove_start_menu_shortcut(_name: &str) {}
+
+/// Opens `url` in the default browser (`xdg-open`), without waiting for it.
+///
+/// # Errors
+/// [`InstallError::UnsafeUrl`] for anything but `https://` and this
+/// computer's own pages, or if `xdg-open` cannot start.
+pub fn open_url(url: &str) -> Result<()> {
+    Command::new("xdg-open")
+        .arg(safe_url(url)?)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(io_error("opening the browser"))
 }
 
 /// Removes `dir` now (a running program may delete its own file on Unix).

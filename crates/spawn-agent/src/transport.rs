@@ -3,17 +3,22 @@
 //! Loop: resolve → QUIC connect (pinned orchestrator key) → open control
 //! stream → `Hello` → `Welcome` → heartbeats until the connection ends →
 //! jittered backoff → repeat. The orchestrator's close code decides what
-//! happens next (stop on `REVOKED`, poll slowly on `NOT_ENROLLED`).
+//! happens next (stop on `REVOKED`, ask again on `NOT_ENROLLED`).
 //!
 //! A node that has no node id yet and was given an enrolment token first
 //! sends `Enroll` instead of `Hello`, stores the node id it gets back, and
 //! then continues as above. A pending node is refused with `NOT_ENROLLED`
-//! until an admin approves it, so it keeps polling slowly.
+//! until an admin approves it, so it keeps asking: every few seconds at
+//! first, because someone is usually waiting beside it, then more slowly.
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use spawn_core::{
-    identity::NodeIdentity,
+    identity::{NodeIdentity, connect_code},
     net::{
         self, Connection, ConnectionError, Endpoint, NetConfig, NetError, RecvStream, Relays,
         Route, VarInt,
@@ -165,7 +170,8 @@ async fn run_on(
         tracing::info!(node = %config.node_id, "already enrolled; ignoring the enrolment token");
         token = None;
     }
-    let mut pending = false;
+    // Since when the control machine has answered "not approved yet".
+    let mut waiting_since: Option<Instant> = None;
 
     loop {
         let opening = match &token {
@@ -179,6 +185,7 @@ async fn run_on(
         };
         status.send_replace(Status::default());
 
+        let mut ask_again = None;
         match end {
             SessionEnd::Enrolled {
                 node_id,
@@ -188,8 +195,9 @@ async fn run_on(
                 tracing::info!(node = %node_id, %display_name, pending = waiting, "enrolled");
                 if waiting {
                     tracing::warn!(
+                        code = %connect_code(&identity.public_key()),
                         fingerprint = %identity.fingerprint(),
-                        "waiting for an admin to approve this node; compare this fingerprint"
+                        "waiting for an admin to approve this node; give them this code"
                     );
                 }
                 if let Some(path) = &config.node_id_file
@@ -202,7 +210,7 @@ async fn run_on(
                 if let Some(path) = &config.enroll_token_file {
                     let _ = std::fs::remove_file(path);
                 }
-                pending = waiting;
+                waiting_since = None;
                 backoff.reset();
                 continue;
             }
@@ -215,12 +223,19 @@ async fn run_on(
                 return Stop::EnrollRefused;
             }
             SessionEnd::Ended(Some(close::NOT_ENROLLED)) => {
-                if pending {
-                    tracing::info!("still waiting for approval; retrying slowly");
+                if waiting_since.is_some() {
+                    tracing::debug!("still waiting for approval");
                 } else {
-                    tracing::warn!("node not enrolled or not yet approved; retrying slowly");
+                    tracing::warn!(
+                        code = %connect_code(&identity.public_key()),
+                        "node not enrolled or not yet approved; asking again regularly"
+                    );
                 }
-                backoff.saturate();
+                let since = *waiting_since.get_or_insert_with(Instant::now);
+                ask_again = Some(backoff.approval_delay(since.elapsed()));
+                // The control machine is reachable: a later network failure
+                // starts from the shortest delay again.
+                backoff.reset();
             }
             SessionEnd::Ended(Some(close::UNAVAILABLE)) => {
                 tracing::warn!("orchestrator unavailable; retrying");
@@ -234,7 +249,7 @@ async fn run_on(
             }
             SessionEnd::Ended(code) => {
                 tracing::info!(?code, "disconnected from orchestrator");
-                pending = false;
+                waiting_since = None;
                 backoff.reset();
             }
             SessionEnd::Failed(reason) => {
@@ -242,7 +257,7 @@ async fn run_on(
             }
         }
 
-        let delay = backoff.next_delay();
+        let delay = ask_again.unwrap_or_else(|| backoff.next_delay());
         tracing::debug!(?delay, "reconnecting after backoff");
         tokio::select! {
             () = &mut shutdown => return Stop::Shutdown,

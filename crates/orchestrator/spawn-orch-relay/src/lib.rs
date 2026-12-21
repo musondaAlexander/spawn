@@ -460,7 +460,12 @@ async fn serve<D: NodeDirectory>(connection: Connection, context: Context<D>) {
                 Denied::Revoked => (close::REVOKED, "revoked"),
                 Denied::Unavailable => (close::UNAVAILABLE, "unavailable"),
             };
-            tracing::info!(node = %fingerprint.short(), %remote, reason, "node refused");
+            if matches!(denied, Denied::NotEnrolled) {
+                // A computer waiting for approval asks every few seconds.
+                tracing::debug!(node = %fingerprint.short(), %remote, reason, "node refused");
+            } else {
+                tracing::info!(node = %fingerprint.short(), %remote, reason, "node refused");
+            }
             close_with(&connection, code, reason);
             return;
         }
