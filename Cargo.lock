@@ -3582,6 +3582,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3732,6 +3733,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "spawn-api",
+ "spawn-core",
  "spawn-orch-audit",
  "spawn-orch-kernel",
  "spawn-orch-registry",
@@ -3769,6 +3771,7 @@ dependencies = [
  "spawn-orch-relay",
  "spawn-orch-scheduler",
  "spawn-orch-web",
+ "spawn-proto",
  "sqlx",
  "tempfile",
  "tokio",

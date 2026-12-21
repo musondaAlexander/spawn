@@ -10,18 +10,24 @@
 //! then continues as above. A pending node is refused with `NOT_ENROLLED`
 //! until an admin approves it, so it keeps asking: every few seconds at
 //! first, because someone is usually waiting beside it, then more slowly.
+//!
+//! An installed agent has one such loop ([`link`]) per control machine with
+//! access; `desk` starts and ends them as the person at the computer says.
 
 use std::{
     net::SocketAddr,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use spawn_core::{
     identity::{NodeIdentity, connect_code},
     net::{
-        self, Connection, ConnectionError, Endpoint, NetConfig, NetError, RecvStream, Relays,
-        Route, VarInt,
+        self, Accepts, Connection, ConnectionError, Endpoint, NetConfig, NetError, RecvStream,
+        Relays, Route, VarInt,
     },
 };
 use spawn_proto::{
@@ -36,6 +42,7 @@ use tokio::{
 use crate::{
     backoff::Backoff,
     config::AgentConfig,
+    desk,
     exec::{self, JobSlots},
     health::HealthProbe,
     host,
@@ -58,6 +65,10 @@ pub struct Status {
     /// heartbeat: a relayed connection often turns direct after hole
     /// punching).
     pub route: Option<Route>,
+    /// The control machine was reached but has not approved this node.
+    pub waiting: bool,
+    /// Commands the control machine is running here now.
+    pub running: u32,
 }
 
 /// Why [`run`] returned.
@@ -70,6 +81,9 @@ pub enum Stop {
     /// The enrolment token was refused (bad, expired or already used, or
     /// this key is already enrolled). A new token is needed.
     EnrollRefused,
+    /// The person at the computer asked for a new code: the key and
+    /// everyone's access are to be deleted, then the agent starts again.
+    NewCode,
 }
 
 /// Fatal agent errors.
@@ -109,8 +123,25 @@ enum Opening<'a> {
     Enroll(&'a EnrollToken),
 }
 
+/// Closes a connection when its session ends in any way, also when the
+/// session is dropped: running jobs hold on to the connection, and would
+/// keep a control machine's access alive after a person ended it.
+struct Hold {
+    connection: Connection,
+    code: Arc<AtomicU32>,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let code = self.code.load(Ordering::Relaxed);
+        self.connection.close(VarInt::from_u32(code), b"");
+    }
+}
+
 /// Maintains the orchestrator connection until `shutdown` resolves or the
-/// node is revoked.
+/// node is revoked. With [`AgentConfig::window`] set it also serves the
+/// window on this computer and lets people accept other control machines;
+/// then being revoked by one of them does not stop it.
 ///
 /// # Errors
 /// [`AgentError`] only for unrecoverable local configuration problems;
@@ -126,22 +157,43 @@ pub async fn run(
         &NetConfig {
             relays: config.relays.clone(),
             bind: None,
-            accept: false,
+            accept: if config.window.is_some() {
+                Accepts::Asks
+            } else {
+                Accepts::Nothing
+            },
         },
     )
     .await?;
-    let stop = run_on(&endpoint, config, &identity, status, shutdown).await;
+    let stop = if let Some(address) = config.window.clone() {
+        desk::run(&endpoint, config, address, identity, status, shutdown).await
+    } else {
+        let shutdown = async {
+            shutdown.await;
+            close::NORMAL
+        };
+        link(endpoint.clone(), config, identity, status, shutdown).await
+    };
     endpoint.close().await;
     Ok(stop)
 }
 
-async fn run_on(
-    endpoint: &Endpoint,
+/// Keeps this node connected to one control machine (`orchestrator_key` and
+/// how to reach it in `config`) until `shutdown` resolves with the code to
+/// close the connection with, or the control machine refuses the node for
+/// good.
+pub(crate) async fn link(
+    endpoint: Endpoint,
     mut config: AgentConfig,
-    identity: &NodeIdentity,
+    identity: Arc<NodeIdentity>,
     status: watch::Sender<Status>,
-    shutdown: impl Future<Output = ()>,
+    shutdown: impl Future<Output = u32>,
 ) -> Stop {
+    let end_code = Arc::new(AtomicU32::new(close::NORMAL));
+    let shutdown = {
+        let end_code = Arc::clone(&end_code);
+        async move { end_code.store(shutdown.await, Ordering::Relaxed) }
+    };
     let mut backoff = Backoff::new(config.backoff_min, config.backoff_max);
     let mut probe = HealthProbe::new();
     let facts = Facts {
@@ -178,12 +230,17 @@ async fn run_on(
             Some(token) => Opening::Enroll(token),
             None => Opening::Hello(&config.node_id),
         };
-        let attempt = session(endpoint, &config, &facts, opening, &mut probe, &status);
+        let attempt = session(
+            &endpoint, &config, &facts, opening, &mut probe, &status, &end_code,
+        );
         let end = tokio::select! {
             () = &mut shutdown => return Stop::Shutdown,
             end = attempt => end,
         };
-        status.send_replace(Status::default());
+        status.send_replace(Status {
+            waiting: matches!(end, SessionEnd::Ended(Some(close::NOT_ENROLLED))),
+            ..Status::default()
+        });
 
         let mut ask_again = None;
         match end {
@@ -333,6 +390,7 @@ async fn session(
     opening: Opening<'_>,
     probe: &mut HealthProbe,
     status: &watch::Sender<Status>,
+    end_code: &Arc<AtomicU32>,
 ) -> SessionEnd {
     let direct = resolve_hints(&config.orchestrator).await;
     let relay = match &config.relays {
@@ -352,13 +410,16 @@ async fn session(
         Err(_) => return SessionEnd::Failed("connect: timed out".into()),
     };
 
+    let _hold = Hold {
+        connection: connection.clone(),
+        code: Arc::clone(end_code),
+    };
+
     let first = first_message(&opening, facts);
-    let end = match opening {
+    match opening {
         Opening::Enroll(_) => enrol(&connection, &first).await,
         Opening::Hello(_) => control(config, &connection, &first, probe, status).await,
-    };
-    connection.close(VarInt::from_u32(close::NORMAL), b"");
-    end
+    }
 }
 
 fn closed(connection: &Connection) -> SessionEnd {
@@ -438,6 +499,7 @@ async fn control(
         connected: true,
         display_name: Some(display_name),
         route,
+        ..Status::default()
     });
 
     let mut heartbeat = interval(config.heartbeat);
@@ -445,6 +507,7 @@ async fn control(
     // Jobs arrive on streams the control machine opens; they end with the
     // connection (a lost stream kills the command).
     let slots = JobSlots::default();
+    let mut running = slots.running();
     let end = loop {
         tokio::select! {
             incoming = connection.accept_bi() => match incoming {
@@ -453,6 +516,10 @@ async fn control(
                 }
                 Err(_) => break closed(connection),
             },
+            Ok(()) = running.changed() => {
+                let now = *running.borrow_and_update();
+                status.send_modify(|status| status.running = now);
+            }
             _ = heartbeat.tick() => {
                 let now = Route::of(connection);
                 if now != route {

@@ -89,6 +89,8 @@ tracing            = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "std", "registry", "ansi"] }
 # Windows service registration and dispatch for the self-installing programs.
 windows-service    = "0.8.1"
+# Agent only: the access list and the caller's identity of its local pipe.
+windows-sys        = { version = "0.61.2", default-features = false }
 zeroize            = "1.9.2"
 
 # Test-only

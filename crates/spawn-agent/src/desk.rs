@@ -1,0 +1,872 @@
+//! The desk: who has access to this computer, decided by the person at it.
+//! HUMAN-EYES PATH (authorization).
+//!
+//! One task owns all of it: the control machines with access (each with its
+//! own [`link`]), the question on the screen, and the windows that show it.
+//! Everything else sends it [`Event`]s.
+//!
+//! The rules:
+//! - A control machine gets access only by the setup file an administrator
+//!   ran, or by a person here accepting its question.
+//! - **Accepting, and getting a new code, need an administrator**: access
+//!   means commands with full rights. Declining and ending access are open
+//!   to anyone signed in at the computer.
+//! - One question at a time, and only a few in ten minutes.
+//! - Ending access closes the connection, which stops what is running, and
+//!   lasts until someone here allows it again.
+
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
+
+use spawn_core::{
+    codes::CodeBeacon,
+    identity::{NodeIdentity, connect_code},
+    ipc::Address,
+    net::{self, Endpoint, Relays},
+};
+use spawn_proto::{
+    Arch, AskToControl, NodeId, Os, PublicKeyBytes, RequestId, close,
+    ipc::{AgentToWindow, AskState, ClientKind, ControlState, DeskState, LinkState, WindowToAgent},
+};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    task::JoinSet,
+    time::{Instant, MissedTickBehavior, interval, sleep_until, timeout},
+};
+
+use crate::{
+    ask::{self, Ask},
+    config::AgentConfig,
+    controls::{Control, MAX_ACCEPTED, Store},
+    host,
+    ipc::{self, Caller},
+    transport::{Status, Stop, link},
+};
+
+/// Unanswered or declined questions allowed in [`ASK_WINDOW`]; accepting one
+/// starts the count again.
+const MAX_ASKS: usize = 6;
+const ASK_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// How often the internet connection is looked at (no traffic).
+const ONLINE_CHECK: Duration = Duration::from_secs(3);
+/// Time the connections have to close at shutdown.
+const CLOSING: Duration = Duration::from_secs(2);
+
+/// Identifies a connected window.
+pub(crate) type ClientId = u64;
+
+/// What happened.
+#[derive(Debug)]
+pub(crate) enum Event {
+    /// A window connected and said what it is.
+    Opened {
+        client: ClientId,
+        kind: ClientKind,
+        caller: Caller,
+        out: mpsc::Sender<AgentToWindow>,
+    },
+    /// The person did something in a window.
+    Said(ClientId, WindowToAgent),
+    /// A window closed.
+    Closed(ClientId),
+    /// A control machine asks for access.
+    Ask(Ask),
+    /// It hung up.
+    Withdrawn(RequestId),
+    /// It was accepted and has registered this computer.
+    Joined {
+        id: RequestId,
+        node_id: NodeId,
+        /// Told once the access is saved.
+        saved: oneshot::Sender<()>,
+    },
+    /// A link's connection changed.
+    Link {
+        key: PublicKeyBytes,
+        run: u64,
+        status: Status,
+    },
+}
+
+struct Client {
+    kind: ClientKind,
+    caller: Caller,
+    out: mpsc::Sender<AgentToWindow>,
+    /// The last state sent, without its countdown.
+    shown: Option<DeskState>,
+}
+
+/// A running [`link`].
+struct Running {
+    run: u64,
+    stop: oneshot::Sender<u32>,
+    status: Status,
+}
+
+/// The question on the screen.
+struct Asking {
+    ask: Ask,
+    until: Instant,
+}
+
+/// The control machine of the setup file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Home {
+    On,
+    /// A person here ended its access.
+    Off,
+    /// It refused or removed this computer.
+    Removed(Stop),
+}
+
+struct Desk {
+    endpoint: Endpoint,
+    config: AgentConfig,
+    identity: Arc<NodeIdentity>,
+    store: Store,
+    events: mpsc::Sender<Event>,
+    /// Mirrors the home link, for [`crate::run`]'s caller.
+    home_status: watch::Sender<Status>,
+
+    by_code: bool,
+    online: bool,
+    home: Home,
+    accepted: Vec<Control>,
+    links: HashMap<PublicKeyBytes, Running>,
+    tasks: JoinSet<(PublicKeyBytes, u64, Stop)>,
+    runs: u64,
+
+    asking: Option<Asking>,
+    /// When recent questions were shown.
+    asked: VecDeque<Instant>,
+    /// Accepted questions whose control machine has not registered us yet.
+    grants: HashMap<RequestId, Control>,
+    clients: HashMap<ClientId, Client>,
+}
+
+/// Runs the desk until `shutdown`, a new code, or (only if nobody can
+/// connect any more) the home control machine removing this computer.
+pub(crate) async fn run(
+    endpoint: &Endpoint,
+    config: AgentConfig,
+    address: Address,
+    identity: Arc<NodeIdentity>,
+    home_status: watch::Sender<Status>,
+    shutdown: impl Future<Output = ()>,
+) -> Stop {
+    let (events, mut inbox) = mpsc::channel(64);
+    let beacon = CodeBeacon::start(endpoint, &identity.public_key(), &config.codes)
+        .inspect_err(|err| tracing::error!(%err, "this computer cannot be found by its code"))
+        .ok()
+        .flatten();
+    let mut desk = Desk::new(
+        endpoint.clone(),
+        config,
+        identity,
+        home_status,
+        events.clone(),
+        beacon.is_some(),
+    );
+    // Dropped (and so stopped) with this function.
+    let mut helpers = JoinSet::new();
+    helpers.spawn(ipc::serve(address, events.clone()));
+    helpers.spawn(ask::listen(endpoint.clone(), events));
+
+    if desk.home == Home::On {
+        desk.start_home();
+    }
+    for control in desk.accepted.clone() {
+        desk.start(&control);
+    }
+
+    let mut online = interval(ONLINE_CHECK);
+    online.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    tokio::pin!(shutdown);
+    loop {
+        let until = desk.asking.as_ref().map(|asking| asking.until);
+        let stop = tokio::select! {
+            () = &mut shutdown => Some(Stop::Shutdown),
+            Some(event) = inbox.recv() => desk.handle(event),
+            Some(ended) = desk.tasks.join_next(), if !desk.tasks.is_empty() => {
+                ended.ok().and_then(|(key, run, stop)| desk.link_ended(&key, run, stop))
+            }
+            () = sleep_until(until.unwrap_or_else(Instant::now)), if until.is_some() => {
+                desk.answer(AskToControl::NoAnswer);
+                None
+            }
+            _ = online.tick() => None,
+        };
+        if let Some(stop) = stop {
+            // Someone who asked for a new code ended everyone's access.
+            let code = if stop == Stop::NewCode {
+                close::DISMISSED
+            } else {
+                close::NORMAL
+            };
+            desk.close(code).await;
+            return stop;
+        }
+        desk.online = desk.is_online();
+        desk.show();
+    }
+}
+
+impl Desk {
+    fn new(
+        endpoint: Endpoint,
+        config: AgentConfig,
+        identity: Arc<NodeIdentity>,
+        home_status: watch::Sender<Status>,
+        events: mpsc::Sender<Event>,
+        by_code: bool,
+    ) -> Self {
+        let store = Store::beside(&config.key_file);
+        Self {
+            endpoint,
+            home: if store.home_is_off() {
+                Home::Off
+            } else {
+                Home::On
+            },
+            accepted: store.load(),
+            by_code,
+            online: config.relays == Relays::Disabled,
+            config,
+            identity,
+            store,
+            events,
+            home_status,
+            links: HashMap::new(),
+            tasks: JoinSet::new(),
+            runs: 0,
+            asking: None,
+            asked: VecDeque::new(),
+            grants: HashMap::new(),
+            clients: HashMap::new(),
+        }
+    }
+
+    fn home_key(&self) -> PublicKeyBytes {
+        self.config.orchestrator_key
+    }
+
+    fn is_online(&self) -> bool {
+        self.config.relays == Relays::Disabled
+            || net::has_relay(&self.endpoint)
+            || self.links.values().any(|link| link.status.connected)
+    }
+
+    // ---- links ----------------------------------------------------------
+
+    fn start_home(&mut self) {
+        self.start_link(self.config.clone());
+    }
+
+    fn start(&mut self, control: &Control) {
+        let mut config = self.config.clone();
+        config.orchestrator_key = control.key;
+        config.orchestrator = control.addresses.join(",");
+        config.node_id = control.node_id.clone();
+        config.node_id_file = None;
+        config.enroll_token = None;
+        config.enroll_token_file = None;
+        // Only says where to find it: the endpoint's own relays stay.
+        config.relays = match (&control.relay, &self.config.relays) {
+            (Some(url), _) => Relays::Custom(vec![url.clone()]),
+            (None, Relays::Disabled) => Relays::Disabled,
+            (None, _) => Relays::Public,
+        };
+        self.start_link(config);
+    }
+
+    fn start_link(&mut self, config: AgentConfig) {
+        let key = config.orchestrator_key;
+        self.stop_link(&key, close::NORMAL);
+        self.runs += 1;
+        let run = self.runs;
+        let (stop, stopped) = oneshot::channel::<u32>();
+        let (status, mut changes) = watch::channel(Status::default());
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                let status = changes.borrow_and_update().clone();
+                if events.send(Event::Link { key, run, status }).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let (endpoint, identity) = (self.endpoint.clone(), Arc::clone(&self.identity));
+        self.tasks.spawn(async move {
+            let stopped = async { stopped.await.unwrap_or(close::NORMAL) };
+            let stop = link(endpoint, config, identity, status, stopped).await;
+            (key, run, stop)
+        });
+        self.links.insert(
+            key,
+            Running {
+                run,
+                stop,
+                status: Status::default(),
+            },
+        );
+    }
+
+    fn stop_link(&mut self, key: &PublicKeyBytes, code: u32) {
+        if let Some(link) = self.links.remove(key) {
+            let _ = link.stop.send(code);
+            if *key == self.home_key() {
+                self.home_status.send_replace(Status::default());
+            }
+        }
+    }
+
+    /// A link ended by itself: that control machine refuses this computer.
+    fn link_ended(&mut self, key: &PublicKeyBytes, run: u64, stop: Stop) -> Option<Stop> {
+        // One that was stopped here, or replaced, is not in the list.
+        if self.links.get(key).is_none_or(|link| link.run != run) {
+            return None;
+        }
+        self.links.remove(key);
+        if *key == self.home_key() {
+            self.home = Home::Removed(stop);
+            self.home_status.send_replace(Status::default());
+        } else {
+            tracing::warn!(control = %connect_code(key), "a control machine removed this computer");
+            self.forget(key);
+        }
+        // With connecting by code off, nobody can ever connect again.
+        match self.home {
+            Home::Removed(stop) if !self.by_code && self.accepted.is_empty() => Some(stop),
+            _ => None,
+        }
+    }
+
+    fn forget(&mut self, key: &PublicKeyBytes) {
+        self.accepted.retain(|control| control.key != *key);
+        if let Err(err) = self.store.remove(key) {
+            tracing::error!(%err, "cannot delete a control machine's access file");
+        }
+    }
+
+    async fn close(&mut self, code: u32) {
+        self.answer(AskToControl::Busy);
+        for (_, link) in self.links.drain() {
+            let _ = link.stop.send(code);
+        }
+        let _ = timeout(CLOSING, async {
+            while self.tasks.join_next().await.is_some() {}
+        })
+        .await;
+    }
+
+    // ---- questions ------------------------------------------------------
+
+    fn handle(&mut self, event: Event) -> Option<Stop> {
+        match event {
+            Event::Opened {
+                client,
+                kind,
+                caller,
+                out,
+            } => self.opened(client, kind, caller, out),
+            Event::Said(client, message) => return self.said(client, message),
+            Event::Closed(client) => {
+                self.clients.remove(&client);
+            }
+            Event::Ask(ask) => self.ask(ask),
+            Event::Withdrawn(id) => {
+                self.grants.remove(&id);
+                if self
+                    .asking
+                    .as_ref()
+                    .is_some_and(|asking| asking.ask.id == id)
+                {
+                    self.asking = None;
+                }
+            }
+            Event::Joined { id, node_id, saved } => {
+                self.joined(&id, node_id);
+                let _ = saved.send(());
+            }
+            Event::Link { key, run, status } => {
+                if let Some(link) = self.links.get_mut(&key)
+                    && link.run == run
+                {
+                    link.status = status.clone();
+                    if key == self.home_key() {
+                        self.home_status.send_replace(status);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether this control machine has access already.
+    fn allowed(&self, key: &PublicKeyBytes) -> bool {
+        if *key == self.home_key() {
+            self.home == Home::On
+        } else {
+            self.accepted.iter().any(|control| control.key == *key)
+        }
+    }
+
+    fn ask(&mut self, ask: Ask) {
+        if self.allowed(&ask.from.key) {
+            self.grant(ask);
+            return;
+        }
+        let now = Instant::now();
+        while self
+            .asked
+            .front()
+            .is_some_and(|shown| now.duration_since(*shown) >= ASK_WINDOW)
+        {
+            self.asked.pop_front();
+        }
+        // The same control machine calling again takes the place of its call.
+        if self
+            .asking
+            .as_ref()
+            .is_some_and(|asking| asking.ask.from.key == ask.from.key)
+        {
+            self.answer(AskToControl::Busy);
+        }
+        let home = ask.from.key == self.home_key();
+        let refusal = if self.clients.is_empty() {
+            Some(AskToControl::NobodyThere)
+        } else if self.asking.is_some()
+            || self.asked.len() >= MAX_ASKS
+            || (!home && self.accepted.len() >= MAX_ACCEPTED)
+        {
+            Some(AskToControl::Busy)
+        } else {
+            None
+        };
+        let from = connect_code(&ask.from.key);
+        if let Some(refusal) = refusal {
+            tracing::info!(%from, who = %ask.from.who, ?refusal, "a request to connect was not shown");
+            let _ = ask.answer.try_send(refusal);
+            return;
+        }
+        tracing::info!(%from, who = %ask.from.who, machine = %ask.from.machine, "asked to connect");
+        let _ = ask.answer.try_send(AskToControl::Ringing);
+        self.asked.push_back(now);
+        self.asking = Some(Asking {
+            ask,
+            until: now + self.config.answer_time,
+        });
+    }
+
+    /// Ends the question on the screen, if any, without giving access.
+    fn answer(&mut self, answer: AskToControl) {
+        if let Some(Asking { ask, .. }) = self.asking.take() {
+            tracing::info!(from = %connect_code(&ask.from.key), ?answer, "request to connect ended");
+            let _ = ask.answer.try_send(answer);
+        }
+    }
+
+    /// Says yes. Access starts when the control machine has registered this
+    /// computer ([`Self::joined`]).
+    fn grant(&mut self, ask: Ask) {
+        let accepted = AskToControl::Accepted {
+            agent_ver: env!("CARGO_PKG_VERSION").to_owned(),
+            os: Os::current(),
+            arch: Arch::current(),
+            hw_fp: host::hardware_fingerprint(),
+            hostname: host::hostname(),
+        };
+        if ask.answer.try_send(accepted).is_ok() {
+            self.grants.insert(ask.id, ask.from);
+        }
+    }
+
+    fn joined(&mut self, id: &RequestId, node_id: NodeId) {
+        // Gone if the person ended its access in the meantime.
+        let Some(mut control) = self.grants.remove(id) else {
+            return;
+        };
+        control.node_id = node_id;
+        tracing::info!(
+            control = %connect_code(&control.key),
+            who = %control.who,
+            node = %control.node_id,
+            "access given"
+        );
+        if control.key == self.home_key() {
+            if let Some(path) = &self.config.node_id_file
+                && let Err(err) = host::save_node_id(path, &control.node_id)
+            {
+                tracing::error!(%err, "cannot save the node id");
+            }
+            // The token's work is done, whether or not it was ever used.
+            self.config.enroll_token = None;
+            if let Some(path) = &self.config.enroll_token_file {
+                let _ = std::fs::remove_file(path);
+            }
+            self.config.node_id = control.node_id;
+            self.home_on();
+            return;
+        }
+        if let Err(err) = self.store.save(&control) {
+            tracing::error!(%err, "cannot save the access; it lasts until the agent restarts");
+        }
+        self.accepted.retain(|other| other.key != control.key);
+        self.start(&control);
+        self.accepted.push(control);
+    }
+
+    fn home_on(&mut self) {
+        if let Err(err) = self.store.set_home_off(false) {
+            tracing::error!(%err, "cannot save that access is on");
+        }
+        self.home = Home::On;
+        self.start_home();
+    }
+
+    // ---- windows --------------------------------------------------------
+
+    fn opened(
+        &mut self,
+        client: ClientId,
+        kind: ClientKind,
+        caller: Caller,
+        out: mpsc::Sender<AgentToWindow>,
+    ) {
+        if kind == ClientKind::Window {
+            // One window per person: the newest.
+            self.clients.retain(|_, other| {
+                let old = other.kind == ClientKind::Window && other.caller.who == caller.who;
+                if old {
+                    let _ = other.out.try_send(AgentToWindow::Replaced);
+                }
+                !old
+            });
+        }
+        self.clients.insert(
+            client,
+            Client {
+                kind,
+                caller,
+                out,
+                shown: None,
+            },
+        );
+    }
+
+    fn said(&mut self, client: ClientId, message: WindowToAgent) -> Option<Stop> {
+        // A window that was replaced has nothing more to say.
+        let from = self.clients.get(&client)?;
+        if !from.caller.may_accept
+            && matches!(
+                message,
+                WindowToAgent::Answer { accept: true, .. } | WindowToAgent::NewCode
+            )
+        {
+            let _ = from.out.try_send(AgentToWindow::AdminNeeded);
+            return None;
+        }
+        match message {
+            WindowToAgent::Hello { .. } => {}
+            WindowToAgent::Answer { request_id, accept } => {
+                // The answer to an older question answers nothing.
+                if self
+                    .asking
+                    .as_ref()
+                    .is_none_or(|asking| asking.ask.id != request_id)
+                {
+                    return None;
+                }
+                if !accept {
+                    self.answer(AskToControl::Declined);
+                } else if let Some(Asking { ask, .. }) = self.asking.take() {
+                    tracing::info!(from = %connect_code(&ask.from.key), "accepted at this computer");
+                    self.asked.clear();
+                    self.grant(ask);
+                }
+            }
+            WindowToAgent::Disconnect { control } => self.disconnect(&control),
+            WindowToAgent::Reconnect { control } => {
+                if control == self.home_key() && self.home == Home::Off && self.home_known() {
+                    tracing::info!("access turned on again at this computer");
+                    self.home_on();
+                }
+            }
+            WindowToAgent::NewCode => {
+                tracing::info!("a new code was asked for at this computer");
+                return Some(Stop::NewCode);
+            }
+        }
+        None
+    }
+
+    fn disconnect(&mut self, key: &PublicKeyBytes) {
+        self.grants.retain(|_, control| control.key != *key);
+        if *key == self.home_key() {
+            if self.home == Home::On {
+                self.home = Home::Off;
+                if let Err(err) = self.store.set_home_off(true) {
+                    tracing::error!(%err, "cannot save that access is off");
+                }
+            }
+        } else {
+            self.forget(key);
+        }
+        tracing::info!(control = %connect_code(key), "access ended at this computer");
+        self.stop_link(key, close::DISMISSED);
+    }
+
+    /// Whether the home control machine knows this computer or could still
+    /// enrol it. After a new code it does neither, so there is nothing to
+    /// turn on again.
+    fn home_known(&self) -> bool {
+        !self.config.node_id.0.is_empty()
+            || self.config.enroll_token.is_some()
+            || [&self.config.node_id_file, &self.config.enroll_token_file]
+                .into_iter()
+                .flatten()
+                .any(|path| path.exists())
+    }
+
+    fn controls(&self) -> Vec<ControlState> {
+        let state = |key: &PublicKeyBytes| {
+            let status = self.links.get(key).map(|link| &link.status);
+            let link = match status {
+                Some(status) if status.connected => LinkState::Connected,
+                Some(status) if status.waiting => LinkState::Waiting,
+                _ => LinkState::Connecting,
+            };
+            (link, status.map_or(0, |status| status.running))
+        };
+        let mut controls = Vec::new();
+        if self.home == Home::On || self.home_known() {
+            let (link, running) = match self.home {
+                Home::On => state(&self.home_key()),
+                Home::Off => (LinkState::Off, 0),
+                Home::Removed(_) => (LinkState::Removed, 0),
+            };
+            controls.push(ControlState {
+                key: self.home_key(),
+                who: String::new(),
+                machine: String::new(),
+                home: true,
+                link,
+                running,
+            });
+        }
+        controls.extend(self.accepted.iter().map(|control| {
+            let (link, running) = state(&control.key);
+            ControlState {
+                key: control.key,
+                who: control.who.clone(),
+                machine: control.machine.clone(),
+                home: false,
+                link,
+                running,
+            }
+        }));
+        controls
+    }
+
+    /// Tells every window what is new.
+    fn show(&mut self) {
+        let now = Instant::now();
+        let seconds_left = self.asking.as_ref().map_or(0, |asking| {
+            u32::try_from(asking.until.saturating_duration_since(now).as_secs()).unwrap_or(0)
+        });
+        let common = DeskState {
+            code: connect_code(&self.identity.public_key()),
+            online: self.online,
+            by_code: self.by_code,
+            controls: self.controls(),
+            ask: self.asking.as_ref().map(|Asking { ask, .. }| AskState {
+                request_id: ask.id.clone(),
+                who: ask.from.who.clone(),
+                machine: ask.from.machine.clone(),
+                number: connect_code(&ask.from.key),
+                seconds_left: 0,
+            }),
+            may_accept: false,
+            windows: 0,
+        };
+        let mut windows: HashMap<String, u32> = HashMap::new();
+        for client in self.clients.values() {
+            if client.kind == ClientKind::Window {
+                *windows.entry(client.caller.who.clone()).or_default() += 1;
+            }
+        }
+        let mut gone = HashSet::new();
+        for (id, client) in &mut self.clients {
+            let mut state = common.clone();
+            state.may_accept = client.caller.may_accept;
+            state.windows = windows.get(&client.caller.who).copied().unwrap_or(0);
+            if client.shown.as_ref() == Some(&state) {
+                continue;
+            }
+            client.shown = Some(state.clone());
+            if let Some(ask) = &mut state.ask {
+                ask.seconds_left = seconds_left;
+            }
+            // A window that does not keep up is closed.
+            if client.out.try_send(AgentToWindow::State(state)).is_err() {
+                gone.insert(*id);
+            }
+        }
+        self.clients.retain(|id, _| !gone.contains(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Person {
+        id: ClientId,
+        screen: mpsc::Receiver<AgentToWindow>,
+    }
+
+    async fn desk(dir: &std::path::Path) -> Desk {
+        let identity = Arc::new(NodeIdentity::generate().unwrap());
+        let net = net::NetConfig {
+            relays: Relays::Disabled,
+            ..net::NetConfig::default()
+        };
+        let endpoint = net::endpoint(&identity, &net).await.unwrap();
+        let mut config = AgentConfig::new(
+            PublicKeyBytes::from([1; 32]),
+            String::new(),
+            dir.join("node.key"),
+        );
+        config.relays = Relays::Disabled;
+        config.node_id = NodeId::from("n_home");
+        let (events, _) = mpsc::channel(8);
+        let (status, _) = watch::channel(Status::default());
+        Desk::new(endpoint, config, identity, status, events, true)
+    }
+
+    fn sit_down(desk: &mut Desk, id: ClientId, may_accept: bool) -> Person {
+        let (out, screen) = mpsc::channel(32);
+        let caller = Caller {
+            may_accept,
+            who: format!("person {id}"),
+        };
+        desk.opened(id, ClientKind::Window, caller, out);
+        Person { id, screen }
+    }
+
+    fn call(desk: &mut Desk, id: &str, key: u8) -> mpsc::Receiver<AskToControl> {
+        let (answer, answers) = mpsc::channel(2);
+        desk.ask(Ask {
+            id: RequestId::from(id),
+            from: Control {
+                key: PublicKeyBytes::from([key; 32]),
+                who: "alex".into(),
+                machine: "ALEX-PC".into(),
+                relay: None,
+                addresses: Vec::new(),
+                node_id: NodeId::from(""),
+            },
+            answer,
+        });
+        answers
+    }
+
+    fn answer(id: &str, accept: bool) -> WindowToAgent {
+        WindowToAgent::Answer {
+            request_id: RequestId::from(id),
+            accept,
+        }
+    }
+
+    #[tokio::test]
+    async fn giving_access_needs_an_administrator_and_ending_it_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = desk(dir.path()).await;
+        let mut child = sit_down(&mut desk, 1, false);
+        let mut call_1 = call(&mut desk, "r_1", 7);
+        assert_eq!(call_1.try_recv().unwrap(), AskToControl::Ringing);
+
+        assert_eq!(desk.said(child.id, answer("r_1", true)), None);
+        assert_eq!(child.screen.try_recv().unwrap(), AgentToWindow::AdminNeeded);
+        assert_eq!(desk.said(child.id, WindowToAgent::NewCode), None);
+        assert_eq!(child.screen.try_recv().unwrap(), AgentToWindow::AdminNeeded);
+        assert!(desk.asking.is_some() && desk.grants.is_empty());
+        assert!(call_1.try_recv().is_err(), "the caller hears nothing yet");
+        assert_eq!(desk.said(child.id, answer("r_1", false)), None);
+        assert_eq!(call_1.try_recv().unwrap(), AskToControl::Declined);
+
+        let mut call_2 = call(&mut desk, "r_2", 7);
+        assert_eq!(call_2.try_recv().unwrap(), AskToControl::Ringing);
+        let admin = sit_down(&mut desk, 2, true);
+        // An answer to the question before this one does not count.
+        desk.said(admin.id, answer("r_1", true));
+        assert!(desk.asking.is_some());
+        desk.said(admin.id, answer("r_2", true));
+        assert!(matches!(
+            call_2.try_recv().unwrap(),
+            AskToControl::Accepted { .. }
+        ));
+        desk.joined(&RequestId::from("r_2"), NodeId::from("n_2"));
+        assert_eq!(desk.store.load().len(), 1);
+
+        let control = PublicKeyBytes::from([7; 32]);
+        desk.said(child.id, WindowToAgent::Disconnect { control });
+        assert!(desk.store.load().is_empty() && desk.links.is_empty());
+        assert_eq!(
+            desk.said(admin.id, WindowToAgent::NewCode),
+            Some(Stop::NewCode)
+        );
+    }
+
+    /// Ending access also stops a call that was let in a moment ago and has
+    /// not finished joining, and nobody joins without having been accepted.
+    #[tokio::test]
+    async fn joining_needs_an_accept_that_still_stands() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = desk(dir.path()).await;
+        let admin = sit_down(&mut desk, 1, true);
+        let _call = call(&mut desk, "r_1", 7);
+        desk.joined(&RequestId::from("r_1"), NodeId::from("n_1"));
+        assert!(desk.store.load().is_empty(), "joined while still ringing");
+
+        desk.said(admin.id, answer("r_1", true));
+        let control = PublicKeyBytes::from([7; 32]);
+        desk.said(admin.id, WindowToAgent::Disconnect { control });
+        desk.joined(&RequestId::from("r_1"), NodeId::from("n_1"));
+        assert!(desk.store.load().is_empty() && desk.links.is_empty());
+    }
+
+    #[tokio::test]
+    async fn questions_are_few_and_one_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = desk(dir.path()).await;
+        let mut nobody = call(&mut desk, "r_0", 7);
+        assert_eq!(nobody.try_recv().unwrap(), AskToControl::NobodyThere);
+
+        let admin = sit_down(&mut desk, 1, true);
+        let mut first = call(&mut desk, "r_1", 7);
+        assert_eq!(first.try_recv().unwrap(), AskToControl::Ringing);
+        let mut other = call(&mut desk, "r_2", 8);
+        assert_eq!(other.try_recv().unwrap(), AskToControl::Busy);
+        // The same caller again takes the place of the first call.
+        let mut again = call(&mut desk, "r_3", 7);
+        assert_eq!(first.try_recv().unwrap(), AskToControl::Busy);
+        assert_eq!(again.try_recv().unwrap(), AskToControl::Ringing);
+        for number in 3..=MAX_ASKS {
+            desk.answer(AskToControl::Declined);
+            let id = format!("r_x{number}");
+            // Other callers do not get around the limit.
+            let key = 20 + u8::try_from(number).unwrap();
+            let mut next = call(&mut desk, &id, key);
+            assert_eq!(next.try_recv().unwrap(), AskToControl::Ringing);
+        }
+        desk.answer(AskToControl::Declined);
+        let mut late = call(&mut desk, "r_late", 7);
+        assert_eq!(late.try_recv().unwrap(), AskToControl::Busy);
+        assert!(desk.asking.is_none());
+        drop(admin);
+    }
+}

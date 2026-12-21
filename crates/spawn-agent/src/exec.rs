@@ -24,7 +24,7 @@ use spawn_proto::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::{Child, Command},
-    sync::{Semaphore, mpsc},
+    sync::{Semaphore, mpsc, watch},
     time::timeout,
 };
 
@@ -37,13 +37,43 @@ pub const MAX_CONCURRENT_JOBS: usize = 8;
 /// Time allowed for the control machine to send `Exec` on a new stream.
 const EXEC_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Limits concurrent jobs.
+/// Limits concurrent jobs and counts the ones running.
 #[derive(Clone)]
-pub struct JobSlots(Arc<Semaphore>);
+pub struct JobSlots {
+    permits: Arc<Semaphore>,
+    running: Arc<watch::Sender<u32>>,
+}
 
 impl Default for JobSlots {
     fn default() -> Self {
-        Self(Arc::new(Semaphore::new(MAX_CONCURRENT_JOBS)))
+        Self {
+            permits: Arc::new(Semaphore::new(MAX_CONCURRENT_JOBS)),
+            running: Arc::new(watch::Sender::new(0)),
+        }
+    }
+}
+
+impl JobSlots {
+    /// How many jobs are running, for the person at the computer.
+    #[must_use]
+    pub fn running(&self) -> watch::Receiver<u32> {
+        self.running.subscribe()
+    }
+}
+
+/// Counts a job while it runs, however it ends.
+struct Counted(Arc<watch::Sender<u32>>);
+
+impl Counted {
+    fn new(running: &Arc<watch::Sender<u32>>) -> Self {
+        running.send_modify(|count| *count += 1);
+        Self(Arc::clone(running))
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count = count.saturating_sub(1));
     }
 }
 
@@ -206,9 +236,10 @@ pub async fn serve_job(mut send: SendStream, mut recv: RecvStream, slots: JobSlo
         tracing::warn!("job stream did not start with Exec; ignored");
         return;
     };
-    let Ok(_permit) = slots.0.acquire().await else {
+    let Ok(_permit) = slots.permits.acquire().await else {
         return;
     };
+    let _counted = Counted::new(&slots.running);
     tracing::info!(job = %job_id, ?shell, timeout_s, "job started");
 
     // Messages for the control machine go through one writer task.

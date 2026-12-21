@@ -7,7 +7,9 @@ use std::{
 };
 
 use spawn_core::{
+    codes::CodeDirectory,
     conf::Conf,
+    ipc::Address,
     net::{self, Relays},
     paths,
 };
@@ -21,6 +23,8 @@ usage: spawn-agent                    install from a node setup file (what doubl
        spawn-agent install            the same, explicitly (Linux: run with sudo)
        spawn-agent uninstall [--purge] remove the agent (--purge also deletes its key)
        spawn-agent code               show this computer's connect code
+       spawn-agent accept             answer requests to connect in this terminal
+                                      (run as administrator or with sudo)
        spawn-agent status             show whether the agent is installed and enrolled
        spawn-agent [options]          run in this window (for testing)
 
@@ -33,6 +37,8 @@ options:
   --key-file PATH                   node key file          [SPAWN_KEY_FILE]
   --enroll TOKEN                    one-time enrolment token [SPAWN_ENROLL_TOKEN]
                                     (ignored once the node has enrolled)
+  --window NAME                     let a Spawn window connect on this channel, and
+                                    let others ask for access by code
   --print-fingerprint               create/load the key, print its fingerprint, exit
   --version | --help
 
@@ -65,12 +71,20 @@ pub struct AgentConfig {
     /// A file holding the enrolment token (left by the node setup); read
     /// when `enroll_token` is unset, deleted once the node has enrolled.
     pub enroll_token_file: Option<PathBuf>,
+    /// Where this computer's code is published, so that any control machine
+    /// can find it and ask for access. Used only with `window`.
+    pub codes: CodeDirectory,
+    /// The local channel for the Spawn window, where people accept and end
+    /// access. `None`: only the control machine above, no questions.
+    pub window: Option<Address>,
     /// Heartbeat interval.
     pub heartbeat: Duration,
     /// Reconnect backoff floor.
     pub backoff_min: Duration,
     /// Reconnect backoff ceiling.
     pub backoff_max: Duration,
+    /// How long a request to connect stays on the screen.
+    pub answer_time: Duration,
 }
 
 impl AgentConfig {
@@ -87,9 +101,12 @@ impl AgentConfig {
             node_id_file: None,
             enroll_token: None,
             enroll_token_file: None,
+            codes: CodeDirectory::Off,
+            window: None,
             heartbeat: Duration::from_secs(30),
             backoff_min: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),
+            answer_time: Duration::from_secs(120),
         }
     }
 }
@@ -144,6 +161,8 @@ pub enum Command {
         /// Wait for Enter before closing.
         pause: bool,
     },
+    /// Answer requests to connect in a terminal.
+    Accept,
     /// Show the installation status.
     Status,
     /// Print the node key fingerprint.
@@ -174,6 +193,9 @@ pub enum ConfigError {
     /// The relay setting is malformed.
     #[error("invalid --relay (use default, disabled, or https:// relay URLs)")]
     BadRelay,
+    /// The code directory setting is malformed.
+    #[error("invalid code_directory (use default, off, or an https:// address)")]
+    BadDirectory,
     /// The settings file is malformed or unreadable.
     #[error(transparent)]
     File(#[from] spawn_core::conf::ConfError),
@@ -230,6 +252,7 @@ fn subcommand(name: &str, args: impl Iterator<Item = String>) -> Result<Command,
         },
         "service" => Command::Service,
         "code" => Command::Code { pause },
+        "accept" => Command::Accept,
         _ => Command::Status,
     })
 }
@@ -247,7 +270,7 @@ pub fn parse(
     let mut args = args.into_iter().peekable();
     match args.peek().map(String::as_str) {
         None => return Ok(Command::DoubleClick),
-        Some(name @ ("install" | "uninstall" | "service" | "status" | "code")) => {
+        Some(name @ ("install" | "uninstall" | "service" | "status" | "code" | "accept")) => {
             let name = name.to_owned();
             args.next();
             return subcommand(&name, args);
@@ -261,6 +284,7 @@ pub fn parse(
     let mut key_file = env("SPAWN_KEY_FILE").map(PathBuf::from);
     let mut enroll_token = env("SPAWN_ENROLL_TOKEN");
     let mut config_file = env("SPAWN_AGENT_CONFIG").map(PathBuf::from);
+    let mut window = None;
     let mut print_fingerprint = false;
 
     while let Some(arg) = args.next() {
@@ -275,6 +299,7 @@ pub fn parse(
             "--relay" => relay = Some(value("--relay")?),
             "--key-file" => key_file = Some(PathBuf::from(value("--key-file")?)),
             "--enroll" => enroll_token = Some(value("--enroll")?),
+            "--window" => window = Some(Address::custom(&value("--window")?)),
             "--print-fingerprint" => print_fingerprint = true,
             "--version" | "-V" => return Ok(Command::Version),
             "--help" | "-h" => return Ok(Command::Help),
@@ -311,7 +336,12 @@ pub fn parse(
         .unwrap_or_default();
 
     let mut config = AgentConfig::new(control_key, orchestrator.unwrap_or_default(), key_file);
+    config.codes = match conf.get("code_directory") {
+        Some(codes) => codes.parse().map_err(|_| ConfigError::BadDirectory)?,
+        None => CodeDirectory::for_relays(&relays),
+    };
     config.relays = relays;
+    config.window = window;
     config.node_id_file = Some(host::node_id_file(&config.key_file));
     config.enroll_token_file = Some(enroll_token_file(&config.key_file));
     config.enroll_token = enroll_token
@@ -328,7 +358,10 @@ pub fn parse(
 pub fn installed(defaults: &Defaults) -> Result<AgentConfig, ConfigError> {
     let config = defaults.config_file.display().to_string();
     match parse(["--config".to_owned(), config], |_| None, defaults)? {
-        Command::Run(config) => Ok(*config),
+        Command::Run(mut config) => {
+            config.window = Some(Address::installed());
+            Ok(*config)
+        }
         _ => Err(ConfigError::BadArgument("unexpected settings".into())),
     }
 }

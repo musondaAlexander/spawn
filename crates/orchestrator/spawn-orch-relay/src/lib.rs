@@ -13,9 +13,13 @@
 //!   closes, and the agent reconnects with `Hello`. Refusals close with
 //!   `ENROLL_REFUSED`.
 //!
+//! In the other direction, [`Caller`] asks the person at a computer for
+//! access by its connect code; accepted computers then connect as above.
+//!
 //! The relay never decides who a node is: the [`NodeDirectory`] does (the
 //! registry, wired in by the orchestrator binary).
 
+mod ask;
 mod jobs;
 mod sessions;
 
@@ -36,14 +40,20 @@ use governor::{
 };
 use spawn_core::{
     identity::{Fingerprint, NodeIdentity},
-    net::{self, Connection, Endpoint, IncomingAddr, NetConfig, NetError, SendStream, VarInt},
+    net::{
+        self, Accepts, Connection, Endpoint, IncomingAddr, NetConfig, NetError, SendStream, VarInt,
+    },
 };
 use spawn_proto::{NodeToServer, ServerToNode, close, negotiate, read_frame, write_frame};
 use tokio::time::timeout;
 
+pub use ask::{Accepted, AskError, AskProgress, Caller, Introduction};
 pub use jobs::{ExecRequest, JobError, JobEvent, JobHandle};
 pub use sessions::{SessionInfo, Sessions};
-pub use spawn_core::net::Relays;
+pub use spawn_core::{
+    codes::{CodeDirectory, FindError},
+    net::Relays,
+};
 /// Protocol types that appear in the relay's interfaces.
 pub use spawn_proto::{
     Arch, Digest, EnrollToken, HealthSummary, NodeId, Os, OutputStream, PublicKeyBytes, Shell,
@@ -186,6 +196,10 @@ pub struct RelayConfig {
     /// Relay servers. [`RelayConfig::new`] leaves relays off; the control
     /// service sets them from `control.conf`.
     pub relays: Relays,
+    /// Where [`Caller`] looks up computers by code.
+    pub codes: CodeDirectory,
+    /// Direct address hints for computers that dial back after a call.
+    pub addresses: Vec<String>,
     /// Time allowed for a new connection to open its control stream and send `Hello`.
     pub hello_timeout: Duration,
     /// Enrolment attempts allowed per source IP in a burst.
@@ -208,6 +222,8 @@ impl RelayConfig {
         Self {
             listen,
             relays: Relays::Disabled,
+            codes: CodeDirectory::Off,
+            addresses: Vec::new(),
             hello_timeout: Duration::from_secs(10),
             enroll_burst: NonZeroU32::new(5).unwrap_or(NonZeroU32::MIN),
             enroll_replenish: Duration::from_secs(12),
@@ -240,6 +256,7 @@ pub struct Relay<D> {
     directory: Arc<D>,
     limiter: Arc<EnrollLimiter>,
     global: Arc<GlobalLimiter>,
+    number: String,
     config: RelayConfig,
     accepting: Arc<AtomicBool>,
 }
@@ -276,7 +293,7 @@ impl<D: NodeDirectory> Relay<D> {
             &NetConfig {
                 relays: config.relays.clone(),
                 bind: Some(config.listen),
-                accept: true,
+                accept: Accepts::Nodes,
             },
         )
         .await?;
@@ -286,6 +303,7 @@ impl<D: NodeDirectory> Relay<D> {
             directory,
             limiter: Arc::new(RateLimiter::hashmap(quota)),
             global: Arc::new(RateLimiter::direct(global)),
+            number: ask::number_of(&identity.public_key()),
             config,
             accepting: Arc::new(AtomicBool::new(true)),
         })
@@ -309,6 +327,18 @@ impl<D: NodeDirectory> Relay<D> {
     #[must_use]
     pub fn sessions(&self) -> Arc<Sessions> {
         Arc::clone(&self.sessions)
+    }
+
+    /// Calls computers by their connect code.
+    #[must_use]
+    pub fn caller(&self) -> Caller {
+        Caller {
+            endpoint: self.endpoint.clone(),
+            directory: self.config.codes.clone(),
+            relay: self.config.relays.hint(),
+            addresses: self.config.addresses.clone(),
+            number: self.number.clone(),
+        }
     }
 
     /// `true` while the relay accepts connections (for `/readyz`).

@@ -18,6 +18,7 @@ getrandom.workspace = true
 sha2.workspace = true
 spawn-proto.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, optional = true }
 zeroize.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -35,7 +36,9 @@ install = ["dep:windows-service"]
 tls = ["dep:rcgen", "dep:rustls", "dep:rustls-webpki"]
 # Node transport shared by the agent and the relay: iroh (QUIC dialled by
 # public key, NAT traversal, relay fallback).
-transport = ["tls", "dep:iroh"]
+transport = ["tls", "dep:iroh", "dep:tokio", "tokio/rt", "tokio/time"]
+# The agent's local channel to its window: a named pipe or a Unix socket.
+ipc = ["dep:tokio", "tokio/net", "tokio/rt", "tokio/time"]
 
 [lints]
 workspace = true

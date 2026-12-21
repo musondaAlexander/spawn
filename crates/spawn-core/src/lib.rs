@@ -10,12 +10,18 @@
 //! - `tls` (feature `tls`): HTTPS configs with public-key pinning.
 //! - `net` (feature `transport`): the node transport, iroh endpoints
 //!   addressed by public key.
+//! - `codes` (feature `transport`): finding a computer by its connect code.
+//! - `ipc` (feature `ipc`): the agent's local channel to its window.
 
 pub mod bundle;
+#[cfg(feature = "transport")]
+pub mod codes;
 pub mod conf;
 pub mod identity;
 #[cfg(feature = "install")]
 pub mod install;
+#[cfg(feature = "ipc")]
+pub mod ipc;
 pub mod join;
 #[cfg(feature = "transport")]
 pub mod net;

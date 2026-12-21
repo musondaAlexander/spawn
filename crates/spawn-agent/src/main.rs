@@ -8,7 +8,7 @@ use std::{process::ExitCode, sync::Arc};
 use spawn_agent::{
     AgentConfig, Status, Stop,
     config::{self, Command, Defaults, USAGE},
-    setup,
+    console, setup, start_over,
 };
 use spawn_core::{
     identity::{NodeIdentity, connect_code},
@@ -102,6 +102,13 @@ fn main() -> ExitCode {
             }
             exit(i32::from(!found))
         }
+        Command::Accept => match console::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Status => {
             println!("{}", setup::status());
             ExitCode::SUCCESS
@@ -114,7 +121,7 @@ fn main() -> ExitCode {
                 eprintln!("spawn-agent: {err}");
                 return ExitCode::FAILURE;
             }
-            exit(run_agent(*config, ctrl_c_or_term()))
+            exit(run_agent(&config, ctrl_c_or_term()))
         }
     }
 }
@@ -153,7 +160,7 @@ fn service(defaults: &Defaults) -> ExitCode {
             let shutdown = async {
                 let _ = tokio::task::spawn_blocking(move || stop.wait()).await;
             };
-            u32::try_from(run_agent(config.clone(), shutdown)).unwrap_or(1)
+            u32::try_from(run_agent(&config, shutdown)).unwrap_or(1)
         });
         match result {
             Ok(()) => ExitCode::SUCCESS,
@@ -165,7 +172,7 @@ fn service(defaults: &Defaults) -> ExitCode {
         }
     }
     #[cfg(not(windows))]
-    exit(run_agent(config, ctrl_c_or_term()))
+    exit(run_agent(&config, ctrl_c_or_term()))
 }
 
 /// Ctrl-C, or SIGTERM on Unix (systemd stop).
@@ -192,10 +199,10 @@ async fn ctrl_c_or_term() {
     tracing::info!("shutdown requested");
 }
 
-/// Loads the identity and runs the agent; returns the exit code
-/// (0 stopped, 1 error, 3 revoked, 4 enrolment refused).
-fn run_agent(config: AgentConfig, shutdown: impl Future<Output = ()>) -> i32 {
-    let identity = match NodeIdentity::load_or_create(&config.key_file) {
+/// Loads (or creates) this computer's identity and publishes what everyone
+/// on the computer may see of it: the fingerprint and the connect code.
+fn load_identity(config: &AgentConfig) -> Option<Arc<NodeIdentity>> {
+    match NodeIdentity::load_or_create(&config.key_file) {
         Ok((identity, created)) => {
             tracing::info!(
                 fingerprint = %identity.fingerprint(),
@@ -211,14 +218,18 @@ fn run_agent(config: AgentConfig, shutdown: impl Future<Output = ()>) -> i32 {
             if let Err(err) = setup::write_code(&code, &connect_code(&identity.public_key())) {
                 tracing::warn!(%err, file = %code.display(), "cannot write the connect code file");
             }
-            Arc::new(identity)
+            Some(Arc::new(identity))
         }
         Err(err) => {
             tracing::error!(%err, "cannot load node identity");
-            return 1;
+            None
         }
-    };
+    }
+}
 
+/// Runs the agent; returns the exit code (0 stopped, 1 error, 3 revoked,
+/// 4 enrolment refused).
+fn run_agent(config: &AgentConfig, shutdown: impl Future<Output = ()>) -> i32 {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -229,14 +240,29 @@ fn run_agent(config: AgentConfig, shutdown: impl Future<Output = ()>) -> i32 {
             return 1;
         }
     };
-    let (status, _) = watch::channel(Status::default());
-    match runtime.block_on(spawn_agent::run(config, identity, status, shutdown)) {
-        Ok(Stop::Shutdown) => 0,
-        Ok(Stop::Revoked) => 3,
-        Ok(Stop::EnrollRefused) => 4,
-        Err(err) => {
-            tracing::error!(%err, "agent stopped");
-            1
+    runtime.block_on(async {
+        tokio::pin!(shutdown);
+        loop {
+            let Some(identity) = load_identity(config) else {
+                return 1;
+            };
+            let (status, _) = watch::channel(Status::default());
+            let stop = spawn_agent::run(config.clone(), identity, status, shutdown.as_mut()).await;
+            match stop {
+                Ok(Stop::Shutdown) => return 0,
+                Ok(Stop::Revoked) => return 3,
+                Ok(Stop::EnrollRefused) => return 4,
+                Ok(Stop::NewCode) => {
+                    if let Err(err) = start_over(&config.key_file) {
+                        tracing::error!(%err, "cannot replace this computer's key");
+                        return 1;
+                    }
+                }
+                Err(err) => {
+                    tracing::error!(%err, "agent stopped");
+                    return 1;
+                }
+            }
         }
-    }
+    })
 }

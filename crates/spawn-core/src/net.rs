@@ -24,7 +24,7 @@ pub use iroh::{
     },
 };
 use iroh::{
-    RelayMode, RelayUrl, SecretKey,
+    RelayMode, RelayUrl, SecretKey, Watcher as _,
     endpoint::{QuicTransportConfig, presets},
 };
 use spawn_proto::PublicKeyBytes;
@@ -33,6 +33,9 @@ use crate::identity::NodeIdentity;
 
 /// ALPN protocol identifier for protocol v1.
 pub const ALPN: &[u8] = b"spawn/1";
+/// ALPN for connecting by code: a control machine asks the person at a node
+/// (`spawn_proto::AskToNode`).
+pub const ASK_ALPN: &[u8] = b"spawn-ask/1";
 /// Keep-alive, so NAT bindings stay open between heartbeats.
 pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// A connection with no traffic for this long is considered dead.
@@ -47,6 +50,9 @@ pub enum NetError {
     /// A control machine key is not 64 hex characters.
     #[error("invalid control machine key (expected 64 hex characters)")]
     Key,
+    /// A code directory setting is not `default`, `off` or a URL.
+    #[error("invalid code directory: use default, off, or an https:// URL")]
+    Directory,
     /// The endpoint could not start.
     #[error("cannot start the network endpoint: {0}")]
     Bind(String),
@@ -113,6 +119,18 @@ impl fmt::Display for Relays {
     }
 }
 
+/// Which incoming connections an endpoint takes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Accepts {
+    /// None: it only dials.
+    #[default]
+    Nothing,
+    /// Nodes (the control service).
+    Nodes,
+    /// Control machines asking the person at this node for access.
+    Asks,
+}
+
 /// How to set up an endpoint.
 #[derive(Debug, Clone, Default)]
 pub struct NetConfig {
@@ -121,8 +139,8 @@ pub struct NetConfig {
     /// Fixed UDP address to bind (the control service's node port), or an
     /// ephemeral port.
     pub bind: Option<SocketAddr>,
-    /// Accept incoming Spawn connections (the control service).
-    pub accept: bool,
+    /// Incoming connections it takes.
+    pub accept: Accepts,
 }
 
 /// An iroh endpoint for `identity`.
@@ -146,8 +164,10 @@ pub async fn endpoint(identity: &NodeIdentity, config: &NetConfig) -> Result<End
         Relays::Disabled => Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled),
     };
     builder = builder.secret_key(secret).transport_config(transport);
-    if config.accept {
-        builder = builder.alpns(vec![ALPN.to_vec()]);
+    match config.accept {
+        Accepts::Nothing => {}
+        Accepts::Nodes => builder = builder.alpns(vec![ALPN.to_vec()]),
+        Accepts::Asks => builder = builder.alpns(vec![ASK_ALPN.to_vec()]),
     }
     if let Some(addr) = config.bind {
         builder = builder
@@ -158,6 +178,17 @@ pub async fn endpoint(identity: &NodeIdentity, config: &NetConfig) -> Result<End
         .bind()
         .await
         .map_err(|err| NetError::Bind(err.to_string()))
+}
+
+/// Whether the endpoint is connected to a relay server, which means it has
+/// internet and can be reached. Looks only; causes no traffic.
+#[must_use]
+pub fn has_relay(endpoint: &Endpoint) -> bool {
+    endpoint
+        .home_relay_status()
+        .get()
+        .iter()
+        .any(iroh::endpoint::RelayStatus::is_connected)
 }
 
 /// The authenticated public key of a connection's peer.
@@ -274,7 +305,7 @@ mod tests {
             &NetConfig {
                 relays: Relays::Disabled,
                 bind: Some("127.0.0.1:0".parse().unwrap()),
-                accept: true,
+                accept: Accepts::Nodes,
             },
         )
         .await
@@ -330,7 +361,7 @@ mod tests {
             &NetConfig {
                 relays: Relays::Public,
                 bind: None,
-                accept: true,
+                accept: Accepts::Nodes,
             },
         )
         .await

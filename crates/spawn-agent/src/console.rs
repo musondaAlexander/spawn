@@ -1,0 +1,237 @@
+//! `spawn-agent accept`: answering requests to connect in a terminal, for
+//! computers without a Spawn window (Linux, servers). The agent checks that
+//! the person is an administrator; this program only asks them.
+
+use std::io::{self, IsTerminal, Write};
+
+use spawn_core::ipc::{self as channel, Address};
+use spawn_proto::{
+    ipc::{AgentToWindow, AskState, ClientKind, DeskState, IPC_VER, LinkState, WindowToAgent},
+    read_frame, write_frame,
+};
+use tokio::sync::mpsc;
+
+/// Shows requests and asks for answers until the terminal is closed.
+///
+/// # Errors
+/// A message for the person at the terminal.
+pub async fn accept(address: &Address) -> Result<(), String> {
+    let gone = "Spawn Agent stopped. Start it again, then run this command again.";
+    let stream = channel::connect(address).await.map_err(|err| {
+        if err.kind() == io::ErrorKind::PermissionDenied {
+            if cfg!(windows) {
+                "Open a terminal as administrator and run this again.".to_owned()
+            } else {
+                "Run this with sudo.".to_owned()
+            }
+        } else {
+            "Spawn Agent is not running on this computer.".to_owned()
+        }
+    })?;
+    let (mut read, mut write) = tokio::io::split(stream);
+    let hello = WindowToAgent::Hello {
+        ipc_ver: IPC_VER,
+        kind: ClientKind::Console,
+    };
+    write_frame(&mut write, &hello)
+        .await
+        .map_err(|_| gone.to_owned())?;
+
+    // Reading frames and reading lines each get a task of their own:
+    // neither may be interrupted halfway.
+    let (heard, mut messages) = mpsc::channel(8);
+    tokio::spawn(async move {
+        while let Ok(Some(message)) = read_frame::<_, AgentToWindow>(&mut read).await {
+            if heard.send(message).await.is_err() {
+                return;
+            }
+        }
+    });
+    let (typed, mut lines) = mpsc::channel::<String>(1);
+    std::thread::spawn(move || {
+        for line in io::stdin().lines() {
+            let Ok(line) = line else { return };
+            if typed.blocking_send(line).is_err() {
+                return;
+            }
+        }
+    });
+
+    let mut shown: Option<DeskState> = None;
+    loop {
+        tokio::select! {
+            message = messages.recv() => match message {
+                None => return Err(gone.to_owned()),
+                Some(AgentToWindow::State(state)) => {
+                    if let Some(text) = news(shown.as_ref(), &state) {
+                        print!("{text}");
+                        let _ = io::stdout().flush();
+                    }
+                    shown = Some(state);
+                }
+                Some(AgentToWindow::AdminNeeded) => {
+                    println!("Only an administrator of this computer can accept.");
+                }
+                Some(AgentToWindow::Outdated) => {
+                    return Err("Spawn Agent was updated. Run this command again.".to_owned());
+                }
+                Some(AgentToWindow::Replaced) => return Ok(()),
+            },
+            line = lines.recv() => {
+                // End of input: nobody can answer here any more.
+                let Some(line) = line else { return Ok(()) };
+                let ask = shown.as_ref().and_then(|state| state.ask.as_ref());
+                let (Some(ask), Some(accept)) = (ask, yes_or_no(&line)) else {
+                    if ask.is_some() {
+                        print!("Type yes or no: ");
+                        let _ = io::stdout().flush();
+                    }
+                    continue;
+                };
+                let answer = WindowToAgent::Answer {
+                    request_id: ask.request_id.clone(),
+                    accept,
+                };
+                write_frame(&mut write, &answer)
+                    .await
+                    .map_err(|_| gone.to_owned())?;
+            }
+        }
+    }
+}
+
+/// Runs [`accept`] on its own small runtime; for `main`.
+///
+/// # Errors
+/// As [`accept`].
+pub fn run() -> Result<(), String> {
+    if !io::stdin().is_terminal() {
+        return Err("Run this in a terminal: it asks you before anyone gets in.".to_owned());
+    }
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| err.to_string())?
+        .block_on(accept(&Address::installed()))
+}
+
+/// Accepting needs a whole word: a stray key gives nobody access.
+fn yes_or_no(line: &str) -> Option<bool> {
+    match line.trim().to_lowercase().as_str() {
+        "yes" => Some(true),
+        "no" | "n" => Some(false),
+        _ => None,
+    }
+}
+
+fn question(ask: &AskState) -> String {
+    let who = if ask.who.is_empty() {
+        "Someone"
+    } else {
+        &ask.who
+    };
+    let from = if ask.machine.is_empty() {
+        String::new()
+    } else {
+        format!(" on {}", ask.machine)
+    };
+    format!(
+        "\n{who}{from} asks to connect to this computer.\n\
+         Their number is {}. Compare it with what they tell you.\n\
+         They will be able to run any command on this computer, until you end their access.\n\
+         Accept? Type yes or no: ",
+        ask.number
+    )
+}
+
+/// What to print when the state changed, if anything.
+fn news(before: Option<&DeskState>, now: &DeskState) -> Option<String> {
+    let asked = |state: Option<&DeskState>| {
+        state
+            .and_then(|state| state.ask.as_ref())
+            .map(|ask| ask.request_id.clone())
+    };
+    let mut text = String::new();
+    if before.is_none() {
+        text = format!(
+            "This computer's code: {}\n\
+             Read it to the person who will help you, and leave this open. Ctrl+C stops it.\n",
+            now.code
+        );
+        if !now.by_code {
+            text.push_str(
+                "Connecting by code is off here: only the control machine this computer\n\
+                 was set up for can ask.\n",
+            );
+        }
+    }
+    if asked(before) != asked(Some(now)) {
+        match &now.ask {
+            Some(ask) => text.push_str(&question(ask)),
+            None => text.push_str("\nThe request has ended.\n"),
+        }
+    }
+    for control in &now.controls {
+        let was = before
+            .and_then(|state| state.controls.iter().find(|other| other.key == control.key))
+            .map(|other| other.link);
+        if control.link == LinkState::Connected && was != Some(LinkState::Connected) {
+            let who = if control.who.is_empty() {
+                "Your support team"
+            } else {
+                &control.who
+            };
+            text.push_str(&format!("{who} is connected.\n"));
+        }
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spawn_proto::RequestId;
+
+    fn asking() -> DeskState {
+        DeskState {
+            code: "813 542 116".into(),
+            online: true,
+            by_code: true,
+            ask: Some(AskState {
+                request_id: RequestId::from("r_1"),
+                who: "alex".into(),
+                machine: "ALEX-PC".into(),
+                number: "204 118 733".into(),
+                seconds_left: 120,
+            }),
+            ..DeskState::default()
+        }
+    }
+
+    #[test]
+    fn only_a_whole_yes_accepts() {
+        for line in ["yes", " YES ", "Yes\r"] {
+            assert_eq!(yes_or_no(line), Some(true), "{line:?}");
+        }
+        for line in ["", "y", "yess", "ok", "yes please"] {
+            assert_eq!(yes_or_no(line), None, "{line:?}");
+        }
+        assert_eq!(yes_or_no("no"), Some(false));
+    }
+
+    #[test]
+    fn a_request_is_announced_once_with_what_it_means() {
+        let quiet = DeskState {
+            ask: None,
+            ..asking()
+        };
+        let first = news(None, &quiet).unwrap();
+        assert!(first.contains("813 542 116") && !first.contains("Accept?"));
+        let text = news(Some(&quiet), &asking()).unwrap();
+        for part in ["alex on ALEX-PC", "204 118 733", "any command", "yes or no"] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert_eq!(news(Some(&asking()), &asking()), None);
+        assert!(news(Some(&asking()), &quiet).unwrap().contains("ended"));
+    }
+}
