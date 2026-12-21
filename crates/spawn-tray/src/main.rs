@@ -46,7 +46,8 @@ fn main() -> std::process::ExitCode {
     }
     let code = match (words.first().map(String::as_str), elevated_request) {
         // The copies of this program that Windows runs as administrator.
-        (Some("install"), Some(request)) => setup::install(&request),
+        // Also an update by an administrator, without a window.
+        (Some("install"), request) => setup::install(request.as_deref()),
         (Some("accept"), Some(_)) => words.get(1).map_or(2, |id| {
             agent::act_as_administrator(&address, agent::Act::Accept(RequestId(id.clone())))
         }),

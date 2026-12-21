@@ -248,7 +248,17 @@ pub(crate) fn button(ui: &mut Ui, kind: Kind, words: &str, width: f32, enabled: 
         .stroke(Stroke::new(1.0, line))
         .corner_radius(CornerRadius::same(6))
         .min_size(egui::vec2(width, height));
-    let response = ui.add_enabled(enabled, button);
+    // A button of a set width has its words in the middle.
+    let response = if width > 0.0 {
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::centered_and_justified(egui::Direction::TopDown),
+            |ui| ui.add_enabled(enabled, button),
+        )
+        .inner
+    } else {
+        ui.add_enabled(enabled, button)
+    };
     if response.has_focus() {
         let ring = if kind == Kind::OnDisplay {
             colours.lcd_ink

@@ -28,18 +28,15 @@ use crate::{
     window,
 };
 
-/// The agent program in a node setup file.
-const AGENT_ENTRY: &str = "agent";
-/// This program, in the agent's own setup file.
-const WINDOW_ENTRY: &str = "window";
 /// How both setup programs report a failure.
 const FAILED: &str = "Setup did not finish: ";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Whether this program is a node setup file.
 pub(crate) fn is_setup_file() -> bool {
-    Bundle::read_own()
-        .is_ok_and(|own| own.get(AGENT_ENTRY).is_some() && own.get(join::BUNDLE_ENTRY).is_some())
+    Bundle::read_own().is_ok_and(|own| {
+        own.get(join::AGENT_ENTRY).is_some() && own.get(join::BUNDLE_ENTRY).is_some()
+    })
 }
 
 /// Shows the setup window; returns the exit code.
@@ -50,20 +47,23 @@ pub(crate) fn run() -> i32 {
 
 // ---- the work, as administrator --------------------------------------------
 
-/// The elevated copy: installs and reports through the request's progress
-/// file. Returns the exit code.
-pub(crate) fn install(request: &Path) -> i32 {
-    install::with_admin_rights(&["install"], Some(request), unpack)
+/// Installs. Started by [`run`] through Windows' permission prompt, it
+/// reports through the request's progress file; run as `install` by an
+/// administrator or the system (an update over Spawn itself), it needs no
+/// window. Returns the exit code.
+pub(crate) fn install(request: Option<&Path>) -> i32 {
+    install::with_admin_rights(&["install"], request, unpack)
 }
 
 fn unpack(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String> {
     let own = Bundle::read_own().map_err(|err| err.to_string())?;
-    let (Some(agent), Some(code)) = (own.get(AGENT_ENTRY), own.get(join::BUNDLE_ENTRY)) else {
+    let (Some(agent), Some(code)) = (own.get(join::AGENT_ENTRY), own.get(join::BUNDLE_ENTRY))
+    else {
         return Err("this file is not a setup file".into());
     };
     let setup = Bundle::assemble(
         agent,
-        &[(join::BUNDLE_ENTRY, code), (WINDOW_ENTRY, &own.exe)],
+        &[(join::BUNDLE_ENTRY, code), (join::WINDOW_ENTRY, &own.exe)],
     );
     let program = paths::agent_install_dir().join("spawn-agent-setup.exe");
     install::install_file(&setup, &program, true).map_err(|err| err.to_string())?;
@@ -210,7 +210,7 @@ fn screen(ui: &mut Ui, stage: &Stage) -> bool {
     look::display(ui, 150.0, |ui| {
         look::title(ui, "Spawn setup");
         look::number(ui, "Get help");
-        look::text(ui, "from someone who is not with you, on this computer.");
+        look::text(ui, "from your support team, wherever they are.");
     });
     look::body(ui, |ui| match stage {
         Stage::Start => {
