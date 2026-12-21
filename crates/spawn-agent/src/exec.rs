@@ -52,8 +52,7 @@ fn shell_command(shell: Shell, command: &str) -> Command {
     match shell {
         #[cfg(windows)]
         Shell::Default | Shell::Pwsh => {
-            // UTF-8 output whatever the console code page; encoded so that no
-            // quoting can change the command.
+            // UTF-8 output whatever the console code page.
             let script = format!(
                 "$ProgressPreference = 'SilentlyContinue'\n\
                  $OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8\n{command}"
@@ -64,16 +63,17 @@ fn shell_command(shell: Shell, command: &str) -> Command {
                 spawn_core::install::powershell()
             };
             let mut cmd = Command::new(program);
-            // Text, not CLIXML, on redirected stdout/stderr.
             cmd.args([
                 "-NoProfile",
                 "-NonInteractive",
                 "-ExecutionPolicy",
                 "Bypass",
             ])
-            .args(["-OutputFormat", "Text"])
-            .arg("-EncodedCommand")
-            .arg(spawn_core::install::encode_command(&script));
+            // One argument, so its quoting is undone exactly. Not
+            // `-EncodedCommand`: that writes errors as XML (CLIXML), on some
+            // Windows builds even with `-OutputFormat Text`.
+            .arg("-Command")
+            .arg(script);
             cmd
         }
         #[cfg(windows)]
@@ -182,6 +182,7 @@ async fn pump(
 }
 
 /// How a job ended.
+#[derive(Debug)]
 enum End {
     Exited(i32),
     TimedOut,
@@ -408,6 +409,44 @@ mod tests {
         assert_eq!(stdout.trim(), "value=hello-env");
         assert_eq!(stderr.trim(), "to stderr");
         assert!(matches!(end, End::Exited(3)));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn powershell_gets_the_command_unchanged() {
+        // Everything that means something to a command line or a shell.
+        let text = r#"a "quoted" \"\\" 'x' C:\dir\ %PATH% & | < > ^ $x `t é 日本 -- - \"#;
+        let command = format!("Write-Output '{}'", text.replace('\'', "''"));
+        let (stdout, stderr, end) = exec(Shell::Default, &command, 60).await;
+        assert_eq!(stdout.trim_end(), text);
+        assert_eq!(stderr, "");
+        assert!(matches!(end, End::Exited(0)));
+
+        let lines =
+            "function twice($x) {\n  $x * 2\n}\n# comment \"here\"\ntwice 21\n@\"\na\nb\n\"@\n";
+        let (stdout, _, end) = exec(Shell::Default, lines, 60).await;
+        assert_eq!(stdout.lines().collect::<Vec<_>>(), ["42", "a", "b"]);
+        assert!(matches!(end, End::Exited(0)));
+    }
+
+    /// Errors are read by people: words, not PowerShell's XML.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn powershell_errors_are_readable() {
+        for (command, words, code) in [
+            (r"Get-Item C:\spawn-no-such-file", "Cannot find path", 1),
+            ("throw 'it broke'", "it broke", 1),
+            ("Get-Item (", "expression", 1),
+            ("Write-Error 'first'; exit 7", "first", 7),
+        ] {
+            let (_, stderr, end) = exec(Shell::Default, command, 60).await;
+            assert!(stderr.contains(words), "{command}: {stderr}");
+            assert!(!stderr.contains("CLIXML"), "{command}: {stderr}");
+            assert!(
+                matches!(end, End::Exited(found) if found == code),
+                "{command}: {end:?}"
+            );
+        }
     }
 
     #[cfg(windows)]
