@@ -389,3 +389,14 @@ Goal (the user, 2026-12-14): when a machine connects, Claude can reach it, send 
 - **Fixed on the way:** PowerShell errors arrived as XML (CLIXML) on Windows build 26300, which ignores `-OutputFormat Text`; the agent now starts PowerShell with `-Command`, tested with awkward quoting and unchanged exit codes.
 - **For the user's review:** G7 needs a row for `POST /api/v1/dashboard-links`, and `tests/dashboard.rs` in `spawn-orch-web` is the draft of its other additions. Human-eyes paths touched: registry (`node_by_code`, `renew`), dashboard sign-in and forms, both installers, agent exec.
 - **Next:** TM.2 (a dropped `spawn exec` connection still stops its command), then TM.5.
+
+### Connecting by code alone, and the window on the target (2026-12-21, in progress)
+Asked for by the user: reach any computer with only its code, once the person there accepts, and give that computer a real window.
+- **Done and committed:** the messages, the code directory, asking and accepting in the agent, `Registry::adopt`, and calling from the dashboard.
+- **Done:** `spawn-tray` for Windows: the window (code, Copy, who has access, End access, Allow again, Get a new code, the question with Accept and Decline), the icon near the clock (`--background`), the setup window, and the administrator prompt for people who are not administrators. Looked at in dark mode with `examples/pretend_agent.rs`. Not looked at: light mode, the icon, the setup window, the administrator prompt.
+- **Not done, so no setup file contains the window yet:**
+  1. `spawn-agent/src/setup.rs`: write the bundle's `window` entry to `paths::agent_window_exe()`, close a running one first (`install::end_program`), `add_autostart` with `--background`, a Start menu entry "Spawn" in place of `CODE_SHORTCUT`, clear `home.off`, undo all of it in `uninstall`. Setup still detects a refused setup file by the service being `Stopped`, which no longer happens when connecting by code is on: read the home `LinkState` over the local channel instead.
+  2. `xtask/src/dist.rs`: build `spawn-tray` and add it as `window-windows-x86_64`. `spawn-orchestrator/src/setup.rs`: the Windows node setup is that program with the entries `agent` and `join` (the names `spawn-tray/src/setup.rs` reads); the Linux one stays as it is.
+  3. Checks never run on this work: the agent built and run on Linux (local socket, `spawn-agent accept`), `cargo xtask size-check` (G2), `cargo xtask dist`, the whole flow over the internet.
+  4. Docs: DECISIONS (unsafe code in `spawn-agent/src/ipc/windows.rs` and `spawn-core/src/ipc.rs`, the public code directory, who may accept, several control machines), README, `docs/protocol.md`, `docs/api.md`.
+- **Asked for by the user, not started:** install the new version on `desktop-j1o6kj4` over the existing connection. Setup stops the agent that runs the command, so it has to run detached from the agent, and a failure there cuts the connection.
