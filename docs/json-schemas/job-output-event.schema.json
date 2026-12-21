@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OutputEvent",
+  "description": "One line of `GET /api/v1/jobs/{id}/output?follow=true`.",
+  "oneOf": [
+    {
+      "description": "More output, as UTF-8 text (invalid bytes replaced).",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "The text.",
+          "type": "string"
+        },
+        "event": {
+          "type": "string",
+          "const": "output"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ]
+    },
+    {
+      "description": "Sent during long silences; ignore it.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "keepalive"
+        }
+      },
+      "required": [
+        "event"
+      ]
+    },
+    {
+      "description": "The job ended on the node and all kept output was sent. The last line.",
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "end"
+        }
+      },
+      "$ref": "#/$defs/JobNodeStatus",
+      "required": [
+        "event"
+      ]
+    }
+  ],
+  "$defs": {
+    "JobNodeStatus": {
+      "description": "One node's part of a job, in job history.",
+      "type": "object",
+      "properties": {
+        "display_name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Duration on the node.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "exit_code": {
+          "description": "Exit code, when the command ran.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "finished_at": {
+          "description": "When it ended (Unix seconds).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "node": {
+          "description": "The node's alias (its id if the node is gone).",
+          "type": "string"
+        },
+        "node_id": {
+          "description": "Node id.",
+          "type": "string"
+        },
+        "started_at": {
+          "description": "When it was sent (Unix seconds).",
+          "type": "integer",
+          "format": "int64"
+        },
+        "status": {
+          "description": "`running`, `ok`, `failed`, `timeout`, `cancelled`, `offline` or `lost`.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "Output beyond 10 MB per stream was not kept.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "node",
+        "node_id",
+        "display_name",
+        "status",
+        "started_at",
+        "truncated"
+      ]
+    }
+  }
+}

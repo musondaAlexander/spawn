@@ -59,8 +59,7 @@ impl From<SchedulerError> for WebError {
             ),
             SchedulerError::OutputGone => (
                 ErrorCode::NotFound,
-                "the output of this job is no longer kept (it is deleted after 30 days)"
-                    .to_owned(),
+                "the output of this job is no longer kept (it is deleted after 30 days)".to_owned(),
             ),
             SchedulerError::ChooseNode(nodes) => {
                 return Self(

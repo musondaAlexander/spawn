@@ -202,7 +202,7 @@
           "type": "string"
         },
         "status": {
-          "description": "`ok`, `failed`, `timeout`, `cancelled`, `offline` or `lost`.",
+          "description": "`ok`, `failed`, `timeout`, `cancelled`, `offline` or `lost`; in job\nhistory also `running`.",
           "type": "string"
         },
         "stderr_ref": {

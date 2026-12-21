@@ -227,7 +227,10 @@ mod tests {
         assert!(select(TEXT, &OutputSelect::Tail(0)).bytes.is_empty());
 
         let ended = select(b"a\nb\n", &OutputSelect::Tail(1));
-        assert_eq!((ended.bytes.as_slice(), ended.total_lines), (&b"b\n"[..], 2));
+        assert_eq!(
+            (ended.bytes.as_slice(), ended.total_lines),
+            (&b"b\n"[..], 2)
+        );
         let empty = select(b"", &OutputSelect::All);
         assert_eq!((empty.total_lines, empty.first_line), (0, None));
     }

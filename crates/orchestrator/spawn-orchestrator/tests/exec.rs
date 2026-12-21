@@ -541,9 +541,18 @@ async fn history_and_full_output_are_read_back() {
             SchedulerError::Registry(RegistryError::Forbidden(Scope::JobRead))
         ));
     }
-    assert!(f.scheduler.jobs(&viewer, &JobQuery::default()).await.is_err());
+    assert!(
+        f.scheduler
+            .jobs(&viewer, &JobQuery::default())
+            .await
+            .is_err()
+    );
     assert!(f.scheduler.job(&viewer, &ok.job_id).await.is_err());
-    assert_eq!(output_reads(&f).await, before, "forbidden reads are not audited");
+    assert_eq!(
+        output_reads(&f).await,
+        before,
+        "forbidden reads are not audited"
+    );
     let technician = principal(&f.registry, "tech", Role::Technician, None).await;
     assert!(f.scheduler.job(&technician, &ok.job_id).await.is_ok());
 
@@ -575,7 +584,12 @@ async fn running_jobs_can_be_followed_to_the_end() {
     let runner = tokio::spawn(finish(job));
     // Join once the first line is out and the job is still running.
     let deadline = Instant::now() + Duration::from_secs(20);
-    let path = f.dir.path().join("jobs").join(&job_id).join(format!("{node}.stdout"));
+    let path = f
+        .dir
+        .path()
+        .join("jobs")
+        .join(&job_id)
+        .join(format!("{node}.stdout"));
     while !std::fs::read(&path).is_ok_and(|kept| !kept.is_empty()) {
         assert!(Instant::now() < deadline, "no output");
         tokio::time::sleep(Duration::from_millis(25)).await;

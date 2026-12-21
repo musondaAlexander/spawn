@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JobDetail",
+  "description": "`GET /api/v1/jobs/{id}` response.",
+  "type": "object",
+  "properties": {
+    "actor": {
+      "description": "User id of who ran it.",
+      "type": "string"
+    },
+    "command": {
+      "description": "Command line.",
+      "type": "string"
+    },
+    "created_at": {
+      "description": "When it was created (Unix seconds).",
+      "type": "integer",
+      "format": "int64"
+    },
+    "cwd": {
+      "description": "Working directory.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "job_id": {
+      "description": "Job id.",
+      "type": "string"
+    },
+    "results": {
+      "description": "One per node.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/JobNodeDetail"
+      }
+    },
+    "selector": {
+      "description": "The selector as given.",
+      "type": "string"
+    },
+    "shell": {
+      "description": "Shell.",
+      "type": "string"
+    },
+    "timeout_s": {
+      "description": "Seconds before the command is killed.",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "job_id",
+    "actor",
+    "selector",
+    "command",
+    "shell",
+    "timeout_s",
+    "created_at",
+    "results"
+  ],
+  "$defs": {
+    "JobNodeDetail": {
+      "description": "One node's part of a job, with the last lines of its output.",
+      "type": "object",
+      "properties": {
+        "display_name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Duration on the node.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "exit_code": {
+          "description": "Exit code, when the command ran.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "finished_at": {
+          "description": "When it ended (Unix seconds).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "node": {
+          "description": "The node's alias.",
+          "type": "string"
+        },
+        "node_id": {
+          "description": "Node id.",
+          "type": "string"
+        },
+        "started_at": {
+          "description": "When it was sent (Unix seconds).",
+          "type": "integer",
+          "format": "int64"
+        },
+        "status": {
+          "description": "`ok`, `failed`, `timeout`, `cancelled`, `offline` or `lost`; in job\nhistory also `running`.",
+          "type": "string"
+        },
+        "stderr_bytes": {
+          "description": "Bytes of stderr printed (known when finished).",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stderr_ref": {
+          "description": "Kept stderr, relative to the control data folder (30 days).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stderr_tail": {
+          "description": "Last 50 lines of stderr.",
+          "type": "string"
+        },
+        "stdout_bytes": {
+          "description": "Bytes of stdout printed (known when finished).",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stdout_ref": {
+          "description": "Kept stdout, relative to the control data folder (30 days).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stdout_tail": {
+          "description": "Last 50 lines of stdout.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "Output beyond 10 MB per stream was not kept.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "node",
+        "node_id",
+        "display_name",
+        "status",
+        "stdout_tail",
+        "stderr_tail",
+        "truncated",
+        "started_at",
+        "stdout_bytes",
+        "stderr_bytes"
+      ]
+    }
+  }
+}

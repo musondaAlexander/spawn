@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JobList",
+  "description": "`GET /api/v1/jobs` response: job history, newest first.",
+  "type": "object",
+  "properties": {
+    "jobs": {
+      "description": "The jobs.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/JobSummary"
+      }
+    },
+    "next_before": {
+      "description": "Pass as `before` for the next page; absent on the last page.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "jobs"
+  ],
+  "$defs": {
+    "JobNodeStatus": {
+      "description": "One node's part of a job, in job history.",
+      "type": "object",
+      "properties": {
+        "display_name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "duration_ms": {
+          "description": "Duration on the node.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "exit_code": {
+          "description": "Exit code, when the command ran.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "finished_at": {
+          "description": "When it ended (Unix seconds).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "node": {
+          "description": "The node's alias (its id if the node is gone).",
+          "type": "string"
+        },
+        "node_id": {
+          "description": "Node id.",
+          "type": "string"
+        },
+        "started_at": {
+          "description": "When it was sent (Unix seconds).",
+          "type": "integer",
+          "format": "int64"
+        },
+        "status": {
+          "description": "`running`, `ok`, `failed`, `timeout`, `cancelled`, `offline` or `lost`.",
+          "type": "string"
+        },
+        "truncated": {
+          "description": "Output beyond 10 MB per stream was not kept.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "node",
+        "node_id",
+        "display_name",
+        "status",
+        "started_at",
+        "truncated"
+      ]
+    },
+    "JobSummary": {
+      "description": "One job in `GET /api/v1/jobs`.",
+      "type": "object",
+      "properties": {
+        "actor": {
+          "description": "User id of who ran it.",
+          "type": "string"
+        },
+        "command": {
+          "description": "Command line.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "When it was created (Unix seconds).",
+          "type": "integer",
+          "format": "int64"
+        },
+        "job_id": {
+          "description": "Job id.",
+          "type": "string"
+        },
+        "results": {
+          "description": "One per node.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobNodeStatus"
+          }
+        },
+        "selector": {
+          "description": "The selector as given.",
+          "type": "string"
+        },
+        "shell": {
+          "description": "Shell.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id",
+        "actor",
+        "selector",
+        "command",
+        "shell",
+        "created_at",
+        "results"
+      ]
+    }
+  }
+}

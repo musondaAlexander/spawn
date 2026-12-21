@@ -94,7 +94,10 @@ pub(crate) async fn list_jobs(
             })
         })
         .transpose()?;
-    if query.limit.is_some_and(|limit| limit == 0 || limit > MAX_PAGE) {
+    if query
+        .limit
+        .is_some_and(|limit| limit == 0 || limit > MAX_PAGE)
+    {
         return Err(invalid("limit must be 1-500"));
     }
     let page = scheduler(&state)?
@@ -221,7 +224,9 @@ fn parse_output(query: OutputQuery) -> Result<Parsed, WebError> {
     .filter(|set| *set)
     .count();
     if chosen > 1 {
-        return Err(invalid("use at most one of tail=, lines=, grep= and offset="));
+        return Err(invalid(
+            "use at most one of tail=, lines=, grep= and offset=",
+        ));
     }
     let select = if let Some(n) = query.tail {
         OutputSelect::Tail(n)
@@ -247,7 +252,9 @@ fn parse_output(query: OutputQuery) -> Result<Parsed, WebError> {
         Some(_) => return Err(invalid("format must be json or raw")),
     };
     if raw && (follow || select != OutputSelect::All) {
-        return Err(invalid("format=raw downloads the whole stream; drop the other options"));
+        return Err(invalid(
+            "format=raw downloads the whole stream; drop the other options",
+        ));
     }
     Ok(Parsed {
         node: query.node,

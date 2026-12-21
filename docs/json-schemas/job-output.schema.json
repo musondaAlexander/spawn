@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JobOutput",
+  "description": "`GET /api/v1/jobs/{id}/output` response: a selection from one node's\noutput stream.",
+  "type": "object",
+  "properties": {
+    "bytes_kept": {
+      "description": "Bytes kept (at most 10 MB).",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "bytes_printed": {
+      "description": "Bytes printed on the stream (while running: kept so far).",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "complete": {
+      "description": "The job has ended on the node: nothing more will be printed.",
+      "type": "boolean"
+    },
+    "first_line": {
+      "description": "Number of the first line in `text` (line selections).",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "job_id": {
+      "description": "Job id.",
+      "type": "string"
+    },
+    "last_line": {
+      "description": "Number of the last line in `text` (line selections).",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "matches": {
+      "description": "Matching lines (`grep`).",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "next_offset": {
+      "description": "Byte offset to continue from with `offset=` (not for `grep`).",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "node": {
+      "description": "The node.",
+      "$ref": "#/$defs/NodeRef"
+    },
+    "selection": {
+      "description": "`all`, `tail`, `lines`, `grep` or `offset`.",
+      "type": "string"
+    },
+    "status": {
+      "description": "The job's state on the node (`running` while it runs).",
+      "type": "string"
+    },
+    "stream": {
+      "description": "`stdout` or `stderr`.",
+      "type": "string"
+    },
+    "text": {
+      "description": "The selected output as UTF-8 text (invalid bytes replaced). For\n`grep`, one `<line number>:<line>` per matching line.",
+      "type": "string"
+    },
+    "total_lines": {
+      "description": "Lines kept on the stream.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "truncated": {
+      "description": "Output beyond 10 MB was not kept.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "job_id",
+    "node",
+    "stream",
+    "status",
+    "complete",
+    "bytes_printed",
+    "bytes_kept",
+    "truncated",
+    "total_lines",
+    "selection",
+    "text"
+  ],
+  "$defs": {
+    "NodeRef": {
+      "description": "A node, as named in job events and results.",
+      "type": "object",
+      "properties": {
+        "alias": {
+          "description": "Alias.",
+          "type": "string"
+        },
+        "display_name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "node_id": {
+          "description": "Node id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "alias",
+        "display_name"
+      ]
+    }
+  }
+}

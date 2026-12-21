@@ -262,7 +262,11 @@ pub(crate) fn job_list(list: &JobList) -> String {
         })
         .collect();
     let width = |pick: fn(&(String, String, String, String, String)) -> &String, min: usize| {
-        rows.iter().map(|row| pick(row).chars().count()).max().unwrap_or(min).max(min)
+        rows.iter()
+            .map(|row| pick(row).chars().count())
+            .max()
+            .unwrap_or(min)
+            .max(min)
     };
     let (w_job, w_node, w_status) = (
         width(|row| &row.0, 3),
@@ -315,7 +319,10 @@ pub(crate) fn job_detail(job: &JobDetail) -> String {
                 ""
             },
         ));
-        for (name, tail) in [("stdout", &result.stdout_tail), ("stderr", &result.stderr_tail)] {
+        for (name, tail) in [
+            ("stdout", &result.stdout_tail),
+            ("stderr", &result.stderr_tail),
+        ] {
             if !tail.is_empty() {
                 out.push_str(&format!("\nlast lines of {name}:\n{tail}\n"));
             }
