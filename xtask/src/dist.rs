@@ -2,8 +2,8 @@
 //! file to distribute, the control setup, which carries the agent programs
 //! for node setup files.
 //!
-//! - Windows host: `dist/Spawn Control Setup.exe`, carrying the Windows agent
-//!   and (through Docker) the Linux agent.
+//! - Windows host: `dist/Spawn Control Setup.exe`, carrying the Windows agent,
+//!   the Spawn window and (through Docker) the Linux agent.
 //! - Linux host: `dist/spawn-control-setup-linux-x86_64`, carrying the Linux
 //!   agent.
 //!
@@ -23,6 +23,8 @@ const RUST_IMAGE: &str = "rust:1.97.1";
 /// `spawn_orchestrator::setup::BUILD_ENTRY`, so a double-clicked setup can
 /// tell whether it is newer than the installed program.
 const BUILD_ENTRY: &str = "build";
+/// The Spawn window's entry; `spawn_orchestrator::setup::WINDOW_ENTRY`.
+const WINDOW_ENTRY: &str = "window-windows-x86_64";
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new("git")
@@ -168,6 +170,9 @@ fn build(skip_linux: bool) -> Result<PathBuf, String> {
     let exe = env::consts::EXE_SUFFIX;
     println!("dist: building the agent and the control program (release)…");
     cargo(&["build", "--release", "--locked", "-p", "spawn-agent"])?;
+    if cfg!(windows) {
+        cargo(&["build", "--release", "--locked", "-p", "spawn-tray"])?;
+    }
     cargo(&[
         "build",
         "--profile",
@@ -192,6 +197,15 @@ fn build(skip_linux: bool) -> Result<PathBuf, String> {
     let mut entries: Vec<(&str, Vec<u8>)> = Vec::new();
     let file_name = if cfg!(windows) {
         entries.push(("agent-windows-x86_64", host_agent));
+        entries.push((
+            WINDOW_ENTRY,
+            read(
+                &root
+                    .join("target")
+                    .join("release")
+                    .join(format!("spawn-tray{exe}")),
+            )?,
+        ));
         if !skip_linux {
             entries.push(("agent-linux-x86_64", linux_agent(&root)?));
         }
