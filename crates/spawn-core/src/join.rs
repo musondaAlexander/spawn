@@ -16,6 +16,11 @@ use crate::{conf::Conf, identity::Fingerprint};
 
 /// Name of the bundle entry that holds the join code.
 pub const BUNDLE_ENTRY: &str = "join";
+/// The agent program in a Windows node setup file, which is the Spawn
+/// window's program with the agent and the join code appended.
+pub const AGENT_ENTRY: &str = "agent";
+/// The Spawn window's program, in the agent's own setup file.
+pub const WINDOW_ENTRY: &str = "window";
 /// Version 2: the control machine's key instead of only its fingerprint
 /// (the iroh transport dials by key).
 const VERSION: &str = "2";
