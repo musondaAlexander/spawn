@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ frame.title }} | Spawn</title>
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <a class="brand" href="/">Spawn</a>
+  <nav aria-label="Main">
+    <a href="/"{% if frame.section == "computers" %} aria-current="page"{% endif %}>Computers</a>
+    <a href="/activity"{% if frame.section == "activity" %} aria-current="page"{% endif %}>Activity</a>
+    <a href="/add"{% if frame.section == "add" %} aria-current="page"{% endif %}>Add a computer</a>
+  </nav>
+  <form class="who" method="post" action="/logout">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    <span>{{ frame.user }}</span>
+    <button class="quiet">Sign out</button>
+  </form>
+</header>
+<p class="notice" id="link-lost" role="status" hidden></p>
+<main id="content">
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

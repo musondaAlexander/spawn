@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<p class="back"><a href="/activity">All activity</a></p>
+<h1 class="command mono">{{ command }}</h1>
+<p class="intro">Run by {{ who }}, <time data-unix="{{ at }}">{{ when }}</time></p>
+<div data-live id="live-job" aria-live="polite">
+  {% for part in parts %}
+  <p class="result"><a href="/computers/{{ part.id }}">{{ part.name }}</a>
+    <span class="state {{ part.state.class }}">{{ part.state.words }}{% if let Some(took) = part.took %}, after {{ took }}{% endif %}</span></p>
+  {% if part.truncated %}<p class="wrong">It printed more than 10 MB. Only the first 10 MB were kept.</p>{% endif %}
+  {% endfor %}
+  {% if can_stop %}
+  <form method="post" action="/activity/{{ id }}/stop">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    <button class="danger">Stop this command</button>
+  </form>
+  {% else if can_run && parts.len() == 1 %}
+  <p><a class="button plain" href="/computers/{{ parts[0].id }}">Run another command</a></p>
+  {% endif %}
+</div>
+{% for part in parts %}
+{% for stream in part.streams %}
+<section class="output {{ stream.name }}" data-output="/activity/{{ id }}/output?computer={{ part.id }}&amp;stream={{ stream.name }}"{% if stream.empty %} data-empty{% endif %}>
+  <div class="bar">
+    <h2>{{ stream.label }}</h2>
+    {% if !stream.empty %}
+    <span class="tools">
+      <button type="button" class="quiet" data-copy hidden>Copy</button>
+      <a href="/activity/{{ id }}/output?computer={{ part.id }}&amp;stream={{ stream.name }}&amp;all=true">Open as text</a>
+      <a href="/activity/{{ id }}/download?computer={{ part.id }}&amp;stream={{ stream.name }}">Download</a>
+    </span>
+    {% endif %}
+  </div>
+  <pre tabindex="0" aria-label="{{ stream.label }}">{% if stream.empty %}Nothing was printed here.{% endif %}</pre>
+</section>
+{% endfor %}
+{% endfor %}
+{% endblock %}

@@ -9,11 +9,14 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+askama.workspace = true
 axum.workspace = true
+getrandom.workspace = true
 metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 spawn-api.workspace = true
 spawn-orch-registry.workspace = true
 spawn-orch-scheduler.workspace = true

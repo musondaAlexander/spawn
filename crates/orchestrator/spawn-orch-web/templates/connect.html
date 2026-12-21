@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="display" aria-labelledby="display-title">
+  <h1 id="display-title">Is this the code on their screen?</h1>
+  <p class="readout">{{ code }}</p>
+  <p>From <strong>{{ hostname }}</strong>, a {{ system }} computer that asked {{ since }}.</p>
+</section>
+
+<form class="sheet" method="post" action="/connect/{{ id }}">
+  <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+  {% if let Some(error) = error %}<p class="wrong" role="alert">{{ error }}</p>{% endif %}
+  <p class="field">
+    <label for="name">Name for this computer</label>
+    <input id="name" name="name" value="{{ name }}" maxlength="100" required>
+  </p>
+  <p class="field">
+    <label for="owner">Who uses it <span>(optional)</span></label>
+    <input id="owner" name="owner" value="{{ owner }}" maxlength="100" autocomplete="off">
+  </p>
+  <div class="pair">
+    <p class="field">
+      <label for="device_type">Kind of computer</label>
+      <select id="device_type" name="device_type">
+        {% for choice in device_types %}<option value="{{ choice.value }}"{% if choice.value == *device_type %} selected{% endif %}>{{ choice.label }}</option>
+        {% endfor %}
+      </select>
+    </p>
+    <p class="field">
+      <label for="purpose">Used for</label>
+      <select id="purpose" name="purpose">
+        {% for choice in purposes %}<option value="{{ choice.value }}"{% if choice.value == *purpose %} selected{% endif %}>{{ choice.label }}</option>
+        {% endfor %}
+      </select>
+    </p>
+  </div>
+  <p class="actions"><button>Connect this computer</button> <a href="/">Cancel</a></p>
+</form>
+
+<details>
+  <summary>The code is different, or you do not know this computer</summary>
+  <form class="sheet" method="post" action="/connect/{{ id }}/refuse">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    <p>Refusing is permanent for this installation. To try again they need to install from a new setup file.</p>
+    <p class="field">
+      <label for="reason">Why are you refusing it?</label>
+      <input id="reason" name="reason" maxlength="200" required>
+    </p>
+    <p class="actions"><button class="danger">Refuse this computer</button></p>
+  </form>
+</details>
+<details>
+  <summary>Full key fingerprint</summary>
+  <p class="mono">{{ fingerprint }}</p>
+</details>
+{% endblock %}

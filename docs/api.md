@@ -4,7 +4,7 @@ The orchestrator serves `/api/v1` and the probes (`/healthz`, `/readyz`, `/metri
 
 ## Transport
 - TLS 1.3 only, with the orchestrator's own ed25519 key. It is the same key agents pin, and its fingerprint is in `data/orchestrator.fingerprint`.
-- Clients trust the **key**, not a CA or a host name: the CLI pins `SPAWN_FINGERPRINT`, so the API can be reached by IP address. Browsers do not accept self-signed ed25519 certificates; the S13 dashboard will need an operator certificate or a reverse proxy.
+- Clients trust the **key**, not a CA or a host name: the CLI pins `SPAWN_FINGERPRINT`, so the API can be reached by IP address. Browsers do not accept self-signed ed25519 certificates, so the [dashboard](#the-dashboard) has its own listener on the control machine; opening it to other computers (S13) will need an operator certificate or a reverse proxy.
 - TLS handshakes must finish within 10 s. They run concurrently, so a slow client never blocks the others.
 
 ## Authentication and authorisation
@@ -16,10 +16,10 @@ The orchestrator serves `/api/v1` and the probes (`/healthz`, `/readyz`, `/metri
   | Role | Default scopes | May also hold |
   |---|---|---|
   | viewer | `node:read` | — |
-  | technician | `node:read`, `node:enroll` | — |
-  | admin | `node:read`, `node:enroll` | `node:approve`, `node:revoke` (only on explicit request) |
+  | technician | `node:read`, `node:enroll`, `node:exec`, `job:read` | — |
+  | admin | `node:read`, `node:enroll`, `node:exec`, `job:read` | `node:approve`, `node:revoke` (only on explicit request) |
 
-  `node:approve` and `node:revoke` are human-only: the technician/Claude credential can never approve, deny or revoke.
+  `node:approve` and `node:revoke` are human-only: the technician/Claude credential can never approve, deny or revoke. `job:read` covers job history and output; commands and output can contain passwords, so viewers can never hold it.
 - A missing scope gets `403 forbidden` and changes nothing.
 
 ## Tokens
@@ -27,7 +27,7 @@ The orchestrator serves `/api/v1` and the probes (`/healthz`, `/readyz`, `/metri
 - A token appears in exactly one response, the one that creates it (guard G3). No error message repeats a request value: a body that cannot be parsed is reported by line and column only.
 - API tokens are issued on the orchestrator host with `spawn-orchestrator admin create-token` (default lifetime 90 days) and revoked with `admin revoke-token`.
 
-## Routes (S3, S4)
+## Routes
 | Method and path | Scope | Body → response | Schemas (`docs/json-schemas/`) |
 |---|---|---|---|
 | `GET /api/v1/whoami` | any valid token | → 200 | `whoami` |
@@ -39,6 +39,10 @@ The orchestrator serves `/api/v1` and the probes (`/healthz`, `/readyz`, `/metri
 | `GET /api/v1/nodes/{id}` (id, alias or words of the name) | `node:read` | → 200 | `node-info` |
 | `POST /api/v1/exec` | `node:exec` | `exec-request` → 200 `application/x-ndjson` | `exec-event` per line, last one `exec-result` |
 | `POST /api/v1/jobs/{id}/cancel` | `node:exec` | → 202 | `job-cancelled` |
+| `GET /api/v1/jobs?node=&status=&before=&limit=` | `job:read` | → 200, newest first | `job-list` |
+| `GET /api/v1/jobs/{id}` | `job:read` | → 200, with the last 50 lines per stream | `job-detail` |
+| `GET /api/v1/jobs/{id}/output?node=&stream=&…` | `job:read` | → 200: a selection, the whole stream, or live | `job-output`; with `follow=true`, `job-output-event` per line |
+| `POST /api/v1/dashboard-links` | any valid token | no body → 201 | `dashboard-link` |
 
 - Request bodies refuse unknown fields. Times are Unix seconds (UTC).
 - Enrolment tokens live 24 h unless `ttl_s` says otherwise (60 s to 30 days).
@@ -58,6 +62,31 @@ The orchestrator serves `/api/v1` and the probes (`/healthz`, `/readyz`, `/metri
 - If the client disconnects (Ctrl-C), the job is cancelled on the node. `POST /api/v1/jobs/{id}/cancel` does the same from elsewhere.
 - Output is kept in the control data folder (`jobs/<job>/<node>.stdout|stderr`, at most 10 MB per stream) for 30 days. Environment values are never stored.
 
+### Job history and output (`GET /api/v1/jobs…`)
+All three routes need `job:read`, checked before the job is looked up: without it the answer is `403`, whether or not the job exists. Every answer that contains output is audited (`job.output.read`: actor, job, node, stream, kind of selection); the list, which has none, is not.
+
+- **`GET /jobs`** lists jobs with their result on each machine. Filters: `node` (id, alias or words of the name) and `status` (`running`, `ok`, `failed`, `timeout`, `cancelled`, `offline`, `lost`). `limit` is 1–500. When the answer has `next_before`, pass it as `before` for the next page.
+- **`GET /jobs/{id}`** is one job: command, shell, folder, timeout, and per machine the result, times, bytes printed and the last 50 lines of each stream.
+- **`GET /jobs/{id}/output`** reads one stream of one machine. `stream` is `stdout` (default) or `stderr`; `node` is needed only when the job ran on several machines (otherwise `400`, with the machines in `details.nodes`). Choose at most one selection:
+
+  | Query | Gives |
+  |---|---|
+  | (none) | everything kept |
+  | `tail=N` | the last N lines |
+  | `lines=A-B`, `A-` or `A` | those lines, counted from 1 |
+  | `grep=TEXT` | the lines containing the text (upper and lower case alike), each as `<line number>:<line>` |
+  | `offset=N` | everything from byte N; continue from the answer's `next_offset` |
+
+  - The answer says how much was printed and kept, and `truncated` when output beyond 10 MB was not kept.
+  - `format=raw` downloads the whole kept stream as a file, without a selection.
+  - `follow=true` (from the start, `tail=` or `offset=`) streams one JSON object per line while the job runs: `{"event":"output","data":"…"}`, `{"event":"keepalive"}` every 15 s of silence, then `{"event":"end",…}` with the result. A client that goes away stops following; the job carries on.
+- Output is deleted after 30 days; then the answer is `404 not_found`, and the job stays in the history.
+
+### The dashboard
+The dashboard is a web page for people, on `127.0.0.1` of the control machine only (plain HTTP, default port 8444; `dashboard_port` in `control.conf`, `0` turns it off). The setting is a port, not an address, so it can never be opened to the network, even when `listen` is.
+
+`POST /api/v1/dashboard-links` makes a login link: it works once, for a short time (`expires_at`), and signs the browser in with the permissions of the token that asked for it. Revoking the token ends the session. The link is a credential until it is used, so it is never logged. `503 unavailable` means the dashboard is turned off or could not open its port. `spawn dashboard` does all this and opens the browser.
+
 ## CLI
 The `spawn` command is part of Spawn Control. On the control machine it needs no setup: the installer writes the user's `client.conf` (`%APPDATA%\Spawn` or `~/.config/spawn`, readable only by that user) with the URL, fingerprint and an admin token. Elsewhere, set the environment; this wins over the file:
 ```sh
@@ -65,6 +94,7 @@ export SPAWN_URL=https://10.0.0.5:8443
 export SPAWN_FINGERPRINT=SHA256:…   # from orchestrator.fingerprint in the control data folder
 export SPAWN_TOKEN=st_…             # from `spawn admin create-token`
 spawn whoami
+spawn dashboard                                    # opens the dashboard (on the control machine)
 spawn node-installer                               # node setup files (installer token, 30 days, 100 uses)
 spawn enroll-token --ttl 24h                       # one generic token: the node waits for approval
 spawn node pending                                 # compare fingerprints with the node's
@@ -74,6 +104,8 @@ spawn ls --online                                  # machines, connected or not
 spawn info "james front desk"                      # id, alias or words of the name
 spawn exec build-01 cargo test --workspace         # live output; Ctrl-C stops it on the node
 spawn --json exec build-01 "uname -a"              # one result document
+spawn job ls --node build-01                       # past and running jobs
+spawn job output j_… --grep error                  # read back what a job printed
 ```
 The token is never accepted as a flag, so it stays out of shell history and the process list. Every command supports `--json`.
 

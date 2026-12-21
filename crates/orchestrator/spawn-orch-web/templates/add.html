@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Add a computer</h1>
+{% if windows || linux %}
+<ol class="steps">
+  <li>
+    <h2>Download the setup file</h2>
+    <div class="downloads">
+      {% if windows %}<form method="post" action="/add/windows"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><button>For Windows</button></form>{% endif %}
+      {% if linux %}<form method="post" action="/add/linux"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><button class="plain">For Linux</button></form>{% endif %}
+    </div>
+    <p>One file works for 30 days, on up to 100 computers.</p>
+  </li>
+  <li>
+    <h2>Send it to the person you are helping</h2>
+    <p>On Windows they open the file and choose Yes. If Windows says it does not recognise the app, they choose More info, then Run anyway: Spawn is not signed with a publisher certificate yet.</p>
+    <p>On Linux they run <code>chmod +x spawn-node-setup-linux-x86_64</code>, then <code>sudo ./spawn-node-setup-linux-x86_64</code>.</p>
+  </li>
+  <li>
+    <h2>Ask for the code on their screen</h2>
+    <p>They read you nine digits. <a href="/">Type them in on the Computers page</a> and you are connected.</p>
+  </li>
+</ol>
+<p class="intro">The file on its own gives nobody access: a computer is only connected when you accept its code.</p>
+{% else %}
+<p class="empty">This copy of Spawn Control was built without the setup files for other computers. Install the release build, <code>Spawn Control Setup.exe</code>, to make them.</p>
+{% endif %}
+{% endblock %}

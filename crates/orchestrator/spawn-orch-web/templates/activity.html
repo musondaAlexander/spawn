@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Activity</h1>
+<p class="intro">Every command run on your computers, by you, your team or Claude.</p>
+<div{% if first_page %} data-live{% endif %} id="live-activity">
+{% if jobs.is_empty() %}
+<p class="empty">{% if first_page %}Nothing has been run yet. Open a computer to run a command on it.{% else %}There is nothing older.{% endif %}</p>
+{% else %}
+<ul class="rows">
+  {% for job in jobs %}
+  <li><a class="row" href="/activity/{{ job.id }}">
+    <span class="what"><strong class="mono">{{ job.command }}</strong> <span>{{ job.computers }}, {{ job.who }}, <time data-unix="{{ job.at }}">{{ job.when }}</time></span></span>
+    <span class="state {{ job.state.class }}">{{ job.state.words }}</span>
+  </a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if let Some(older) = older %}<p><a class="button plain" href="/activity?before={{ older }}">Show older</a></p>{% endif %}
+</div>
+{% endblock %}

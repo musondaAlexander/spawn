@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block content %}
+{% if can_connect %}
+<section class="display" aria-labelledby="display-title">
+  <form method="post" action="/connect">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    <h1 id="display-title"><label for="code">Type the code from their screen</label></h1>
+    <div class="dial">
+      <input id="code" name="code" value="{{ code }}" inputmode="numeric" autocomplete="off"
+             spellcheck="false" maxlength="15" required autofocus data-code
+             aria-describedby="code-help"{% if error.is_some() %} aria-invalid="true"{% endif %}>
+      <button>Connect</button>
+    </div>
+    {% if let Some(error) = error %}
+    <p class="wrong" id="code-help" role="alert">{{ error }}</p>
+    {% else %}
+    <p id="code-help">Nine digits, shown when they run the setup file. No setup file yet? <a href="/add">Get one to send them</a>.</p>
+    {% endif %}
+  </form>
+</section>
+{% else %}
+<h1>Computers</h1>
+{% endif %}
+
+<div data-live id="live-computers">
+{% if !waiting.is_empty() %}
+<section aria-labelledby="waiting-title">
+  <h2 id="waiting-title">Waiting to be connected</h2>
+  <ul class="rows">
+    {% for computer in waiting %}
+    <li class="row">
+      <span class="code">{{ computer.code }}</span>
+      <span class="what"><strong>{{ computer.name }}</strong> <span>{{ computer.detail }}, asked {{ computer.since }}</span></span>
+      {% if can_connect %}<a class="button" href="/connect/{{ computer.id }}">Connect</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section aria-labelledby="computers-title">
+  <h2 id="computers-title">Your computers</h2>
+  {% if computers.is_empty() %}
+  <p class="empty">None yet. <a href="/add">Get a setup file</a>, send it to the person you are helping, and type in the code they read out.</p>
+  {% else %}
+  <ul class="rows">
+    {% for computer in computers %}
+    <li>
+      <a class="row" href="/computers/{{ computer.id }}">
+        <span class="what"><strong>{{ computer.name }}</strong> <span>{{ computer.detail }}</span></span>
+        <span class="state {{ computer.state.class }}">{{ computer.state.words }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+</div>
+{% endblock %}

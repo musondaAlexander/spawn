@@ -1,0 +1,152 @@
+// Spawn dashboard. Everything works without this script except live updates
+// and output shown inside the page. Output and names are only ever added as
+// text, never as HTML.
+"use strict";
+
+const REFRESH_MS = 2500;
+const MAX_SHOWN = 2000000; // characters of output kept in the page
+
+// The code field: digits only, in groups of three.
+for (const field of document.querySelectorAll("[data-code]")) {
+  field.addEventListener("input", () => {
+    const digits = field.value.replace(/\D/g, "").slice(0, 9);
+    const atEnd = field.selectionStart === field.value.length;
+    const grouped = digits.replace(/(\d{3})(?=\d)/g, "$1 ");
+    if (grouped !== field.value) {
+      field.value = grouped;
+      if (atEnd) field.setSelectionRange(grouped.length, grouped.length);
+    }
+  });
+}
+
+// Enter runs the command; Shift+Enter starts a new line.
+for (const box of document.querySelectorAll("[data-enter-sends]")) {
+  box.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      box.form.requestSubmit();
+    }
+  });
+}
+
+// A second click must not send a form twice (downloads may be repeated).
+for (const form of document.querySelectorAll("form")) {
+  form.addEventListener("submit", (event) => {
+    if (form.dataset.sent && Date.now() - Number(form.dataset.sent) < 3000) event.preventDefault();
+    form.dataset.sent = String(Date.now());
+  });
+}
+
+function localTimes(root) {
+  for (const time of root.querySelectorAll("time[data-unix]")) {
+    const date = new Date(Number(time.dataset.unix) * 1000);
+    time.dateTime = date.toISOString();
+    time.title = date.toLocaleString();
+  }
+}
+localTimes(document);
+
+// Live regions: fetch this page again and replace the parts that changed.
+const notice = document.getElementById("link-lost");
+function say(text) {
+  if (!notice) return;
+  notice.textContent = text;
+  notice.hidden = !text;
+}
+
+const seen = new Map();
+for (const region of document.querySelectorAll("[data-live]")) seen.set(region.id, region.innerHTML);
+
+async function refresh() {
+  let response;
+  try {
+    response = await fetch(location.href, { headers: { "X-Spawn-Refresh": "1" } });
+  } catch {
+    say("Spawn Control is not answering. Trying again…");
+    return true;
+  }
+  if (response.status === 401) {
+    say("You are signed out. Open Spawn Dashboard from the Start menu, or run spawn dashboard in a terminal.");
+    return false;
+  }
+  // An error answer (or a page shown after a form) is left as it is.
+  if (!response.ok) return true;
+  say("");
+  const page = new DOMParser().parseFromString(await response.text(), "text/html");
+  localTimes(page);
+  for (const [id, before] of seen) {
+    const region = document.getElementById(id);
+    const fresh = page.getElementById(id);
+    if (!region || !fresh || fresh.innerHTML === before) continue;
+    // Do not pull a link or button from under someone's keyboard focus.
+    if (region.contains(document.activeElement)) continue;
+    region.replaceChildren(...fresh.cloneNode(true).childNodes);
+    seen.set(id, fresh.innerHTML);
+  }
+  return true;
+}
+
+if (seen.size > 0) {
+  const loop = async () => {
+    if (document.hidden || (await refresh())) setTimeout(loop, REFRESH_MS);
+  };
+  setTimeout(loop, REFRESH_MS);
+}
+
+// Output: shown as it is printed, until the command ends.
+async function show(section) {
+  const pre = section.querySelector("pre");
+  const copy = section.querySelector("[data-copy]");
+  if (copy) {
+    copy.hidden = false;
+    copy.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(pre.textContent);
+      copy.textContent = "Copied";
+      setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+    });
+  }
+  let response;
+  try {
+    response = await fetch(section.dataset.output);
+  } catch {
+    pre.textContent = "The output could not be loaded. Reload the page to try again.";
+    return;
+  }
+  if (!response.ok) {
+    pre.textContent = response.status === 410
+      ? "This output is no longer kept. Output is deleted after 30 days."
+      : "The output could not be loaded. Reload the page to try again.";
+    return;
+  }
+  // Until something is printed there is nothing to put a screen around.
+  section.dataset.empty = "";
+  pre.textContent = "Nothing yet.";
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let shown = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (shown === 0) {
+        delete section.dataset.empty;
+        pre.textContent = "";
+      }
+      const following = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+      pre.append(value);
+      shown += value.length;
+      while (shown > MAX_SHOWN && pre.childNodes.length > 1) {
+        shown -= pre.firstChild.length;
+        pre.firstChild.remove();
+      }
+      if (following) pre.scrollTop = pre.scrollHeight;
+    }
+  } catch {
+    pre.append("\n[The connection to Spawn Control was lost. Reload the page to continue.]");
+    return;
+  }
+  if (shown === 0) {
+    pre.textContent = "Nothing was printed here.";
+    section.querySelector(".tools")?.remove();
+  }
+}
+for (const section of document.querySelectorAll("[data-output]:not([data-empty])")) show(section);

@@ -1,0 +1,1124 @@
+//! The dashboard's pages. Handlers stay thin: read the form, call the
+//! registry or the scheduler as the signed-in user, show the result in
+//! plain words. HUMAN-EYES PATH: connecting, removing and running commands.
+
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use askama::Template;
+use axum::{
+    Extension,
+    body::{Body, Bytes},
+    extract::{Path, Query, State as Shared},
+    http::{HeaderValue, StatusCode, header},
+    response::{Html, IntoResponse, Response},
+};
+use serde::Deserialize;
+use spawn_orch_registry::{
+    Approval, Choice, NewInstallerToken, Node, NodeFilter, NodeStatus, RegistryError, Scope,
+    Vocabulary,
+};
+use spawn_orch_scheduler::{
+    ExecSpec, FollowFrom, FollowUpdate, JobQuery, JobStatus, NodeRun, NodeView, OutputSelect,
+    OutputStream, SchedulerError, Shell, history::stream_name,
+};
+use tokio::sync::mpsc;
+
+use super::{
+    Checked, Dashboard, SetupPlatform, Signed,
+    view::{self, Computer, Entry, State},
+};
+use crate::jobs::{Lines, Utf8Carry};
+
+/// Setup files made here work this long, on this many computers.
+const SETUP_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
+const SETUP_USES: u32 = 100;
+/// Commands shown on a computer's page.
+const RECENT: u32 = 8;
+/// Lines of output a page starts with; the rest is one click away.
+const FIRST_LINES: u64 = 2000;
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())
+        .unwrap_or(0)
+}
+
+pub(super) fn see_other(to: &str) -> Response {
+    let mut response = StatusCode::SEE_OTHER.into_response();
+    if let Ok(to) = HeaderValue::from_str(to) {
+        response.headers_mut().insert(header::LOCATION, to);
+    }
+    response
+}
+
+// ------------------------------------------------------------------ errors
+
+/// A page that says what went wrong and what to do next.
+#[derive(Debug)]
+pub(super) struct Problem {
+    status: StatusCode,
+    title: &'static str,
+    message: String,
+    /// Offer the way back (there is a session to go back to).
+    back: bool,
+}
+
+#[derive(Template)]
+#[template(path = "problem.html")]
+struct ProblemPage<'a> {
+    title: &'a str,
+    message: &'a str,
+    back: bool,
+}
+
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        let page = ProblemPage {
+            title: self.title,
+            message: &self.message,
+            back: self.back,
+        };
+        let html = page.render().unwrap_or_else(|_| self.title.to_owned());
+        (self.status, Html(html)).into_response()
+    }
+}
+
+impl Problem {
+    fn new(status: StatusCode, title: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            title,
+            message: message.into(),
+            back: true,
+        }
+    }
+
+    fn without_back(mut self) -> Self {
+        self.back = false;
+        self
+    }
+
+    pub(super) fn signed_out() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "Open the dashboard again",
+            "You are signed out. Open Spawn Dashboard from the Start menu, or run \
+             `spawn dashboard` in a terminal.",
+        )
+        .without_back()
+    }
+
+    pub(super) fn closed() -> Self {
+        Self::new(
+            StatusCode::OK,
+            "Signed out",
+            "To come back, open Spawn Dashboard from the Start menu, or run `spawn dashboard` \
+             in a terminal.",
+        )
+        .without_back()
+    }
+
+    pub(super) fn link_used() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "This link no longer works",
+            "Each link opens the dashboard once, within a minute. For a new one, open Spawn \
+             Dashboard from the Start menu, or run `spawn dashboard` in a terminal.",
+        )
+        .without_back()
+    }
+
+    pub(super) fn stale_form() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "This page is out of date",
+            "Nothing was changed. Go back to your computers and try again from there.",
+        )
+    }
+
+    pub(super) fn internal() -> Self {
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong in Spawn Control",
+            "The details are in its log. Try again. If it keeps happening, restart the \
+             Spawn service.",
+        )
+    }
+
+    pub(super) fn invalid(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "That did not work",
+            message,
+        )
+    }
+
+    fn not_found(what: &'static str) -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "Not found",
+            format!("There is no such {what}."),
+        )
+    }
+}
+
+fn forbidden_words(scope: Scope) -> &'static str {
+    match scope {
+        Scope::NodeRead => "Your account cannot see computers.",
+        Scope::NodeEnroll => "Your account cannot make setup files.",
+        Scope::NodeApprove => {
+            "Your account cannot connect new computers. Ask an administrator to do it."
+        }
+        Scope::NodeRevoke => "Your account cannot remove computers. Ask an administrator to do it.",
+        Scope::NodeExec => "Your account cannot run commands. Ask an administrator for access.",
+        Scope::JobRead => {
+            "Your account cannot see commands and their output, which can contain passwords."
+        }
+    }
+}
+
+impl From<RegistryError> for Problem {
+    fn from(err: RegistryError) -> Self {
+        match err {
+            RegistryError::Forbidden(scope) => Self::new(
+                StatusCode::FORBIDDEN,
+                "You do not have access to this",
+                forbidden_words(scope),
+            ),
+            RegistryError::NotFound => Self::not_found("computer"),
+            RegistryError::Validation(message) | RegistryError::Conflict(message) => {
+                Self::invalid(sentence(&message))
+            }
+            RegistryError::InvalidTransition(_) => Self::new(
+                StatusCode::CONFLICT,
+                "This was already done",
+                "Someone connected, refused or removed this computer in the meantime.",
+            ),
+            RegistryError::Ambiguous(_) => {
+                Self::invalid("Several computers match. Choose one from the list.")
+            }
+            RegistryError::Store(_) | RegistryError::Audit(_) => {
+                tracing::error!(%err, "dashboard: registry operation failed");
+                Self::internal()
+            }
+        }
+    }
+}
+
+impl From<SchedulerError> for Problem {
+    fn from(err: SchedulerError) -> Self {
+        match err {
+            SchedulerError::Registry(err) => err.into(),
+            SchedulerError::Validation(message) => Self::invalid(sentence(&message)),
+            SchedulerError::NotActive(_) => {
+                Self::invalid("This computer was removed, or is still waiting to be connected.")
+            }
+            SchedulerError::Offline => Self::new(
+                StatusCode::CONFLICT,
+                "The computer is offline",
+                "The computer is offline, so nothing was run. Check that it is on and has \
+                 internet access, then try again.",
+            ),
+            SchedulerError::NoSuchJob => Self::new(
+                StatusCode::CONFLICT,
+                "Already finished",
+                "The command ended before it could be stopped.",
+            ),
+            SchedulerError::JobNotFound | SchedulerError::NotInJob => Self::not_found("command"),
+            SchedulerError::ChooseNode(_) => {
+                Self::invalid("This command ran on several computers. Choose one.")
+            }
+            SchedulerError::OutputGone => Self::new(
+                StatusCode::GONE,
+                "This output is no longer kept",
+                "Output is deleted after 30 days.",
+            ),
+            SchedulerError::Store(_) | SchedulerError::Audit(_) | SchedulerError::Io(_) => {
+                tracing::error!(%err, "dashboard: scheduler operation failed");
+                Self::internal()
+            }
+        }
+    }
+}
+
+/// A service message as a sentence: capital letter, full stop.
+fn sentence(message: &str) -> String {
+    let mut chars = message.chars();
+    let mut out: String = chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default();
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
+}
+
+pub(super) async fn missing() -> Problem {
+    Problem::new(
+        StatusCode::NOT_FOUND,
+        "Page not found",
+        "Start again from your computers.",
+    )
+}
+
+fn page(status: StatusCode, template: &impl Template) -> Result<Response, Problem> {
+    match template.render() {
+        Ok(html) => Ok((status, Html(html)).into_response()),
+        Err(err) => {
+            tracing::error!(%err, "cannot render a dashboard page");
+            Err(Problem::internal())
+        }
+    }
+}
+
+/// What every signed-in page shows around its content.
+struct Frame {
+    title: String,
+    section: &'static str,
+    user: String,
+    csrf: String,
+}
+
+impl Frame {
+    fn new(title: impl Into<String>, section: &'static str, signed: &Signed) -> Self {
+        Self {
+            title: title.into(),
+            section,
+            user: signed.principal.user().to_owned(),
+            csrf: signed.csrf.clone(),
+        }
+    }
+}
+
+// --------------------------------------------------------------- computers
+
+#[derive(Template)]
+#[template(path = "home.html")]
+struct Home {
+    frame: Frame,
+    code: String,
+    error: Option<String>,
+    can_connect: bool,
+    waiting: Vec<Computer>,
+    computers: Vec<Computer>,
+}
+
+async fn home_page(
+    dashboard: &Dashboard,
+    signed: &Signed,
+    status: StatusCode,
+    code: String,
+    error: Option<String>,
+) -> Result<Response, Problem> {
+    let now = now();
+    let views = dashboard
+        .0
+        .scheduler
+        .nodes(&signed.principal, &NodeFilter::default(), false)
+        .await?;
+    let (waiting, mut computers): (Vec<&NodeView>, Vec<&NodeView>) = views
+        .iter()
+        .partition(|view| view.node.status == NodeStatus::Pending);
+    // Connected ones first; each group stays in name order.
+    computers.sort_by_key(|view| !view.online);
+    let list = |views: Vec<&NodeView>| {
+        views
+            .into_iter()
+            .map(|view| Computer::new(view, now))
+            .collect()
+    };
+    page(
+        status,
+        &Home {
+            frame: Frame::new("Computers", "computers", signed),
+            code,
+            error,
+            can_connect: signed.principal.has(Scope::NodeApprove),
+            waiting: list(waiting),
+            computers: list(computers),
+        },
+    )
+}
+
+pub(super) async fn home(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+) -> Result<Response, Problem> {
+    home_page(&dashboard, &signed, StatusCode::OK, String::new(), None).await
+}
+
+#[derive(Deserialize)]
+pub(super) struct FindForm {
+    #[serde(default)]
+    code: String,
+}
+
+/// The code the person read out: find their computer.
+pub(super) async fn find(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Checked(form): Checked<FindForm>,
+) -> Result<Response, Problem> {
+    let found = dashboard
+        .0
+        .registry
+        .node_by_code(&signed.principal, &form.code)
+        .await;
+    let (status, error) = match found {
+        Ok(node) => match node.status {
+            NodeStatus::Pending => return Ok(see_other(&format!("/connect/{}", node.node_id))),
+            NodeStatus::Active => return Ok(see_other(&format!("/computers/{}", node.node_id))),
+            NodeStatus::Revoked => (
+                StatusCode::CONFLICT,
+                "That computer was removed or refused earlier, so its code cannot be used \
+                 again. Ask them to uninstall Spawn Agent with its data (spawn-agent \
+                 uninstall --purge), then run a new setup file.",
+            ),
+        },
+        Err(RegistryError::Validation(_)) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "A code has 9 digits. Ask them to read it again.",
+        ),
+        Err(RegistryError::NotFound) => (
+            StatusCode::NOT_FOUND,
+            "No computer has that code. Check the digits with them. If they have only just \
+             run the setup file, wait a few seconds and try again.",
+        ),
+        Err(err) => return Err(err.into()),
+    };
+    home_page(
+        &dashboard,
+        &signed,
+        status,
+        form.code,
+        Some(error.to_owned()),
+    )
+    .await
+}
+
+#[derive(Template)]
+#[template(path = "connect.html")]
+struct Confirm {
+    frame: Frame,
+    id: String,
+    code: String,
+    hostname: String,
+    system: String,
+    since: String,
+    fingerprint: String,
+    name: String,
+    owner: String,
+    device_types: Vec<Choice>,
+    purposes: Vec<Choice>,
+    device_type: String,
+    purpose: String,
+    error: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+pub(super) struct ConnectForm {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    owner: String,
+    #[serde(default)]
+    device_type: String,
+    #[serde(default)]
+    purpose: String,
+}
+
+fn confirm_page(
+    signed: &Signed,
+    node: Node,
+    lists: Vocabulary,
+    form: ConnectForm,
+    error: Option<String>,
+) -> Result<Response, Problem> {
+    let status = if error.is_some() {
+        StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        StatusCode::OK
+    };
+    page(
+        status,
+        &Confirm {
+            frame: Frame::new("Connect a computer", "computers", signed),
+            id: node.node_id,
+            code: node.connect_code,
+            system: view::system(&node.os),
+            since: view::ago(node.created_at.0, now()),
+            fingerprint: node.fingerprint,
+            name: if form.name.is_empty() {
+                node.hostname.clone()
+            } else {
+                form.name
+            },
+            hostname: node.hostname,
+            owner: form.owner,
+            device_types: lists.device_types,
+            purposes: lists.purposes,
+            device_type: form.device_type,
+            purpose: form.purpose,
+            error,
+        },
+    )
+}
+
+pub(super) async fn confirm(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+) -> Result<Response, Problem> {
+    if !signed.principal.has(Scope::NodeApprove) {
+        return Err(RegistryError::Forbidden(Scope::NodeApprove).into());
+    }
+    let registry = &dashboard.0.registry;
+    let node = registry.node(&signed.principal, &id).await?;
+    if node.status != NodeStatus::Pending {
+        return Ok(see_other(&format!("/computers/{}", node.node_id)));
+    }
+    let lists = registry.vocabulary(&signed.principal).await?;
+    confirm_page(&signed, node, lists, ConnectForm::default(), None)
+}
+
+/// Approves the computer: it connects by itself within seconds.
+pub(super) async fn connect(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(form): Checked<ConnectForm>,
+) -> Result<Response, Problem> {
+    let registry = &dashboard.0.registry;
+    let owner = form.owner.trim();
+    let approved = registry
+        .approve(
+            &signed.principal,
+            &id,
+            Approval {
+                display_name: form.name.clone(),
+                alias: None,
+                owner: (!owner.is_empty()).then(|| owner.to_owned()),
+                role: None,
+                site_id: None,
+                device_type: form.device_type.clone(),
+                purpose: form.purpose.clone(),
+                tags: BTreeMap::new(),
+                reason: "connected from the dashboard".to_owned(),
+            },
+        )
+        .await;
+    match approved {
+        Ok(node) => Ok(see_other(&format!("/computers/{}", node.node_id))),
+        Err(RegistryError::Validation(message)) => {
+            let node = registry.node(&signed.principal, &id).await?;
+            let lists = registry.vocabulary(&signed.principal).await?;
+            confirm_page(&signed, node, lists, form, Some(sentence(&message)))
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct ReasonForm {
+    #[serde(default)]
+    reason: String,
+}
+
+/// Turns a waiting computer away for good.
+pub(super) async fn refuse(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(form): Checked<ReasonForm>,
+) -> Result<Response, Problem> {
+    dashboard
+        .0
+        .registry
+        .deny(&signed.principal, &id, &form.reason)
+        .await?;
+    Ok(see_other("/"))
+}
+
+struct ShellChoice {
+    value: &'static str,
+    label: &'static str,
+}
+
+const WINDOWS_SHELLS: [ShellChoice; 2] = [
+    ShellChoice {
+        value: "default",
+        label: "PowerShell",
+    },
+    ShellChoice {
+        value: "cmd",
+        label: "Command Prompt",
+    },
+];
+const UNIX_SHELLS: [ShellChoice; 2] = [
+    ShellChoice {
+        value: "default",
+        label: "sh",
+    },
+    ShellChoice {
+        value: "bash",
+        label: "bash",
+    },
+];
+
+fn shell(name: &str) -> Shell {
+    match name {
+        "cmd" => Shell::Cmd,
+        "bash" => Shell::Bash,
+        _ => Shell::Default,
+    }
+}
+
+/// Time limits offered for a command, in seconds.
+const LIMITS: [(u32, &str); 3] = [(300, "5 minutes"), (3600, "1 hour"), (86_400, "1 day")];
+
+struct Vitals {
+    cpu: String,
+    memory: String,
+    uptime: String,
+}
+
+#[derive(Template)]
+#[template(path = "computer.html")]
+struct ComputerPage {
+    frame: Frame,
+    id: String,
+    name: String,
+    state: State,
+    identity_flag: bool,
+    vitals: Option<Vitals>,
+    can_run: bool,
+    can_remove: bool,
+    error: Option<String>,
+    command: String,
+    shells: &'static [ShellChoice],
+    limits: &'static [(u32, &'static str)],
+    recent: Option<Vec<Entry>>,
+    facts: Vec<(&'static str, String)>,
+}
+
+fn facts(node: &Node, now: i64) -> Vec<(&'static str, String)> {
+    let mut facts = vec![
+        ("Computer name", node.hostname.clone()),
+        (
+            "System",
+            format!("{} ({})", view::system(&node.os), node.arch),
+        ),
+    ];
+    if let Some(owner) = &node.owner {
+        facts.push(("Used by", owner.clone()));
+    }
+    if let Some(at) = node.approved_at {
+        facts.push(("Added", view::ago(at.0, now)));
+    }
+    facts.extend([
+        ("Code", node.connect_code.clone()),
+        ("Name for the spawn command", node.alias.clone()),
+        ("Agent version", node.agent_ver.clone()),
+        ("Key fingerprint", node.fingerprint.clone()),
+    ]);
+    facts
+}
+
+async fn computer_page(
+    dashboard: &Dashboard,
+    signed: &Signed,
+    id: &str,
+    command: String,
+    error: Option<Problem>,
+) -> Result<Response, Problem> {
+    let by = &signed.principal;
+    let now = now();
+    let view = dashboard.0.scheduler.node(by, id).await?;
+    let node = &view.node;
+    if node.status == NodeStatus::Pending {
+        return Ok(see_other(&format!("/connect/{}", node.node_id)));
+    }
+    let recent = if by.has(Scope::JobRead) {
+        let query = JobQuery {
+            node: Some(node.node_id.clone()),
+            limit: Some(RECENT),
+            ..JobQuery::default()
+        };
+        Some(entries(dashboard, signed, &query).await?.0)
+    } else {
+        None
+    };
+    let active = node.status == NodeStatus::Active;
+    let status = error.as_ref().map_or(StatusCode::OK, |error| error.status);
+    page(
+        status,
+        &ComputerPage {
+            frame: Frame::new(view::name_of(node), "computers", signed),
+            id: node.node_id.clone(),
+            name: view::name_of(node),
+            state: view::connection(&view, now),
+            identity_flag: node.identity_flag,
+            vitals: view.health.map(|health| Vitals {
+                cpu: format!("{:.0}%", health.cpu_percent),
+                memory: format!(
+                    "{} of {}",
+                    view::size(health.mem_used_bytes),
+                    view::size(health.mem_total_bytes)
+                ),
+                uptime: view::length(i64::try_from(health.uptime_s).unwrap_or(i64::MAX)),
+            }),
+            can_run: active && by.has(Scope::NodeExec),
+            can_remove: active && by.has(Scope::NodeRevoke),
+            error: error.map(|error| error.message),
+            command,
+            shells: if node.os == "windows" {
+                &WINDOWS_SHELLS
+            } else {
+                &UNIX_SHELLS
+            },
+            limits: &LIMITS,
+            recent,
+            facts: facts(node, now),
+        },
+    )
+}
+
+pub(super) async fn computer(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+) -> Result<Response, Problem> {
+    computer_page(&dashboard, &signed, &id, String::new(), None).await
+}
+
+#[derive(Deserialize)]
+pub(super) struct RunForm {
+    #[serde(default)]
+    command: String,
+    #[serde(default)]
+    shell: String,
+    limit: Option<u32>,
+}
+
+/// Runs a command on the computer. The same scheduler call as the API, so
+/// the same permission, audit row and (later) policy apply.
+pub(super) async fn run(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(form): Checked<RunForm>,
+) -> Result<Response, Problem> {
+    // The exact computer of the page, never a name that could match another.
+    let node = dashboard.0.registry.node(&signed.principal, &id).await?;
+    let started = dashboard
+        .0
+        .scheduler
+        .exec(
+            &signed.principal,
+            ExecSpec {
+                selector: node.node_id,
+                // Browsers send line breaks as CR LF.
+                command: form.command.replace("\r\n", "\n"),
+                shell: shell(&form.shell),
+                cwd: None,
+                env: Vec::new(),
+                timeout_s: form.limit,
+            },
+        )
+        .await;
+    match started {
+        Ok(job) if signed.principal.has(Scope::JobRead) => {
+            Ok(see_other(&format!("/activity/{}", job.job_id)))
+        }
+        Ok(job) => Ok(see_other(&format!("/computers/{}", job.node.node_id))),
+        Err(err) => {
+            let problem = Problem::from(err);
+            if problem.status == StatusCode::FORBIDDEN {
+                return Err(problem);
+            }
+            computer_page(&dashboard, &signed, &id, form.command, Some(problem)).await
+        }
+    }
+}
+
+/// Removes a computer: it is disconnected at once and cannot come back
+/// with the same key.
+pub(super) async fn remove(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(form): Checked<ReasonForm>,
+) -> Result<Response, Problem> {
+    dashboard
+        .0
+        .registry
+        .revoke(&signed.principal, &id, &form.reason)
+        .await?;
+    Ok(see_other("/"))
+}
+
+// ---------------------------------------------------------------- activity
+
+async fn entries(
+    dashboard: &Dashboard,
+    signed: &Signed,
+    query: &JobQuery,
+) -> Result<(Vec<Entry>, Option<String>), Problem> {
+    let now = now();
+    let page = dashboard.0.scheduler.jobs(&signed.principal, query).await?;
+    let names = dashboard.0.registry.user_names(&signed.principal).await?;
+    let jobs = page
+        .jobs
+        .iter()
+        .map(|job| Entry::new(job, who(&names, &job.actor), now))
+        .collect();
+    Ok((jobs, page.next_before))
+}
+
+fn who(names: &BTreeMap<String, String>, actor: &str) -> String {
+    names.get(actor).map_or(actor, String::as_str).to_owned()
+}
+
+#[derive(Template)]
+#[template(path = "activity.html")]
+struct Activity {
+    frame: Frame,
+    jobs: Vec<Entry>,
+    older: Option<String>,
+    first_page: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ActivityQuery {
+    before: Option<String>,
+}
+
+pub(super) async fn activity(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Query(query): Query<ActivityQuery>,
+) -> Result<Response, Problem> {
+    let first_page = query.before.is_none();
+    let query = JobQuery {
+        before: query.before,
+        ..JobQuery::default()
+    };
+    let (jobs, older) = entries(&dashboard, &signed, &query).await?;
+    page(
+        StatusCode::OK,
+        &Activity {
+            frame: Frame::new("Activity", "activity", &signed),
+            jobs,
+            older,
+            first_page,
+        },
+    )
+}
+
+struct StreamView {
+    name: &'static str,
+    label: &'static str,
+    empty: bool,
+}
+
+/// One computer's part of a command.
+struct Part {
+    id: String,
+    name: String,
+    state: State,
+    running: bool,
+    took: Option<String>,
+    truncated: bool,
+    streams: Vec<StreamView>,
+}
+
+impl Part {
+    fn new(run: NodeRun) -> Self {
+        let running = run.status == JobStatus::Running;
+        let stream = |stream, label| StreamView {
+            name: stream_name(stream),
+            label,
+            empty: !running && run.printed(stream) == 0,
+        };
+        Self {
+            state: view::outcome(&run),
+            running,
+            took: run.duration_ms.map(view::duration),
+            truncated: run.truncated,
+            streams: vec![
+                stream(OutputStream::Stdout, "Output"),
+                stream(OutputStream::Stderr, "Errors"),
+            ],
+            id: run.node_id,
+            name: run.display_name,
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "job.html")]
+struct JobPage {
+    frame: Frame,
+    id: String,
+    command: String,
+    who: String,
+    when: String,
+    at: i64,
+    can_run: bool,
+    can_stop: bool,
+    parts: Vec<Part>,
+}
+
+pub(super) async fn job(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+) -> Result<Response, Problem> {
+    let by = &signed.principal;
+    let job = dashboard.0.scheduler.job_record(by, &id).await?;
+    let names = dashboard.0.registry.user_names(by).await?;
+    let parts: Vec<Part> = job.runs.into_iter().map(Part::new).collect();
+    page(
+        StatusCode::OK,
+        &JobPage {
+            frame: Frame::new("Command", "activity", &signed),
+            id: job.job_id,
+            command: job.command,
+            who: who(&names, &job.actor),
+            when: view::ago(job.created_at.0, now()),
+            at: job.created_at.0,
+            can_run: by.has(Scope::NodeExec),
+            can_stop: by.has(Scope::NodeExec) && parts.iter().any(|part| part.running),
+            parts,
+        },
+    )
+}
+
+#[derive(Deserialize)]
+pub(super) struct OutputQuery {
+    computer: String,
+    #[serde(default)]
+    stream: String,
+    /// Everything, not only the last lines.
+    #[serde(default)]
+    all: bool,
+}
+
+fn stream_of(name: &str) -> OutputStream {
+    if name == "stderr" {
+        OutputStream::Stderr
+    } else {
+        OutputStream::Stdout
+    }
+}
+
+/// Output as plain text, sent as it is printed until the command ends. One
+/// audit row per view, however long it is followed.
+pub(super) async fn output(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Query(query): Query<OutputQuery>,
+) -> Result<Response, Problem> {
+    let from = if query.all {
+        FollowFrom::Start
+    } else {
+        FollowFrom::Tail(FIRST_LINES)
+    };
+    let mut follow = dashboard
+        .0
+        .scheduler
+        .follow_output(
+            &signed.principal,
+            &id,
+            Some(&query.computer),
+            stream_of(&query.stream),
+            from,
+        )
+        .await?;
+    let (tx, rx) = mpsc::channel::<Bytes>(16);
+    tokio::spawn(async move {
+        let mut carry = Utf8Carry::default();
+        loop {
+            let update = tokio::select! {
+                update = follow.updates.recv() => update,
+                () = tx.closed() => return,
+            };
+            let Some(FollowUpdate::Output(bytes)) = update else {
+                return;
+            };
+            let text = carry.push(&bytes);
+            if !text.is_empty() && tx.send(Bytes::from(text)).await.is_err() {
+                return;
+            }
+        }
+    });
+    Ok((
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        Body::from_stream(Lines(rx)),
+    )
+        .into_response())
+}
+
+/// The whole kept output as a file.
+pub(super) async fn download(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Query(query): Query<OutputQuery>,
+) -> Result<Response, Problem> {
+    let page = dashboard
+        .0
+        .scheduler
+        .output(
+            &signed.principal,
+            &id,
+            Some(&query.computer),
+            stream_of(&query.stream),
+            OutputSelect::All,
+        )
+        .await?;
+    let name = format!(
+        "{}-{}-{}.txt",
+        page.run.alias,
+        page.job_id,
+        stream_name(page.stream)
+    );
+    Ok(attachment(&name, page.selected.bytes))
+}
+
+fn attachment(name: &str, bytes: Vec<u8>) -> Response {
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    (
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{safe}\""),
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+pub(super) struct Empty {}
+
+pub(super) async fn stop(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(Empty {}): Checked<Empty>,
+) -> Result<Response, Problem> {
+    match dashboard.0.scheduler.cancel(&signed.principal, &id).await {
+        // Already over: the page shows how it ended.
+        Ok(()) | Err(SchedulerError::NoSuchJob) => Ok(see_other(&format!("/activity/{id}"))),
+        Err(err) => Err(err.into()),
+    }
+}
+
+// ---------------------------------------------------------- add a computer
+
+#[derive(Template)]
+#[template(path = "add.html")]
+struct Add {
+    frame: Frame,
+    windows: bool,
+    linux: bool,
+}
+
+pub(super) async fn add(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+) -> Result<Response, Problem> {
+    if !signed.principal.has(Scope::NodeEnroll) {
+        return Err(RegistryError::Forbidden(Scope::NodeEnroll).into());
+    }
+    let setup = Arc::clone(&dashboard.0.setup);
+    let platforms = tokio::task::spawn_blocking(move || setup.platforms())
+        .await
+        .map_err(|_| Problem::internal())?;
+    page(
+        StatusCode::OK,
+        &Add {
+            frame: Frame::new("Add a computer", "add", &signed),
+            windows: platforms.contains(&SetupPlatform::Windows),
+            linux: platforms.contains(&SetupPlatform::Linux),
+        },
+    )
+}
+
+/// Makes a setup file with a fresh installer token (audited): computers it
+/// enrols always wait to be connected by a person.
+pub(super) async fn setup_file(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(platform): Path<String>,
+    Checked(Empty {}): Checked<Empty>,
+) -> Result<Response, Problem> {
+    let platform = match platform.as_str() {
+        "windows" => SetupPlatform::Windows,
+        "linux" => SetupPlatform::Linux,
+        _ => return Err(Problem::not_found("setup file")),
+    };
+    let issued = dashboard
+        .0
+        .registry
+        .create_installer_token(
+            &signed.principal,
+            NewInstallerToken {
+                ttl: SETUP_TTL,
+                max_uses: SETUP_USES,
+                reason: Some("setup file downloaded from the dashboard".to_owned()),
+            },
+        )
+        .await?;
+    let setup = Arc::clone(&dashboard.0.setup);
+    let built = tokio::task::spawn_blocking(move || setup.build(platform, issued.secret.expose()))
+        .await
+        .map_err(|_| Problem::internal())?;
+    match built {
+        Ok(file) => Ok(attachment(&file.file_name, file.bytes)),
+        Err(err) => {
+            tracing::error!(%err, "cannot make a setup file");
+            Err(Problem::internal())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_messages_become_sentences() {
+        assert_eq!(sentence("command is required"), "Command is required.");
+        assert_eq!(sentence("Done."), "Done.");
+    }
+
+    #[test]
+    fn file_names_cannot_break_the_header() {
+        let response = attachment("a\"; x=\r\nb.exe", Vec::new());
+        assert_eq!(
+            response.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"a__ x___b.exe\""
+        );
+    }
+}

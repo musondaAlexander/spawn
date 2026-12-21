@@ -2,7 +2,7 @@
 //! foreground (`spawn serve`) or by the service manager (`spawn service`).
 
 use std::{
-    net::{SocketAddr, UdpSocket},
+    net::{Ipv4Addr, SocketAddr, UdpSocket},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -19,12 +19,12 @@ use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::Registry;
 use spawn_orch_relay::{Relay, RelayConfig, Relays};
 use spawn_orch_scheduler::{OUTPUT_RETENTION, Scheduler};
-use spawn_orch_web::{ReadinessCheck, WebConfig, WebState};
+use spawn_orch_web::{Dashboard, ReadinessCheck, WebConfig, WebState};
 use tokio::sync::watch;
 
 use crate::{
     RegistryDirectory, SEEN_FLUSH_INTERVAL, disconnect_revoked, flush_seen, https, keep_seen_fresh,
-    migrations,
+    migrations, setup::NodeSetupFiles,
 };
 
 /// How often rate-limiter and metrics housekeeping runs.
@@ -36,12 +36,17 @@ const DB_PING_INTERVAL: Duration = Duration::from_secs(5);
 /// How long a database ping may take before the check fails.
 const DB_PING_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long open dashboard pages may delay stopping the service.
+const DASHBOARD_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The control service's settings file, in its data directory.
 pub const CONTROL_CONF: &str = "control.conf";
 /// Default HTTPS API address: this machine only.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8443";
 /// Default node (QUIC) address: all interfaces, so nodes can reach it.
 pub const DEFAULT_QUIC_LISTEN: &str = "0.0.0.0:4433";
+/// Default port of the local dashboard.
+pub const DEFAULT_DASHBOARD_PORT: u16 = 8444;
 
 /// Resolved service settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +61,10 @@ pub struct ServeConfig {
     pub advertise: Vec<String>,
     /// Relay servers: the public ones by default.
     pub relays: Relays,
+    /// The local dashboard's address; `None` when it is turned off. Plain
+    /// HTTP, so [`ServeConfig::resolve`] only ever puts it on 127.0.0.1 (the
+    /// setting is a port, not an address) and [`serve`] refuses any other.
+    pub dashboard: Option<SocketAddr>,
 }
 
 impl ServeConfig {
@@ -102,12 +111,19 @@ impl ServeConfig {
                 .parse()
                 .with_context(|| format!("{CONTROL_CONF}: invalid relay"))?,
         };
+        let dashboard_port: u16 = conf
+            .get("dashboard_port")
+            .map_or(Ok(DEFAULT_DASHBOARD_PORT), str::parse)
+            .with_context(|| format!("{CONTROL_CONF}: invalid dashboard_port"))?;
+        let dashboard =
+            (dashboard_port != 0).then(|| SocketAddr::from((Ipv4Addr::LOCALHOST, dashboard_port)));
         Ok(Self {
             data_dir,
             listen,
             quic_listen,
             advertise,
             relays,
+            dashboard,
         })
     }
 
@@ -227,6 +243,35 @@ async fn watch_database(db: Db, reachable: Arc<AtomicBool>) {
     }
 }
 
+/// Opens the dashboard's listener. The dashboard is a convenience: if its
+/// port is taken, the service runs without it.
+async fn bind_dashboard(
+    address: Option<SocketAddr>,
+) -> Option<(tokio::net::TcpListener, SocketAddr)> {
+    let address = address?;
+    if !address.ip().is_loopback() {
+        tracing::error!(%address, "the dashboard only listens on this computer; not starting it");
+        return None;
+    }
+    let bound = async {
+        let listener = tokio::net::TcpListener::bind(address).await?;
+        let local = listener.local_addr()?;
+        Ok::<_, std::io::Error>((listener, local))
+    };
+    match bound.await {
+        Ok(bound) => Some(bound),
+        Err(err) => {
+            tracing::error!(
+                %address,
+                %err,
+                "cannot open the dashboard's port; running without the dashboard \
+                 (set dashboard_port in control.conf)"
+            );
+            None
+        }
+    }
+}
+
 /// Runs the control service until `shutdown` resolves.
 ///
 /// # Errors
@@ -322,14 +367,31 @@ pub async fn serve(
         Arc::new(DatabaseReachable(db_reachable)),
         Arc::new(RelayAccepting(relay.accepting())),
     ];
-    let state = WebState::new(metrics_handle, checks, registry.clone())
-        .with_join(JoinInfo {
-            key: identity.public_key().to_hex(),
-            relay: config.relays.hint(),
-            addresses: advertise,
-            fingerprint: fingerprint.to_string(),
-        })
+    let join = JoinInfo {
+        key: identity.public_key().to_hex(),
+        relay: config.relays.hint(),
+        addresses: advertise,
+        fingerprint: fingerprint.to_string(),
+    };
+    let mut state = WebState::new(metrics_handle, checks, registry.clone())
+        .with_join(join.clone())
         .with_scheduler(scheduler.clone());
+    let dashboard = match bind_dashboard(config.dashboard).await {
+        Some((listener, address)) => {
+            let setup = tokio::task::spawn_blocking(move || NodeSetupFiles::new(join))
+                .await
+                .context("reading the node programs")?;
+            let dashboard = Dashboard::new(
+                registry.clone(),
+                scheduler.clone(),
+                address,
+                Arc::new(setup),
+            );
+            state = state.with_dashboard(dashboard.clone());
+            Some((listener, address, dashboard))
+        }
+        None => None,
+    };
     let (app, upkeep) = spawn_orch_web::router(state, &WebConfig::default())?;
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(UPKEEP_INTERVAL);
@@ -351,7 +413,22 @@ pub async fn serve(
         .with_context(|| format!("binding {}", config.listen))?;
     let tls = spawn_core::tls::https_server_config(&identity).context("configuring HTTPS")?;
     tracing::info!(listen = %config.listen, %fingerprint, "HTTPS API listening");
-    let mut http_task = tokio::spawn(https::serve(tcp, tls, app, wait(stopped)));
+    let mut http_task = tokio::spawn(https::serve(tcp, tls, app, wait(stopped.clone())));
+    let dashboard_task = dashboard.map(|(listener, address, dashboard)| {
+        tracing::info!(%address, "dashboard listening (this computer only)");
+        let app = spawn_orch_web::dashboard_router(dashboard);
+        tokio::spawn(async move {
+            let served = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(wait(stopped))
+            .await;
+            if let Err(err) = served {
+                tracing::error!(%err, "the dashboard stopped unexpectedly");
+            }
+        })
+    });
 
     tokio::select! {
         () = shutdown => {}
@@ -361,6 +438,14 @@ pub async fn serve(
     }
     let _ = stop.send(());
     let _ = tokio::join!(relay_task, http_task);
+    if let Some(mut task) = dashboard_task
+        && tokio::time::timeout(DASHBOARD_STOP_TIMEOUT, &mut task)
+            .await
+            .is_err()
+    {
+        // A browser is still following a page; it reconnects by itself.
+        task.abort();
+    }
     seen.abort();
     revocations.abort();
     purge.abort();
@@ -417,6 +502,11 @@ mod tests {
             "reading the settings detects nothing (the service does, when it starts)"
         );
         assert_eq!(defaults.local_url(), "https://127.0.0.1:8443");
+        assert_eq!(
+            defaults.dashboard,
+            Some("127.0.0.1:8444".parse().unwrap()),
+            "the dashboard is on, for this computer only"
+        );
 
         std::fs::write(
             dir.path().join(CONTROL_CONF),
@@ -440,6 +530,42 @@ mod tests {
         assert_eq!(defaults.relays, Relays::Public, "public relays by default");
         assert_eq!(flags.listen.port(), 1);
         assert_eq!(flags.advertise, vec!["x:1"]);
+    }
+
+    #[test]
+    fn the_dashboard_setting_is_a_port_on_this_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let resolve = |text: &str| {
+            std::fs::write(dir.path().join(CONTROL_CONF), text).unwrap();
+            ServeConfig::resolve(Some(dir.path().into()), None, None, vec![], None)
+        };
+        // Opening the API to other computers never opens the dashboard.
+        let config = resolve("listen = 0.0.0.0:8443\ndashboard_port = 9000\n").unwrap();
+        assert_eq!(config.dashboard, Some("127.0.0.1:9000".parse().unwrap()));
+        assert_eq!(resolve("dashboard_port = 0\n").unwrap().dashboard, None);
+        for bad in ["0.0.0.0:8444", "192.168.1.10", "70000", "on"] {
+            assert!(
+                resolve(&format!("dashboard_port = {bad}\n")).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_dashboard_that_cannot_listen_is_left_out() {
+        let taken = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = taken.local_addr().unwrap();
+        assert!(bind_dashboard(Some(address)).await.is_none(), "port in use");
+        assert!(bind_dashboard(None).await.is_none(), "turned off");
+        let everywhere = "0.0.0.0:0".parse().unwrap();
+        assert!(
+            bind_dashboard(Some(everywhere)).await.is_none(),
+            "never on an address other computers can reach"
+        );
+        let (_listener, address) = bind_dashboard(Some("127.0.0.1:0".parse().unwrap()))
+            .await
+            .unwrap();
+        assert_ne!(address.port(), 0, "the real port is reported");
     }
 
     #[test]

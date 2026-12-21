@@ -304,6 +304,19 @@ impl Scheduler {
         Ok(JobPage { jobs, next_before })
     }
 
+    /// One job without any output (so, like the list, not audited).
+    ///
+    /// # Errors
+    /// [`RegistryError::Forbidden`] without `job:read`, `JobNotFound`.
+    pub async fn job_record(
+        &self,
+        by: &Principal,
+        job_id: &str,
+    ) -> Result<JobRecord, SchedulerError> {
+        Self::require_job_read(by)?;
+        self.record(job_id).await
+    }
+
     /// One job with the last lines of each node's output. Audited.
     ///
     /// # Errors
@@ -433,10 +446,9 @@ impl Scheduler {
             let running = progress.as_ref().is_some_and(|rx| rx.has_changed().is_ok());
             loop {
                 let (path, at) = (path.clone(), offset);
-                let chunk = tokio::task::spawn_blocking(move || {
-                    read::read_from(&path, at, FOLLOW_CHUNK)
-                })
-                .await;
+                let chunk =
+                    tokio::task::spawn_blocking(move || read::read_from(&path, at, FOLLOW_CHUNK))
+                        .await;
                 let chunk = match chunk {
                     Ok(Ok(chunk)) => chunk,
                     Ok(Err(err)) => {
@@ -512,10 +524,12 @@ impl Scheduler {
         if !plain_id(job_id) || !plain_id(node_id) {
             return Err(SchedulerError::OutputGone);
         }
-        Ok(self.inner.data_dir.join("jobs").join(job_id).join(format!(
-            "{node_id}.{}",
-            stream_name(stream)
-        )))
+        Ok(self
+            .inner
+            .data_dir
+            .join("jobs")
+            .join(job_id)
+            .join(format!("{node_id}.{}", stream_name(stream))))
     }
 
     /// The kept bytes of a stream; `OutputGone` if a finished job printed
@@ -547,11 +561,14 @@ impl Scheduler {
     }
 
     async fn record(&self, job_id: &str) -> Result<JobRecord, SchedulerError> {
-        let row: Option<JobRow> =
-            sqlx::query_as(concat!("SELECT ", job_columns!(), " FROM jobs WHERE job_id = ?"))
-                .bind(job_id)
-                .fetch_optional(self.inner.db.reader())
-                .await?;
+        let row: Option<JobRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            job_columns!(),
+            " FROM jobs WHERE job_id = ?"
+        ))
+        .bind(job_id)
+        .fetch_optional(self.inner.db.reader())
+        .await?;
         let row = row.ok_or(SchedulerError::JobNotFound)?;
         self.records(vec![row])
             .await?

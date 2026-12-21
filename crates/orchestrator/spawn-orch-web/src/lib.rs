@@ -1,10 +1,11 @@
-//! Orchestrator web module: HTTPS API, probe and metrics endpoints, and (S13)
-//! the dashboard. Handlers stay thin and delegate to module services.
+//! Orchestrator web module: HTTPS API, probe and metrics endpoints, and the
+//! local dashboard. Handlers stay thin and delegate to module services.
 //!
 //! Every error leaving this router uses the `spawn-api` envelope, including
 //! unknown routes, wrong methods, rate limiting and handler panics.
 
 mod api;
+mod dashboard;
 mod error;
 mod history;
 mod jobs;
@@ -30,6 +31,7 @@ use tower_http::{
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
 };
 
+pub use dashboard::{Dashboard, SetupFile, SetupFiles, SetupPlatform, dashboard_router};
 pub use error::WebError;
 pub use probes::ReadinessCheck;
 
@@ -68,6 +70,7 @@ pub struct WebState {
     registry: Registry,
     join: Option<spawn_api::node::JoinInfo>,
     scheduler: Option<Scheduler>,
+    dashboard: Option<Dashboard>,
 }
 
 impl WebState {
@@ -85,6 +88,7 @@ impl WebState {
             registry,
             join: None,
             scheduler: None,
+            dashboard: None,
         }
     }
 
@@ -93,6 +97,14 @@ impl WebState {
     #[must_use]
     pub fn with_scheduler(mut self, scheduler: Scheduler) -> Self {
         self.scheduler = Some(scheduler);
+        self
+    }
+
+    /// Adds the dashboard, so callers can ask for a login link. Without it
+    /// that route answers `unavailable`.
+    #[must_use]
+    pub fn with_dashboard(mut self, dashboard: Dashboard) -> Self {
+        self.dashboard = Some(dashboard);
         self
     }
 
@@ -163,6 +175,7 @@ pub fn router(state: WebState, config: &WebConfig) -> Result<(Router, Upkeep), B
         .route("/jobs/{id}", get(history::job_detail))
         .route("/jobs/{id}/output", get(history::job_output))
         .route("/jobs/{id}/cancel", post(jobs::cancel_job))
+        .route("/dashboard-links", post(dashboard::create_link))
         .route("/enroll-tokens", post(api::create_enroll_token))
         .route("/nodes/{id}/approve", post(api::approve_node))
         .route("/nodes/{id}/deny", post(api::deny_node))

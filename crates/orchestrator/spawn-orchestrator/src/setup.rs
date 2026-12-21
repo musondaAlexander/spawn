@@ -22,7 +22,7 @@ use std::{
 };
 
 use anyhow::{Context, anyhow};
-use spawn_api::node::EnrollTokenCreated;
+use spawn_api::node::{EnrollTokenCreated, JoinInfo};
 use spawn_cli::Settings;
 use spawn_core::{
     bundle::Bundle,
@@ -33,10 +33,14 @@ use spawn_core::{
 };
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::{IssueApiToken, Registry, Role, Scope};
+use spawn_orch_web::{SetupFile, SetupFiles, SetupPlatform};
 
 use crate::{
-    migrations,
-    server::{CONTROL_CONF, DEFAULT_LISTEN, DEFAULT_QUIC_LISTEN, ServeConfig, load_identity},
+    dashboard, migrations,
+    server::{
+        CONTROL_CONF, DEFAULT_DASHBOARD_PORT, DEFAULT_LISTEN, DEFAULT_QUIC_LISTEN, ServeConfig,
+        load_identity,
+    },
 };
 
 /// Agent programs a full build carries, and the setup file made from each.
@@ -166,6 +170,94 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// The join code nodes enrol with: how they reach this control machine
+/// (`info`) and an enrolment `token`.
+fn join_code(info: &JoinInfo, token: &str) -> anyhow::Result<String> {
+    let key = join::parse_key(&info.key)
+        .ok_or_else(|| anyhow!("the control service reported an invalid key"))?;
+    Ok(JoinCode {
+        key,
+        relay: info.relay.clone(),
+        addresses: info.addresses.clone(),
+        token: token.to_owned(),
+    }
+    .encode())
+}
+
+/// The agent program called `entry` in `bundle` with `code` appended: a node
+/// setup file. `None` if this build does not carry that program.
+fn node_setup(bundle: &Bundle, entry: &str, code: &str) -> Option<Vec<u8>> {
+    bundle
+        .get(entry)
+        .map(|agent| Bundle::assemble(agent, &[(join::BUNDLE_ENTRY, code.as_bytes())]))
+}
+
+/// The bundle entry and file name of `platform`'s node setup.
+const fn agent_entry(platform: SetupPlatform) -> (&'static str, &'static str) {
+    match platform {
+        SetupPlatform::Windows => AGENT_ENTRIES[0],
+        SetupPlatform::Linux => AGENT_ENTRIES[1],
+    }
+}
+
+/// Makes node setup files for the dashboard from the agent programs this
+/// program carries, the same files setup puts on the Desktop.
+pub struct NodeSetupFiles {
+    join: JoinInfo,
+    platforms: Vec<SetupPlatform>,
+}
+
+impl NodeSetupFiles {
+    /// Reads which agent programs this build carries (blocking). `join` is
+    /// how nodes reach this control machine.
+    #[must_use]
+    pub fn new(join: JoinInfo) -> Self {
+        let platforms = match Bundle::read_own() {
+            Ok(bundle) => Self::carried(&bundle),
+            Err(err) => {
+                tracing::warn!(%err, "cannot read this program; no node setup files to offer");
+                Vec::new()
+            }
+        };
+        Self { join, platforms }
+    }
+
+    fn carried(bundle: &Bundle) -> Vec<SetupPlatform> {
+        [SetupPlatform::Windows, SetupPlatform::Linux]
+            .into_iter()
+            .filter(|platform| bundle.get(agent_entry(*platform).0).is_some())
+            .collect()
+    }
+
+    fn file(
+        &self,
+        bundle: &Bundle,
+        platform: SetupPlatform,
+        token: &str,
+    ) -> anyhow::Result<SetupFile> {
+        let (entry, file_name) = agent_entry(platform);
+        let bytes = node_setup(bundle, entry, &join_code(&self.join, token)?)
+            .ok_or_else(|| anyhow!("this build of spawn does not carry that agent program"))?;
+        Ok(SetupFile {
+            file_name: file_name.to_owned(),
+            bytes,
+        })
+    }
+}
+
+impl SetupFiles for NodeSetupFiles {
+    fn platforms(&self) -> Vec<SetupPlatform> {
+        self.platforms.clone()
+    }
+
+    fn build(&self, platform: SetupPlatform, token: &str) -> Result<SetupFile, String> {
+        let bundle =
+            Bundle::read_own().map_err(|err| format!("cannot read this program: {err}"))?;
+        self.file(&bundle, platform, token)
+            .map_err(|err| format!("{err:#}"))
+    }
+}
+
 /// Writes one node setup file per agent program in `bundle`, each carrying
 /// the join code from `created`.
 ///
@@ -182,21 +274,12 @@ pub fn write_node_setups(
         .join
         .as_ref()
         .ok_or_else(|| anyhow!("the control service did not report how nodes reach it"))?;
-    let key = join::parse_key(&info.key)
-        .ok_or_else(|| anyhow!("the control service reported an invalid key"))?;
-    let code = JoinCode {
-        key,
-        relay: info.relay.clone(),
-        addresses: info.addresses.clone(),
-        token: created.token.clone(),
-    }
-    .encode();
+    let code = join_code(info, &created.token)?;
     let mut written = Vec::new();
     for (entry, file) in AGENT_ENTRIES {
-        let Some(agent) = bundle.get(entry) else {
+        let Some(setup) = node_setup(bundle, entry, &code) else {
             continue;
         };
-        let setup = Bundle::assemble(agent, &[(join::BUNDLE_ENTRY, code.as_bytes())]);
         let path = dir.join(file);
         install::install_file(&setup, &path, true)?;
         if let Some(invoker) = invoker {
@@ -331,12 +414,15 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
              relay: default (public relays, so nodes on any network reach this machine),\n\
              disabled (same network only), or your own relay URL(s), https://...\n\
              advertise: direct address hints given to nodes, e.g. 192.168.1.10:4433\n\
-             (empty: detected automatically). Make new node setup files after changes.",
+             (empty: detected automatically). Make new node setup files after changes.\n\
+             dashboard_port: the dashboard's port. It only ever opens on this machine;\n\
+             0 turns it off.",
             &[
                 ("listen", DEFAULT_LISTEN),
                 ("quic_listen", DEFAULT_QUIC_LISTEN),
                 ("relay", "default"),
                 ("advertise", ""),
+                ("dashboard_port", &DEFAULT_DASHBOARD_PORT.to_string()),
             ],
         );
         fs::write(&conf_path, text).context("writing control.conf")?;
@@ -417,6 +503,18 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
             "  warning        not added to Apps & Features ({err}); remove with `spawn uninstall`"
         ));
     }
+    if cfg!(windows)
+        && let Err(err) = install::add_start_menu_shortcut(
+            dashboard::SHORTCUT,
+            &program,
+            "dashboard --pause-on-error",
+            "See your machines, connect new ones and run commands on them",
+        )
+    {
+        progress.say(format!(
+            "  warning        not added to the Start menu ({err}); use `spawn dashboard`"
+        ));
+    }
     progress.say(format!(
         "  service        {} (starts with the computer)",
         paths::CONTROL_SERVICE
@@ -447,12 +545,19 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
             for file in files {
                 progress.say(format!("  {}", file.display()));
             }
-            progress.say(
-                "\nCopy the setup file to each machine you want to control and run it\n\
-                 (double-click on Windows; `sudo` on Linux). Each machine then waits for\n\
-                 your approval: `spawn node pending`, then `spawn node approve`.\n\
-                 Make new setup files any time with `spawn node-installer`.",
-            );
+            progress.say(format!(
+                "\nTo help someone:\n  \
+                 1. Send them the setup file and ask them to run it (double-click on\n     \
+                 Windows; `sudo` on Linux).\n  \
+                 2. It shows them a code. Ask them to read it to you.\n  \
+                 3. Type the code into the dashboard: {}`spawn dashboard`.\n\
+                 The dashboard also makes new setup files.",
+                if cfg!(windows) {
+                    "Start menu > Spawn Dashboard, or "
+                } else {
+                    ""
+                }
+            ));
         }
         Err(err) => {
             progress.say(connect);
@@ -476,6 +581,7 @@ pub fn uninstall(invoker: &Invoker, progress: &mut Progress, purge: bool) -> any
     install::remove_from_path(&paths::control_install_dir())?;
     #[cfg(windows)]
     install::unregister_uninstall(UNINSTALL_KEY);
+    install::remove_start_menu_shortcut(dashboard::SHORTCUT);
     let _ = fs::remove_file(invoker.config_dir.join(CLIENT_CONF));
     install::remove_spawn_dir_if_empty(&invoker.config_dir);
     // The node setup files setup left on the Desktop carry an enrolment
@@ -611,6 +717,27 @@ mod tests {
 
         let plain = Bundle::parse(b"control program").unwrap();
         assert!(write_node_setups(&plain, &created, dir.path(), None).is_err());
+
+        // The dashboard's downloads are the same files.
+        let files = NodeSetupFiles {
+            join: created.join.clone().unwrap(),
+            platforms: NodeSetupFiles::carried(&bundle),
+        };
+        assert_eq!(
+            files.platforms(),
+            [SetupPlatform::Windows, SetupPlatform::Linux]
+        );
+        for platform in files.platforms() {
+            let made = files.file(&bundle, platform, &created.token).unwrap();
+            let on_disk = fs::read(dir.path().join(&made.file_name)).unwrap();
+            assert_eq!(made.bytes, on_disk, "{platform:?}");
+        }
+        assert!(NodeSetupFiles::carried(&plain).is_empty());
+        assert!(
+            files
+                .file(&plain, SetupPlatform::Linux, &created.token)
+                .is_err()
+        );
     }
 
     /// A setup file as `cargo xtask dist` makes it, built at `unix`.

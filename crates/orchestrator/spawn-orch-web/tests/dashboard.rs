@@ -1,0 +1,701 @@
+//! The dashboard's sign-in, protection against other websites, and
+//! permissions, over its real router and a real store.
+//!
+//! Draft for the user's review (AGENT.md §3.3, PLAN.md TM.3): these are the
+//! cases proposed as guard G7 additions. `POST /api/v1/dashboard-links` is
+//! also proposed as a new row of the G7 route table, which is frozen.
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "tests; a panic is the desired failure mode"
+)]
+
+use std::{
+    net::SocketAddr,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+
+use axum::{
+    Router,
+    body::Body,
+    extract::ConnectInfo,
+    http::{HeaderMap, Method, Request, StatusCode, header},
+};
+use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
+use spawn_orch_kernel::{Db, EventBus, SystemClock};
+use spawn_orch_registry::{
+    Enrolment, IssueApiToken, NewInstallerToken, NodeStatus, Principal, Registry, Role, Scope,
+    connect_code,
+};
+use spawn_orch_relay::Sessions;
+use spawn_orch_scheduler::Scheduler;
+use spawn_orch_web::{
+    Dashboard, SetupFile, SetupFiles, SetupPlatform, WebConfig, WebState, dashboard_router, router,
+};
+use tower::ServiceExt;
+
+const HOST: &str = "127.0.0.1:8444";
+const ORIGIN: &str = "http://127.0.0.1:8444";
+
+fn metrics_handle() -> PrometheusHandle {
+    static HANDLE: OnceLock<PrometheusHandle> = OnceLock::new();
+    HANDLE
+        .get_or_init(|| PrometheusBuilder::new().build_recorder().handle())
+        .clone()
+}
+
+struct Setup;
+
+impl SetupFiles for Setup {
+    fn platforms(&self) -> Vec<SetupPlatform> {
+        vec![SetupPlatform::Windows]
+    }
+
+    fn build(&self, platform: SetupPlatform, token: &str) -> Result<SetupFile, String> {
+        assert!(token.starts_with("se_"));
+        match platform {
+            SetupPlatform::Windows => Ok(SetupFile {
+                file_name: "Spawn Node Setup.exe".into(),
+                bytes: b"setup program".to_vec(),
+            }),
+            SetupPlatform::Linux => Err("not in this build".into()),
+        }
+    }
+}
+
+struct Answer {
+    status: StatusCode,
+    headers: HeaderMap,
+    text: String,
+}
+
+impl Answer {
+    fn location(&self) -> &str {
+        self.headers[header::LOCATION].to_str().unwrap()
+    }
+}
+
+struct App {
+    _dir: tempfile::TempDir,
+    db: Db,
+    registry: Registry,
+    admin: Principal,
+    pages: Router,
+    api: Router,
+}
+
+/// A signed-in browser.
+struct Browser {
+    cookie: String,
+    csrf: String,
+}
+
+async fn issue(
+    registry: &Registry,
+    user: &str,
+    role: Role,
+    scopes: Option<Vec<Scope>>,
+) -> (String, String) {
+    let issued = registry
+        .issue_api_token(IssueApiToken {
+            user: user.into(),
+            role,
+            scopes,
+            ttl: None,
+        })
+        .await
+        .unwrap();
+    (issued.secret.expose().to_owned(), issued.token_id)
+}
+
+async fn app() -> App {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(&dir.path().join("spawn.db")).await.unwrap();
+    db.migrate([
+        spawn_orch_audit::migrator(),
+        spawn_orch_registry::migrator(),
+        spawn_orch_scheduler::migrator(),
+    ])
+    .await
+    .unwrap();
+    let events = EventBus::new();
+    let registry = Registry::new(db.clone(), Arc::new(SystemClock), events.clone());
+    let (token, _) = issue(&registry, "owner", Role::Admin, Some(Scope::ALL.to_vec())).await;
+    let admin = registry.authenticate(&token).await.unwrap();
+    let scheduler = Scheduler::new(
+        db.clone(),
+        Arc::new(SystemClock),
+        events,
+        registry.clone(),
+        Arc::new(Sessions::default()),
+        dir.path().to_path_buf(),
+    );
+    let dashboard = Dashboard::new(
+        registry.clone(),
+        scheduler.clone(),
+        HOST.parse().unwrap(),
+        Arc::new(Setup),
+    );
+    let (api, _upkeep) = router(
+        WebState::new(metrics_handle(), Vec::new(), registry.clone())
+            .with_scheduler(scheduler)
+            .with_dashboard(dashboard.clone()),
+        &WebConfig::default(),
+    )
+    .unwrap();
+    App {
+        _dir: dir,
+        db,
+        registry,
+        admin,
+        pages: dashboard_router(dashboard),
+        api,
+    }
+}
+
+async fn call(router: &Router, request: Request<Body>) -> Answer {
+    let response = router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    Answer {
+        status,
+        headers,
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+    }
+}
+
+impl App {
+    /// `POST /api/v1/dashboard-links`; the token is optional.
+    async fn link(&self, token: Option<&str>) -> Answer {
+        let mut request = Request::post("/api/v1/dashboard-links");
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let mut request = request.body(Body::empty()).unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40_000))));
+        call(&self.api, request).await
+    }
+
+    async fn login_path(&self, token: &str) -> String {
+        let answer = self.link(Some(token)).await;
+        assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.text);
+        let link: serde_json::Value = serde_json::from_str(&answer.text).unwrap();
+        let url = link["url"].as_str().unwrap();
+        url.strip_prefix(ORIGIN).unwrap().to_owned()
+    }
+
+    async fn browser(&self, token: &str) -> Browser {
+        let path = self.login_path(token).await;
+        let answer = self.open(&path, None).await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.text);
+        let set = answer.headers[header::SET_COOKIE].to_str().unwrap();
+        let cookie = set.split(';').next().unwrap().to_owned();
+        let home = self.open("/", Some(&cookie)).await;
+        assert_eq!(home.status, StatusCode::OK, "{}", home.text);
+        let csrf = home
+            .text
+            .split("name=\"csrf\" value=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap()
+            .to_owned();
+        Browser { cookie, csrf }
+    }
+
+    async fn open(&self, path: &str, cookie: Option<&str>) -> Answer {
+        let mut request = Request::get(path).header(header::HOST, HOST);
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        call(&self.pages, request.body(Body::empty()).unwrap()).await
+    }
+
+    async fn submit(&self, browser: &Browser, path: &str, fields: &str) -> Answer {
+        let body = format!("csrf={}&{fields}", browser.csrf);
+        self.post(path, &browser.cookie, &body, &[(header::ORIGIN, ORIGIN)])
+            .await
+    }
+
+    async fn post(
+        &self,
+        path: &str,
+        cookie: &str,
+        body: &str,
+        headers: &[(header::HeaderName, &str)],
+    ) -> Answer {
+        let mut request = Request::post(path)
+            .header(header::HOST, HOST)
+            .header(header::COOKIE, cookie)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        for (name, value) in headers {
+            request = request.header(name, *value);
+        }
+        call(
+            &self.pages,
+            request.body(Body::from(body.to_owned())).unwrap(),
+        )
+        .await
+    }
+
+    /// A computer that ran a setup file and waits for approval.
+    async fn waiting(&self, key: u8, hostname: &str) -> (String, String) {
+        let token = self
+            .registry
+            .create_installer_token(
+                &self.admin,
+                NewInstallerToken {
+                    ttl: Duration::from_secs(600),
+                    max_uses: 5,
+                    reason: None,
+                },
+            )
+            .await
+            .unwrap()
+            .secret;
+        let enrolled = self
+            .registry
+            .enroll(Enrolment {
+                token,
+                public_key: [key; 32],
+                hw_fp: [key; 32],
+                hostname: hostname.into(),
+                os: "windows".into(),
+                arch: "x86_64".into(),
+                agent_ver: "0.1.0".into(),
+            })
+            .await
+            .unwrap();
+        (enrolled.node_id, connect_code(&[key; 32]))
+    }
+
+    async fn status(&self, id: &str) -> NodeStatus {
+        self.registry.node(&self.admin, id).await.unwrap().status
+    }
+
+    async fn audited(&self, action: &str) -> Vec<(String, String)> {
+        sqlx::query_as("SELECT actor, subject FROM audit WHERE action = ?")
+            .bind(action)
+            .fetch_all(self.db.reader())
+            .await
+            .unwrap()
+    }
+}
+
+async fn owner(app: &App) -> Browser {
+    let (token, _) = issue(
+        &app.registry,
+        "owner",
+        Role::Admin,
+        Some(Scope::ALL.to_vec()),
+    )
+    .await;
+    app.browser(&token).await
+}
+
+/// The support flow: the code the person reads out finds their computer,
+/// one more click connects it, and it is audited as the signed-in user.
+#[tokio::test]
+async fn a_code_read_over_the_phone_connects_the_computer() {
+    let app = app().await;
+    let (id, code) = app.waiting(7, "FRONT-DESK").await;
+    assert_eq!(code, "813 542 116");
+    let browser = owner(&app).await;
+
+    let home = app.open("/", Some(&browser.cookie)).await;
+    assert!(home.text.contains("FRONT-DESK") && home.text.contains(&code));
+
+    for typed in ["813+542+116", "813542116", "813-542-116"] {
+        let found = app
+            .submit(&browser, "/connect", &format!("code={typed}"))
+            .await;
+        assert_eq!(found.status, StatusCode::SEE_OTHER, "{typed}");
+        assert_eq!(found.location(), format!("/connect/{id}"));
+    }
+    let confirm = app
+        .open(&format!("/connect/{id}"), Some(&browser.cookie))
+        .await;
+    assert!(confirm.text.contains(&code) && confirm.text.contains("value=\"FRONT-DESK\""));
+    assert_eq!(app.status(&id).await, NodeStatus::Pending, "not yet");
+
+    let done = app
+        .submit(
+            &browser,
+            &format!("/connect/{id}"),
+            "name=Front+desk&owner=Mary&device_type=laptop&purpose=support",
+        )
+        .await;
+    assert_eq!(done.location(), format!("/computers/{id}"));
+    let node = app.registry.node(&app.admin, &id).await.unwrap();
+    assert_eq!(node.status, NodeStatus::Active);
+    assert_eq!(
+        (node.display_name.as_str(), node.owner.as_deref()),
+        ("Front desk", Some("Mary"))
+    );
+    assert_eq!(
+        app.audited("node.approve").await,
+        [(app.admin.user_id().to_owned(), id.clone())]
+    );
+    let page = app.open(done.location(), Some(&browser.cookie)).await;
+    assert!(page.text.contains("Connecting, this takes a few seconds"));
+
+    // The same code later opens the computer.
+    let again = app.submit(&browser, "/connect", "code=813542116").await;
+    assert_eq!(again.location(), format!("/computers/{id}"));
+
+    // Removed computers cannot come back with their old code.
+    let removed = app
+        .submit(
+            &browser,
+            &format!("/computers/{id}/remove"),
+            "reason=returned",
+        )
+        .await;
+    assert_eq!(removed.location(), "/");
+    assert_eq!(app.status(&id).await, NodeStatus::Revoked);
+    let gone = app.submit(&browser, "/connect", "code=813542116").await;
+    assert_eq!(gone.status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn wrong_codes_say_what_to_do_and_keep_what_was_typed() {
+    let app = app().await;
+    let browser = owner(&app).await;
+    for (code, status, words) in [
+        ("123", StatusCode::UNPROCESSABLE_ENTITY, "9 digits"),
+        ("abcdefghi", StatusCode::UNPROCESSABLE_ENTITY, "9 digits"),
+        (
+            "123456789",
+            StatusCode::NOT_FOUND,
+            "No computer has that code",
+        ),
+    ] {
+        let answer = app
+            .submit(&browser, "/connect", &format!("code={code}"))
+            .await;
+        assert_eq!(answer.status, status, "{code}");
+        assert!(answer.text.contains(words), "{code}");
+        assert!(answer.text.contains(&format!("value=\"{code}\"")));
+    }
+    // A missing name is explained on the form, and nothing changes.
+    let (id, _) = app.waiting(9, "PC").await;
+    let answer = app
+        .submit(
+            &browser,
+            &format!("/connect/{id}"),
+            "name=PC&device_type=toaster&purpose=support",
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(app.status(&id).await, NodeStatus::Pending);
+}
+
+#[tokio::test]
+async fn a_login_link_needs_a_token_and_works_once() {
+    let app = app().await;
+    assert_eq!(app.link(None).await.status, StatusCode::UNAUTHORIZED);
+    let bogus = format!("st_{}", "0".repeat(64));
+    assert_eq!(
+        app.link(Some(&bogus)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let (token, _) = issue(&app.registry, "mary", Role::Technician, None).await;
+    let path = app.login_path(&token).await;
+    let first = app.open(&path, None).await;
+    assert_eq!(first.status, StatusCode::SEE_OTHER);
+    let cookie = first.headers[header::SET_COOKIE].to_str().unwrap();
+    for part in ["HttpOnly", "SameSite=Strict", "Path=/"] {
+        assert!(cookie.contains(part), "{cookie}");
+    }
+    assert!(!cookie.contains(&token), "the API token never leaves");
+    let second = app.open(&path, None).await;
+    assert_eq!(second.status, StatusCode::UNAUTHORIZED);
+    assert!(!second.headers.contains_key(header::SET_COOKIE));
+    assert_eq!(app.audited("dashboard.open").await.len(), 1);
+}
+
+#[tokio::test]
+async fn every_page_and_form_needs_a_session() {
+    let app = app().await;
+    let (id, _) = app.waiting(7, "PC").await;
+    let pages = [
+        "/".to_owned(),
+        "/activity".into(),
+        "/activity/j_1".into(),
+        "/activity/j_1/output?computer=n_1".into(),
+        "/activity/j_1/download?computer=n_1".into(),
+        "/add".into(),
+        format!("/connect/{id}"),
+        format!("/computers/{id}"),
+        "/no-such-page".into(),
+    ];
+    for path in &pages {
+        for cookie in [None, Some("spawn_session=forged")] {
+            let answer = app.open(path, cookie).await;
+            assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{path}");
+            assert!(!answer.text.contains("PC"), "{path}");
+        }
+    }
+    for path in forms(&id) {
+        let answer = app
+            .post(
+                &path,
+                "spawn_session=forged",
+                "csrf=x&reason=r",
+                &[(header::ORIGIN, ORIGIN)],
+            )
+            .await;
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+    assert_eq!(app.status(&id).await, NodeStatus::Pending);
+}
+
+/// Every route that changes something.
+fn forms(id: &str) -> Vec<String> {
+    vec![
+        "/connect".into(),
+        format!("/connect/{id}"),
+        format!("/connect/{id}/refuse"),
+        format!("/computers/{id}/run"),
+        format!("/computers/{id}/remove"),
+        "/activity/j_1/stop".into(),
+        "/add/windows".into(),
+        "/logout".into(),
+    ]
+}
+
+const FIELDS: &str = "name=PC&device_type=laptop&purpose=support&reason=r&command=whoami&code=1";
+
+/// Another website open in the same browser cannot use the dashboard, even
+/// if the browser sent the cookie.
+#[tokio::test]
+async fn other_websites_cannot_use_the_session() {
+    let app = app().await;
+    let (id, _) = app.waiting(7, "PC").await;
+    let browser = owner(&app).await;
+    let good = format!("csrf={}&{FIELDS}", browser.csrf);
+    for path in forms(&id) {
+        // A missing or wrong anti-forgery value.
+        for body in [FIELDS.to_owned(), format!("csrf=wrong&{FIELDS}")] {
+            let answer = app
+                .post(&path, &browser.cookie, &body, &[(header::ORIGIN, ORIGIN)])
+                .await;
+            assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path} {body}");
+        }
+        // A foreign origin, even with the right value.
+        for origin in [
+            "https://evil.example",
+            "null",
+            "http://127.0.0.1:9999",
+            "http://localhost:8444",
+        ] {
+            let answer = app
+                .post(&path, &browser.cookie, &good, &[(header::ORIGIN, origin)])
+                .await;
+            assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path} {origin}");
+        }
+        let site = header::HeaderName::from_static("sec-fetch-site");
+        for value in ["cross-site", "same-site", "none"] {
+            let answer = app
+                .post(&path, &browser.cookie, &good, &[(site.clone(), value)])
+                .await;
+            assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path} {value}");
+        }
+    }
+    assert_eq!(app.status(&id).await, NodeStatus::Pending);
+    let still = app.open("/", Some(&browser.cookie)).await;
+    assert_eq!(still.status, StatusCode::OK, "not signed out either");
+
+    // DNS rebinding: another name that points at this machine.
+    for host in ["evil.example:8444", "evil.example", "localhost:8444"] {
+        let request = Request::get("/")
+            .header(header::HOST, host)
+            .header(header::COOKIE, &browser.cookie)
+            .body(Body::empty())
+            .unwrap();
+        let answer = call(&app.pages, request).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{host}");
+        assert!(!answer.text.contains("PC"));
+    }
+}
+
+#[tokio::test]
+async fn pages_carry_the_security_headers() {
+    let app = app().await;
+    let browser = owner(&app).await;
+    for (path, cookie) in [
+        ("/", Some(browser.cookie.as_str())),
+        ("/", None),
+        ("/login?code=x", None),
+        ("/assets/app.js", None),
+    ] {
+        let headers = app.open(path, cookie).await.headers;
+        let policy = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        assert!(policy.contains("default-src 'none'") && !policy.contains("unsafe"));
+        assert!(policy.contains("frame-ancestors 'none'"));
+        assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    }
+}
+
+/// A session can do what its token can, and no more.
+#[tokio::test]
+async fn permissions_are_the_tokens() {
+    let app = app().await;
+    let (id, _) = app.waiting(7, "PC").await;
+    let (active, _) = app.waiting(8, "ACTIVE").await;
+    let admin = owner(&app).await;
+    app.submit(
+        &admin,
+        &format!("/connect/{active}"),
+        "name=ACTIVE&device_type=laptop&purpose=support",
+    )
+    .await;
+
+    // A technician works with computers but cannot connect or remove them.
+    let (token, _) = issue(&app.registry, "tech", Role::Technician, None).await;
+    let tech = app.browser(&token).await;
+    for path in [
+        format!("/connect/{id}"),
+        format!("/connect/{id}/refuse"),
+        format!("/computers/{active}/remove"),
+    ] {
+        let answer = app.submit(&tech, &path, FIELDS).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let confirm = app
+        .open(&format!("/connect/{id}"), Some(&tech.cookie))
+        .await;
+    assert_eq!(confirm.status, StatusCode::FORBIDDEN);
+
+    // A viewer sees computers, never commands or their output.
+    let (token, _) = issue(&app.registry, "viewer", Role::Viewer, None).await;
+    let viewer = app.browser(&token).await;
+    for path in [
+        format!("/connect/{id}"),
+        format!("/computers/{active}/run"),
+        format!("/computers/{active}/remove"),
+        "/activity/j_1/stop".to_owned(),
+        "/add/windows".into(),
+    ] {
+        let answer = app.submit(&viewer, &path, FIELDS).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
+    }
+    for path in [
+        "/activity",
+        "/activity/j_1",
+        "/activity/j_1/output?computer=n_1",
+        "/activity/j_1/download?computer=n_1",
+        "/add",
+    ] {
+        let answer = app.open(path, Some(&viewer.cookie)).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let page = app
+        .open(&format!("/computers/{active}"), Some(&viewer.cookie))
+        .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.text.contains("Run a command") && !page.text.contains("Remove this"));
+
+    assert_eq!(app.status(&id).await, NodeStatus::Pending);
+    assert_eq!(app.status(&active).await, NodeStatus::Active);
+    assert!(app.audited("node.exec").await.is_empty());
+    assert!(app.audited("node.revoke").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_session_ends_with_its_token_and_at_sign_out() {
+    let app = app().await;
+    let (token, token_id) = issue(&app.registry, "mary", Role::Technician, None).await;
+    let browser = app.browser(&token).await;
+    app.registry
+        .revoke_api_token(&token_id, "left the company")
+        .await
+        .unwrap();
+    let answer = app.open("/", Some(&browser.cookie)).await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+
+    let browser = owner(&app).await;
+    let out = app.submit(&browser, "/logout", "x=1").await;
+    assert_eq!(out.status, StatusCode::OK);
+    let answer = app.open("/", Some(&browser.cookie)).await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+}
+
+/// Names come from the other computer: they are shown, never interpreted.
+#[tokio::test]
+async fn hostile_names_are_shown_as_text() {
+    let app = app().await;
+    let (id, _) = app.waiting(7, "<script>alert(1)</script>").await;
+    let browser = owner(&app).await;
+    for path in ["/".to_owned(), format!("/connect/{id}")] {
+        let page = app.open(&path, Some(&browser.cookie)).await;
+        assert!(!page.text.contains("<script>alert"), "{path}");
+        assert!(page.text.contains("alert(1)"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn setup_files_download_with_a_token_that_needs_approval() {
+    let app = app().await;
+    let browser = owner(&app).await;
+    let page = app.open("/add", Some(&browser.cookie)).await;
+    assert!(page.text.contains("For Windows") && !page.text.contains("For Linux"));
+    let file = app.submit(&browser, "/add/windows", "x=1").await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(file.text, "setup program");
+    assert_eq!(
+        file.headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"Spawn Node Setup.exe\""
+    );
+    let missing = app.submit(&browser, "/add/toaster", "x=1").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn running_on_an_offline_computer_is_explained() {
+    let app = app().await;
+    let (id, _) = app.waiting(7, "PC").await;
+    let browser = owner(&app).await;
+    app.submit(
+        &browser,
+        &format!("/connect/{id}"),
+        "name=PC&device_type=laptop&purpose=support",
+    )
+    .await;
+    let answer = app
+        .submit(
+            &browser,
+            &format!("/computers/{id}/run"),
+            "command=echo+%3Chi%3E&shell=default&limit=300",
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.text);
+    assert!(answer.text.contains("offline, so nothing was run"));
+    assert!(
+        answer.text.contains("hi") && !answer.text.contains("echo <hi>"),
+        "the command is kept in the box, escaped"
+    );
+}
+
+#[tokio::test]
+async fn unknown_methods_do_not_reach_a_handler() {
+    let app = app().await;
+    let browser = owner(&app).await;
+    let request = Request::builder()
+        .method(Method::DELETE)
+        .uri("/")
+        .header(header::HOST, HOST)
+        .header(header::COOKIE, &browser.cookie)
+        .body(Body::empty())
+        .unwrap();
+    let answer = call(&app.pages, request).await;
+    assert_eq!(answer.status, StatusCode::METHOD_NOT_ALLOWED);
+}

@@ -136,7 +136,7 @@ mod cmd {
 async fn ls_info_and_exec_through_the_real_cli() {
     let data = tempfile::tempdir().unwrap();
     let (listen, quic) = (free_tcp(), free_udp());
-    let config = ServeConfig::resolve(
+    let mut config = ServeConfig::resolve(
         Some(data.path().to_path_buf()),
         Some(listen),
         Some(quic),
@@ -144,6 +144,8 @@ async fn ls_info_and_exec_through_the_real_cli() {
         Some(Relays::Disabled),
     )
     .unwrap();
+    // Not on the fixed default port, which a real Spawn Control may be using.
+    config.dashboard = None;
     tokio::spawn(server::serve(config, std::future::pending()));
     let fingerprint_file = data.path().join("orchestrator.fingerprint");
     wait_for("the control service key", || fingerprint_file.exists()).await;

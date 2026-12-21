@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block content %}
+<p class="back"><a href="/">All computers</a></p>
+<div class="heading" data-live id="live-state" aria-live="polite">
+  <h1>{{ name }}</h1>
+  <p class="state {{ state.class }}">{{ state.words }}</p>
+  {% if let Some(vitals) = vitals %}
+  <dl class="vitals">
+    <div><dt>Processor</dt><dd>{{ vitals.cpu }}</dd></div>
+    <div><dt>Memory in use</dt><dd>{{ vitals.memory }}</dd></div>
+    <div><dt>Switched on for</dt><dd>{{ vitals.uptime }}</dd></div>
+  </dl>
+  {% endif %}
+  {% if identity_flag %}<p class="wrong">The hardware of this computer changed since it was added. Check that it is still the same machine before you run anything on it.</p>{% endif %}
+</div>
+
+{% if can_run %}
+<form class="run" method="post" action="/computers/{{ id }}/run" aria-labelledby="run-title">
+  <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+  <h2 id="run-title"><label for="command">Run a command on it</label></h2>
+  {% if let Some(error) = error %}<p class="wrong" role="alert">{{ error }}</p>{% endif %}
+  <textarea id="command" name="command" rows="2" required spellcheck="false" autocapitalize="off" autofocus data-enter-sends
+            aria-describedby="command-help">{{ command }}</textarea>
+  <div class="options">
+    <p class="field"><label for="shell">With</label>
+      <select id="shell" name="shell">{% for shell in shells.iter() %}<option value="{{ shell.value }}">{{ shell.label }}</option>{% endfor %}</select></p>
+    <p class="field"><label for="limit">Stop it after</label>
+      <select id="limit" name="limit">{% for limit in limits.iter() %}<option value="{{ limit.0 }}">{{ limit.1 }}</option>{% endfor %}</select></p>
+    <button>Run</button>
+  </div>
+  <p class="help" id="command-help">It runs with full administrator rights, without asking the person at the computer. Every command is recorded with your name.</p>
+</form>
+{% endif %}
+
+{% if let Some(recent) = recent %}
+<section data-live id="live-recent" aria-labelledby="recent-title">
+  <h2 id="recent-title">Recent commands</h2>
+  {% if recent.is_empty() %}
+  <p class="empty">Nothing has been run on this computer yet.</p>
+  {% else %}
+  <ul class="rows">
+    {% for job in recent %}
+    <li><a class="row" href="/activity/{{ job.id }}">
+      <span class="what"><strong class="mono">{{ job.command }}</strong> <span>{{ job.who }}, <time data-unix="{{ job.at }}">{{ job.when }}</time></span></span>
+      <span class="state {{ job.state.class }}">{{ job.state.words }}</span>
+    </a></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endif %}
+
+<details>
+  <summary>Details</summary>
+  <dl class="facts">
+    {% for fact in facts %}<div><dt>{{ fact.0 }}</dt><dd>{{ fact.1 }}</dd></div>
+    {% endfor %}
+  </dl>
+</details>
+{% if can_remove %}
+<details>
+  <summary>Remove this computer</summary>
+  <form class="sheet" method="post" action="/computers/{{ id }}/remove">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    <p>It is disconnected at once and nobody can run commands on it any more. This cannot be undone: to add it again, the person has to reinstall from a new setup file.</p>
+    <p class="field">
+      <label for="reason">Why are you removing it?</label>
+      <input id="reason" name="reason" maxlength="200" required>
+    </p>
+    <p class="actions"><button class="danger">Remove {{ name }}</button></p>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

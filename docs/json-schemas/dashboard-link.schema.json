@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DashboardLink",
+  "description": "`POST /api/v1/dashboard-links` response (201); `spawn dashboard --json`\nprints it.",
+  "type": "object",
+  "properties": {
+    "expires_at": {
+      "description": "When the unused link stops working (Unix seconds).",
+      "type": "integer",
+      "format": "int64"
+    },
+    "url": {
+      "description": "Opens the dashboard, already signed in. Works once, on the control\nmachine only. Treat it like a password until it is used or expires.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "url",
+    "expires_at"
+  ]
+}

@@ -1,6 +1,6 @@
 # Spawn
 
-Spawn lets you (and Claude Code) manage a group of machines from one **control machine**: enrol them, approve them, and, from Sprint 4, run commands on them. Every machine you manage runs a small **agent** that keeps one encrypted connection open to the control machine. The connection uses [iroh](https://iroh.computer): a node finds the control machine **by its public key**, on any network, through a relay server, then switches to a direct path when hole punching succeeds. Neither side needs open ports, port forwarding or a VPN.
+Spawn lets you (and Claude Code) support and manage a group of machines from one **control machine**: someone runs a small file on their computer and reads you a code, you type it into the dashboard, and you can run commands on that computer. Every machine you manage runs a small **agent** that keeps one encrypted connection open to the control machine. The connection uses [iroh](https://iroh.computer): a node finds the control machine **by its public key**, on any network, through a relay server, then switches to a direct path when hole punching succeeds. Neither side needs open ports, port forwarding or a VPN.
 
 ```
  CONTROL MACHINE (your main computer)         NODE (each machine you manage)
@@ -9,8 +9,8 @@ Spawn lets you (and Claude Code) manage a group of machines from one **control m
  │  · service: tracks machines    │  iroh:   │  · dials the control machine │
  │  · reachable by its key via    │  QUIC,   │    by key and stays          │
  │    a relay, or directly        │  TLS 1.3 │    connected                 │
- │  · `spawn` command for you     │          │  · runs what you send (S4)   │
- │    and Claude Code             │          │                              │
+ │  · dashboard, `spawn` command  │          │  · runs what you send        │
+ │    for you and Claude Code     │          │                              │
  └────────────────────────────────┘          └──────────────────────────────┘
               ▲                                            │
               └──────── relay server (n0's public ones ◄───┘
@@ -19,9 +19,9 @@ Spawn lets you (and Claude Code) manage a group of machines from one **control m
 
 The relay only forwards encrypted packets: it cannot read them, and both ends check each other's key.
 
-> **Status:** enrolment, approval, connections, and running commands on one machine (`spawn ls`, `spawn info`, `spawn exec`) work. Commands on many machines at once arrive in Sprint 6. **Until the policy engine lands (Sprint 9–10), any admin or technician token can run any command on any approved machine, as SYSTEM/root (every run is audited), so only enrol test machines.**
+> **Status:** connecting machines, the local dashboard, running commands on one machine, and reading back their output work. Spawn runs commands; it does not show or control the other computer's screen. Commands on many machines at once arrive in Sprint 6. **Until the policy engine lands (Sprint 9–10), any admin or technician token can run any command on any approved machine, as SYSTEM/root (every run is audited), so only enrol test machines.**
 
-## Two files, no typing
+## Two files
 
 | File | Where | What running it does |
 |---|---|---|
@@ -49,42 +49,47 @@ Double-click **`dist\Spawn Control Setup.exe`** and approve the Windows administ
 - allows incoming UDP 4433 in Windows Firewall, so nodes on the same network can connect directly (nodes elsewhere connect through the relay without it);
 - creates your **admin token** and saves it in `%APPDATA%\Spawn\client.conf`, readable only by you, so the `spawn` command works at once;
 - writes **`Spawn Node Setup.exe`** and **`spawn-node-setup-linux-x86_64`** to your Desktop (valid 30 days, up to 100 machines);
+- adds **Spawn Dashboard** to the Start menu, and opens it;
 - adds **Spawn Control** to Apps & Features, so you can remove it from Settings.
 
 **To update,** double-click a newer `Spawn Control Setup.exe` (each one made by `cargo xtask dist` carries its build time). It updates the program, renews your admin token and writes fresh node setup files; your key, database and machines are kept. Double-clicking the build that is already installed, or an older one, changes nothing and shows the status, including which build is installed. An older build is never installed over a newer one, because it could not open a database the newer one has updated.
 
-### 3. Add machines (nodes)
-Copy a node setup file to the machine and run it.
+### 3. Connect a computer
+1. **Open the dashboard:** Start menu → *Spawn Dashboard* (or `spawn dashboard` in a terminal).
+2. **Send the setup file.** Choose *Add a computer*, download the file for Windows or Linux, and send it to the person you are helping. The files setup left on your Desktop work too.
+3. **They run it.** On Windows: double-click and choose *Yes*. If Windows does not recognise the app, they choose *More info*, then *Run anyway* (Spawn is not signed yet). On Linux (with systemd):
+   ```sh
+   chmod +x spawn-node-setup-linux-x86_64
+   sudo ./spawn-node-setup-linux-x86_64
+   ```
+   It shows them a **code** of 9 digits, such as `813 542 116`. They can see it again from the Start menu (*Spawn - My connect code*) or with `spawn-agent code`.
+4. **They read you the code, you type it in on the Computers page.** Check that the computer it finds is theirs, give it a name, and choose *Connect this computer*. It comes online within seconds.
 
-- **Windows:** double-click `Spawn Node Setup.exe` and approve the prompt. It installs `C:\Program Files\Spawn Agent\spawn-agent.exe`, starts the **SpawnAgent** service, enrols, and shows the machine's **fingerprint**.
-- **Linux** (systemd):
-  ```sh
-  chmod +x spawn-node-setup-linux-x86_64
-  sudo ./spawn-node-setup-linux-x86_64
-  ```
-  This installs `/usr/local/bin/spawn-agent` and the `spawn-agent` systemd unit.
+Its page then shows how it is doing, runs commands on it and keeps their output. *Remove this computer* there cuts it off at once and for good; to add it again, its user installs from a new setup file.
 
-The machine now waits for your approval. Treat node setup files like a password: anyone holding one can *ask* to join, but nothing joins without your approval.
+The code is not a password: it only tells you which waiting computer is theirs, and works only on your control machine. The setup file is one: anyone holding it can *ask* to join (nothing joins until you connect it). The files on your Desktop work for 30 days, on up to 100 machines.
 
-### 4. Approve machines (control machine)
-Open any terminal:
+The dashboard only opens on the control machine itself. Each `spawn dashboard` link signs in one browser, once, with your permissions.
 
+### 4. The same without the dashboard
 ```powershell
 spawn node pending
 spawn node approve n_1a2b3c4d --name "FRONT DESK LAPTOP" --device-type laptop --purpose support --reason "new laptop"
 spawn node deny n_5e6f7a8b --reason "not ours"
 ```
 
-Check that the fingerprint `spawn node pending` shows matches the one the node setup displayed. The machine connects within about a minute of approval. Device types and purposes come from managed lists (seeded: laptop, desktop, server, vm, firmware_host; support, dev, vm).
+Here you compare fingerprints instead of the code: the one `spawn node pending` shows must match the one on the machine. Device types and purposes come from managed lists (seeded: laptop, desktop, server, vm, firmware_host; support, dev, vm).
 
 ## Everyday commands
 
 | Command | What it does |
 |---|---|
+| `spawn dashboard` | open the dashboard in your browser (`--no-open` prints the link) |
 | `spawn status` | is Spawn Control installed and running? |
 | `spawn ls [--online] [--tag k=v]` | your machines, and which are connected now |
 | `spawn info <node>` | everything about one machine: id, alias, or words of its name |
 | `spawn exec <node> <command…>` | run a command on a machine, with live output; Ctrl-C stops it there (`--shell`, `--timeout`, `--cwd`, `--env K=V`) |
+| `spawn job ls` / `show <job>` / `output <job>` | past and running jobs, and everything they printed (`--tail`, `--grep`, `--follow`) |
 | `spawn whoami` | your user, role and permissions |
 | `spawn node pending` | machines waiting for approval |
 | `spawn node approve <id> …` / `deny <id> …` | approve or turn away a machine (admins) |
@@ -95,7 +100,7 @@ Check that the fingerprint `spawn node pending` shows matches the one the node s
 
 Every command supports `--json` (schemas in `docs/json-schemas/`). Exit codes: `0` ok, `1` failed (including a command that exited non-zero), `2` usage or validation error, unknown or ambiguous machine, `5` machine offline.
 
-On a node, `sudo spawn-agent status` (Linux) or double-clicking `C:\Program Files\Spawn Agent\spawn-agent.exe` (Windows) shows the service state, node id and fingerprint.
+On a node, `sudo spawn-agent status` (Linux) or double-clicking `C:\Program Files\Spawn Agent\spawn-agent.exe` (Windows) shows the service state, node id, connect code and fingerprint.
 
 ### Using Spawn from another computer (technicians, Claude Code)
 By default the API listens on this machine only. To allow other computers:
@@ -118,7 +123,7 @@ The connection is pinned to your control machine's key, so nobody can impersonat
 | Agent data (key, node id) and log | `C:\ProgramData\Spawn\node` | `/var/lib/spawn/node`, `journalctl -u spawn-agent` |
 | Control log | `C:\ProgramData\Spawn\control\logs\spawn.log` | `journalctl -u spawn` |
 
-`control.conf` keys: `listen` (HTTPS API, default `127.0.0.1:8443`), `quic_listen` (UDP port for direct node connections, default `0.0.0.0:4433`), `relay` (`default`: n0's public relays, so nodes on any network can connect; `disabled`: same network only; or your own relay URLs, `https://…`), and `advertise` (direct address hints given to nodes, e.g. `192.168.1.10:4433`; detected when empty). After changing `relay` or `advertise`, restart the service and make new node setup files (`spawn node-installer`).
+`control.conf` keys: `listen` (HTTPS API, default `127.0.0.1:8443`), `quic_listen` (UDP port for direct node connections, default `0.0.0.0:4433`), `relay` (`default`: n0's public relays, so nodes on any network can connect; `disabled`: same network only; or your own relay URLs, `https://…`), `advertise` (direct address hints given to nodes, e.g. `192.168.1.10:4433`; detected when empty), and `dashboard_port` (default `8444`; `0` turns the dashboard off; it only ever opens on this machine). After changing `relay` or `advertise`, restart the service and make new node setup files (`spawn node-installer`).
 
 ## Remove
 - **Windows:** Settings → Apps → *Spawn Control* or *Spawn Agent* → Uninstall. Or run `spawn uninstall` / `spawn-agent uninstall`.
@@ -130,6 +135,8 @@ The connection is pinned to your control machine's key, so nobody can impersonat
 - **A node never shows up:** on the node, check the agent's status (see *Everyday commands*) and its log. Both machines need internet access (outbound HTTPS and UDP) to meet through the relay; on the same network, the node can also use UDP 4433 at an address listed in `advertise`. The agent log says whether the connection is `Direct` or `Relayed`.
 - **Node setup files from before the iroh update** (they carry only an address and a fingerprint) no longer work: make new ones with `spawn node-installer`.
 - **"the control machine refused this setup file":** the file expired (30 days), was used up, or the machine was removed. Make a new one with `spawn node-installer`.
+- **The dashboard does not open:** run `spawn dashboard` in a terminal; it says why. If another program uses port 8444, set `dashboard_port` in `control.conf` and restart the **Spawn** service.
+- **The dashboard does not know the code:** the setup must have finished on the other computer, which needs internet access. On that computer, *Spawn - My connect code* in the Start menu (or `spawn-agent code`) shows the code again. A file made by another control machine connects to that one, not yours.
 - **`spawn` says this computer is not set up:** run the control setup again; it rewrites your `client.conf`.
 
 ## For developers

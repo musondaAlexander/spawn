@@ -25,7 +25,7 @@ use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::{Registry, Role, Scope};
 use spawn_orchestrator::{
     admin::{self, AdminAction},
-    migrations,
+    dashboard, migrations,
     server::{self, ServeConfig},
     setup::{self, SetupAction},
 };
@@ -73,6 +73,17 @@ enum Command {
     },
     /// Show whether Spawn Control is installed and running.
     Status,
+    /// Open the dashboard in your browser: connect a new machine with the
+    /// code its user reads to you, see your machines, run commands on them.
+    Dashboard {
+        /// Print the login link instead of opening the browser.
+        #[arg(long)]
+        no_open: bool,
+        /// Keep the window open if something goes wrong (for the Start menu
+        /// shortcut, whose window closes with the program).
+        #[arg(long, hide = true)]
+        pause_on_error: bool,
+    },
     /// Make node setup files: copy one to a machine and run it to install
     /// the agent there. No typing needed on the machine.
     NodeInstaller {
@@ -233,6 +244,19 @@ fn main() -> ExitCode {
             println!("{}", setup::status());
             ExitCode::SUCCESS
         }
+        Some(Command::Dashboard {
+            no_open,
+            pause_on_error,
+        }) => {
+            let opened = Settings::resolve(&cli.client)
+                .and_then(|settings| dashboard::open(&settings, !no_open));
+            let failed = opened.is_err();
+            let code = spawn_cli::finish(opened, json);
+            if failed && pause_on_error {
+                install::pause();
+            }
+            code
+        }
         Some(Command::NodeInstaller { out, ttl, uses }) => {
             spawn_cli::finish(node_installer(&cli.client, out, &ttl, uses), json)
         }
@@ -292,22 +316,43 @@ fn double_click() -> ExitCode {
     if let Some(note) = note {
         println!("{}\n\n{note}\n", setup::status());
         println!(
-            "Open a terminal and use the `spawn` command:\n  \
-             spawn node pending        machines waiting for approval\n  \
-             spawn node approve <id>   approve one\n  \
+            "In a terminal, use the `spawn` command:\n  \
+             spawn dashboard           open the dashboard\n  \
              spawn node-installer      new node setup files on your Desktop\n  \
              spawn --help              everything else\n\n\
              To update, run a newer setup file. To remove Spawn Control, use Apps & Features\n\
              (Windows) or `sudo spawn uninstall`."
         );
+        if click.action == SetupAction::Current {
+            open_dashboard();
+        }
         install::pause();
         return ExitCode::SUCCESS;
     }
     let code = install::with_admin_rights(&["install"], None, |invoker, progress| {
         setup::install(invoker, progress).map_err(|err| format!("{err:#}"))
     });
+    if code == 0 {
+        open_dashboard();
+    }
     install::pause();
     exit(code)
+}
+
+/// Opens the dashboard after a double-click, as the person at the computer.
+/// Not from an elevated process (or root), which would run their browser
+/// with administrator rights: that one says how to open it instead.
+fn open_dashboard() {
+    if !cfg!(windows) || install::is_elevated() {
+        println!("\nOpen the dashboard with `spawn dashboard` (no administrator rights needed).");
+        return;
+    }
+    let opened = Settings::resolve(&ClientArgs::default())
+        .and_then(|settings| dashboard::open(&settings, true));
+    match opened {
+        Ok((_, text)) => println!("\n{text}"),
+        Err(err) => println!("\nThe dashboard did not open: {}", err.error.message),
+    }
 }
 
 fn node_installer(
