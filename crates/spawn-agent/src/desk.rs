@@ -536,10 +536,10 @@ impl Desk {
         caller: Caller,
         out: mpsc::Sender<AgentToWindow>,
     ) {
-        if kind == ClientKind::Window {
-            // One window per person: the newest.
+        if kind != ClientKind::Console {
+            // One window and one icon per person: the newest.
             self.clients.retain(|_, other| {
-                let old = other.kind == ClientKind::Window && other.caller.who == caller.who;
+                let old = other.kind == kind && other.caller.who == caller.who;
                 if old {
                     let _ = other.out.try_send(AgentToWindow::Replaced);
                 }

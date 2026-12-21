@@ -1,19 +1,68 @@
-//! `spawn-tray`: per-user tray UI (SPAWN.md §4.2). Holds no keys, runs no commands.
+//! `spawn-tray`: what the person at a computer sees of Spawn (SPAWN.md
+//! §4.2). It holds no keys and runs no commands: it shows what the agent on
+//! this computer does and passes on the person's answers. The agent decides
+//! who may do what.
 //!
-//! Sprint 0 stub: initialises telemetry and exits. Implemented in S12.
+//! One program, installed as `spawn-window.exe`:
+//! - started normally: the **window** with the connect code, who has
+//!   access, and the question when someone wants to connect;
+//! - `--background`: the **icon** near the clock, which opens the window
+//!   when someone asks;
+//! - with an agent and a join code appended (a node setup file): the
+//!   **setup**, a window that installs both.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
-use std::process::ExitCode;
+#[cfg(windows)]
+mod agent;
+#[cfg(windows)]
+mod icon;
+#[cfg(windows)]
+mod look;
+#[cfg(windows)]
+mod setup;
+#[cfg(windows)]
+mod window;
 
-use spawn_core::telemetry::{self, LogFormat};
+#[cfg(windows)]
+fn main() -> std::process::ExitCode {
+    use std::path::PathBuf;
 
-fn main() -> ExitCode {
-    if let Err(err) = telemetry::init("spawn-tray", env!("CARGO_PKG_VERSION"), LogFormat::Pretty) {
-        eprintln!("spawn-tray: {err}");
-        return ExitCode::FAILURE;
+    use spawn_core::ipc::Address;
+    use spawn_proto::RequestId;
+
+    let mut address = Address::installed();
+    let mut background = false;
+    let mut words = Vec::new();
+    let mut elevated_request = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--background" => background = true,
+            // Another agent's channel, for testing.
+            "--channel" => address = Address::custom(&args.next().unwrap_or_default()),
+            "--elevated-request" => elevated_request = args.next().map(PathBuf::from),
+            _ => words.push(arg),
+        }
     }
-    tracing::info!(
-        proto_ver = spawn_proto::PROTO_VER,
-        "spawn-tray stub: nothing to do yet"
+    let code = match (words.first().map(String::as_str), elevated_request) {
+        // The copies of this program that Windows runs as administrator.
+        (Some("install"), Some(request)) => setup::install(&request),
+        (Some("accept"), Some(_)) => words.get(1).map_or(2, |id| {
+            agent::act_as_administrator(&address, agent::Act::Accept(RequestId(id.clone())))
+        }),
+        (Some("new-code"), Some(_)) => agent::act_as_administrator(&address, agent::Act::NewCode),
+        (Some(_), _) => 2,
+        (None, _) if background => icon::run(address),
+        (None, _) if setup::is_setup_file() => setup::run(),
+        (None, _) => window::run(address),
+    };
+    std::process::ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
+#[cfg(not(windows))]
+fn main() {
+    println!(
+        "The Spawn window is for Windows. Here, run `spawn-agent code` to see this\n\
+         computer's code and `sudo spawn-agent accept` to answer requests to connect."
     );
-    ExitCode::SUCCESS
 }

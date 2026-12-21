@@ -69,7 +69,11 @@ pub fn current_invoker() -> Result<Invoker> {
 ///
 /// # Errors
 /// Always [`InstallError::NotElevated`].
-pub fn run_elevated(_args: &[&str], _invoker: &Invoker) -> Result<i32> {
+pub fn run_elevated(
+    _args: &[&str],
+    _invoker: &Invoker,
+    _show: &mut dyn FnMut(&str),
+) -> Result<i32> {
     Err(InstallError::NotElevated)
 }
 

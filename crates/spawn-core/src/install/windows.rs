@@ -65,6 +65,18 @@ pub(crate) fn encode_command(script: &str) -> String {
     out
 }
 
+/// Keeps Windows from opening a console window for a tool this program runs,
+/// unless the program has a console of its own to show it in.
+pub(crate) fn without_console(command: &mut Command) -> &mut Command {
+    use std::{io::IsTerminal, os::windows::process::CommandExt};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if std::io::stdout().is_terminal() {
+        command
+    } else {
+        command.creation_flags(CREATE_NO_WINDOW)
+    }
+}
+
 /// A PowerShell single-quoted string literal.
 fn ps_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
@@ -160,26 +172,39 @@ pub fn current_invoker() -> Result<Invoker> {
 }
 
 /// Runs this program again as administrator (one UAC prompt) with `args`
-/// plus `--elevated-request <file>`, and shows its progress here. Returns
-/// the elevated copy's exit code.
+/// plus `--elevated-request <file>`, and passes its progress to `show`.
+/// Returns the elevated copy's exit code.
 ///
-/// The program is first copied to the user's temporary folder: an elevated
-/// process cannot see the user's mapped network drives, and the setup file
-/// may sit on one (or on a USB stick that is removed).
+/// A program that is not installed is first copied to the user's temporary
+/// folder: an elevated process cannot see the user's mapped network drives,
+/// and the setup file may sit on one (or on a USB stick that is removed).
+/// An installed one runs from where only administrators can change it.
 ///
 /// # Errors
 /// [`InstallError::Declined`] if the prompt is declined, or I/O errors.
-pub fn run_elevated(args: &[&str], invoker: &Invoker) -> Result<i32> {
+pub fn run_elevated(args: &[&str], invoker: &Invoker, show: &mut dyn FnMut(&str)) -> Result<i32> {
     let exe = std::env::current_exe().map_err(io_error("finding this program"))?;
     let dir = std::env::temp_dir().join(format!("spawn-setup-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(io_error("creating a temporary folder"))?;
     let request = dir.join("request.conf");
     let progress = dir.join("progress.log");
-    let copy = dir.join(
-        exe.file_name()
-            .map_or_else(|| "setup.exe".into(), std::ffi::OsStr::to_os_string),
-    );
-    std::fs::copy(&exe, &copy).map_err(io_error("copying the setup to a temporary folder"))?;
+    let installed = [
+        crate::paths::agent_install_dir(),
+        crate::paths::control_install_dir(),
+    ];
+    let program = if exe
+        .parent()
+        .is_some_and(|dir| installed.iter().any(|i| i == dir))
+    {
+        exe
+    } else {
+        let copy = dir.join(
+            exe.file_name()
+                .map_or_else(|| "setup.exe".into(), std::ffi::OsStr::to_os_string),
+        );
+        std::fs::copy(&exe, &copy).map_err(io_error("copying the setup to a temporary folder"))?;
+        copy
+    };
     std::fs::write(&request, invoker.to_conf()).map_err(io_error("writing the setup request"))?;
     std::fs::write(&progress, "").map_err(io_error("creating the progress file"))?;
 
@@ -198,10 +223,10 @@ pub fn run_elevated(args: &[&str], invoker: &Invoker) -> Result<i32> {
          catch {{ if ($_.Exception.NativeErrorCode -eq {CANCELLED}) {{ exit {CANCELLED} }}; \
          Write-Output ('Could not start setup as administrator: ' + $_.Exception.Message); \
          exit 1 }}",
-        ps_quote(&copy.display().to_string()),
+        ps_quote(&program.display().to_string()),
         ps_quote(&arguments.join(" ")),
     );
-    let mut child = Command::new(powershell())
+    let mut child = without_console(&mut Command::new(powershell()))
         .args(PS_ARGS)
         .arg("-EncodedCommand")
         .arg(encode_command(&quiet(&script)))
@@ -210,13 +235,13 @@ pub fn run_elevated(args: &[&str], invoker: &Invoker) -> Result<i32> {
 
     let mut shown = 0;
     let status = loop {
-        shown = follow(&progress, shown);
+        shown = follow(&progress, shown, show);
         if let Some(status) = child.try_wait().map_err(io_error("waiting for setup"))? {
             break status;
         }
         std::thread::sleep(Duration::from_millis(200));
     };
-    follow(&progress, shown);
+    follow(&progress, shown, show);
     let _ = std::fs::remove_dir_all(&dir);
     match status.code() {
         Some(CANCELLED) => Err(InstallError::Declined),
@@ -603,6 +628,45 @@ pub fn add_start_menu_shortcut(
 /// Removes an all-users Start menu shortcut (no error if absent).
 pub fn remove_start_menu_shortcut(name: &str) {
     let _ = std::fs::remove_file(start_menu_shortcut(name));
+}
+
+/// Where programs that start with every sign-in are listed, for all users.
+const RUN_KEY: &str = r"HKLM\Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Starts `exe` with `args` whenever someone signs in to this computer.
+///
+/// # Errors
+/// If `reg` fails.
+pub fn add_autostart(name: &str, exe: &Path, args: &str) -> Result<()> {
+    let command = format!("\"{}\" {args}", exe.display());
+    run(
+        "adding a program to start at sign-in",
+        Command::new(system32("reg.exe"))
+            .args(["add", RUN_KEY, "/v", name, "/t", "REG_SZ", "/d"])
+            .arg(command)
+            .arg("/f"),
+    )
+    .map(|_| ())
+}
+
+/// Undoes [`add_autostart`] (no error if absent).
+pub fn remove_autostart(name: &str) {
+    let _ = run(
+        "removing a program from sign-in",
+        Command::new(system32("reg.exe")).args(["delete", RUN_KEY, "/v", name, "/f"]),
+    );
+}
+
+/// Ends every running copy of a program of ours, for all users.
+pub fn end_program(exe: &Path) {
+    if let Some(name) = exe.file_name() {
+        let _ = run(
+            "closing a program",
+            Command::new(system32("taskkill.exe"))
+                .args(["/f", "/im"])
+                .arg(name),
+        );
+    }
 }
 
 /// Opens `url` in the current user's default browser. No shell is involved,

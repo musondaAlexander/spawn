@@ -79,6 +79,12 @@ pub fn agent_exe() -> PathBuf {
     })
 }
 
+/// The Spawn window and icon (Windows), installed with the agent.
+#[must_use]
+pub fn agent_window_exe() -> PathBuf {
+    agent_install_dir().join("spawn-window.exe")
+}
+
 /// The computer's connect code, for the person sitting at it: every user may
 /// read it (the data directory is closed to them), only administrators can
 /// change it. The code is not a secret (`identity::connect_code`).

@@ -1,0 +1,535 @@
+//! The window: this computer's code, who has access, and the question when
+//! someone asks to connect.
+
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Align, Layout, Ui, ViewportBuilder, ViewportCommand};
+use spawn_core::{ipc::Address, paths};
+use spawn_proto::{
+    RequestId,
+    ipc::{AskState, ClientKind, ControlState, DeskState, LinkState, WindowToAgent},
+};
+
+use crate::{
+    agent::{self, Act, Link, View},
+    look::{self, Kind},
+};
+
+/// The answer buttons work only after the question has been on the screen
+/// this long: it opens in front of whatever the person was doing, and a
+/// click or key meant for that must not answer it.
+const ARMED_AFTER: Duration = Duration::from_millis(1200);
+/// How long the copy button says that it copied.
+const COPIED_FOR: Duration = Duration::from_secs(2);
+
+/// Opens the window and shows it until it is closed; returns the exit code.
+pub(crate) fn run(address: Address) -> i32 {
+    let opened = open("Spawn", move |cc| {
+        let ctx = cc.egui_ctx.clone();
+        let link = Link::start(address, ClientKind::Window, move || ctx.request_repaint())?;
+        Ok(Box::new(Window::new(link)))
+    });
+    if opened {
+        return 0;
+    }
+    // No usable graphics or fonts: the code at least, in a terminal.
+    let shown = std::process::Command::new(paths::agent_exe())
+        .args(["code", "--pause"])
+        .spawn();
+    i32::from(shown.is_err())
+}
+
+type Creator =
+    eframe::Result<Box<dyn eframe::App>, Box<dyn std::error::Error + Send + Sync + 'static>>;
+
+/// Runs a window of the program's look; `false` if it could not open.
+pub(crate) fn open(title: &str, app: impl FnOnce(&eframe::CreationContext<'_>) -> Creator) -> bool {
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_title(title)
+            .with_icon(look::icon(64, false))
+            .with_inner_size(look::SIZE)
+            .with_resizable(false)
+            .with_maximize_button(false),
+        renderer: eframe::Renderer::Wgpu,
+        centered: true,
+        ..eframe::NativeOptions::default()
+    };
+    let result = eframe::run_native(
+        title,
+        options,
+        Box::new(|cc| {
+            if !look::apply(&cc.egui_ctx) {
+                return Err("Windows has no usable font".into());
+            }
+            app(cc)
+        }),
+    );
+    result.is_ok()
+}
+
+/// Starts the installed program again, e.g. with `--background`.
+pub(crate) fn start_installed(args: &[&str]) {
+    let _ = std::process::Command::new(paths::agent_window_exe())
+        .args(args)
+        .spawn();
+}
+
+/// What the person did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Did {
+    Copy(String),
+    Say(WindowToAgent),
+    AsAdministrator(Act),
+    AskForNewCode,
+    KeepCode,
+}
+
+struct Window {
+    link: Link,
+    copied: Option<Instant>,
+    /// The question on the screen, and since when it has been readable.
+    question: Option<(RequestId, Instant)>,
+    /// Asked whether they really want a new code.
+    confirming: bool,
+}
+
+impl eframe::App for Window {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        match self.link.view() {
+            View::Replaced => ctx.send_viewport_cmd(ViewportCommand::Close),
+            View::Outdated => {
+                start_installed(&[]);
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            View::State(state, _) => self.follow_question(ctx, state.ask.as_ref()),
+            View::Waiting | View::NotRunning => self.follow_question(ctx, None),
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let view = self.link.view();
+        let ground = look::colours(ui).ground;
+        let did = egui::Frame::new()
+            .fill(ground)
+            .show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                ui.spacing_mut().item_spacing.y = 0.0;
+                self.screen(ui, &view)
+            })
+            .inner;
+        if let Some(did) = did {
+            self.act(ui.ctx(), did);
+        }
+    }
+}
+
+impl Window {
+    fn new(link: Link) -> Self {
+        Self {
+            link,
+            copied: None,
+            question: None,
+            confirming: false,
+        }
+    }
+
+    /// Comes to the front with a new question, and steps back after it.
+    fn follow_question(&mut self, ctx: &egui::Context, ask: Option<&AskState>) {
+        let shown = self.question.as_ref().map(|(id, _)| id);
+        if shown == ask.map(|ask| &ask.request_id) {
+            return;
+        }
+        let level = if let Some(ask) = ask {
+            self.question = Some((ask.request_id.clone(), Instant::now()));
+            self.confirming = false;
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Critical,
+            ));
+            // Nothing keeps the focus: Enter answers nothing by accident.
+            ctx.memory_mut(|memory| {
+                if let Some(id) = memory.focused() {
+                    memory.surrender_focus(id);
+                }
+            });
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            self.question = None;
+            egui::WindowLevel::Normal
+        };
+        ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
+        ctx.request_repaint();
+    }
+
+    fn act(&mut self, ctx: &egui::Context, did: Did) {
+        match did {
+            Did::Copy(code) => {
+                ctx.copy_text(code);
+                self.copied = Some(Instant::now());
+                ctx.request_repaint_after(COPIED_FOR);
+            }
+            Did::Say(message) => {
+                if message == WindowToAgent::NewCode {
+                    self.confirming = false;
+                }
+                self.link.say(message);
+            }
+            Did::AsAdministrator(act) => {
+                self.confirming = false;
+                agent::ask_administrator(act);
+            }
+            Did::AskForNewCode => self.confirming = true,
+            Did::KeepCode => self.confirming = false,
+        }
+    }
+
+    fn screen(&self, ui: &mut Ui, view: &View) -> Option<Did> {
+        match view {
+            View::State(state, at) => {
+                if let (Some(ask), Some((_, since))) = (&state.ask, &self.question) {
+                    question(ui, state, ask, *at, *since)
+                } else if self.confirming {
+                    new_code(ui, state)
+                } else {
+                    let copied = self.copied.is_some_and(|at| at.elapsed() < COPIED_FOR);
+                    everyday(ui, state, copied)
+                }
+            }
+            View::NotRunning => {
+                look::display(ui, DISPLAY, |ui| {
+                    look::title(ui, "Your code");
+                    look::number(ui, "– – –");
+                });
+                look::body(ui, |ui| {
+                    look::heading(ui, "Spawn is not running");
+                    look::text(
+                        ui,
+                        "Nobody can connect to this computer now. Restart it. If this \
+                         message comes back, run the setup file again.",
+                    );
+                });
+                None
+            }
+            // For a moment only: an empty display rather than words that flash by.
+            View::Waiting | View::Replaced | View::Outdated => {
+                look::display(ui, DISPLAY, |ui| look::title(ui, "Your code"));
+                None
+            }
+        }
+    }
+}
+
+/// Height of the display, the same on every screen so nothing jumps.
+const DISPLAY: f32 = 150.0;
+
+fn everyday(ui: &mut Ui, state: &DeskState, copied: bool) -> Option<Did> {
+    let mut did = None;
+    look::display(ui, DISPLAY, |ui| {
+        ui.horizontal(|ui| {
+            look::title(ui, "Your code");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let words = if copied { "Copied" } else { "Copy" };
+                if look::button(ui, Kind::OnDisplay, words, 84.0, true).clicked() {
+                    did = Some(Did::Copy(state.code.clone()));
+                }
+            });
+        });
+        look::number(ui, &state.code);
+        look::text(
+            ui,
+            if state.by_code {
+                "Read it to the person who will help you. Nobody new can connect until you accept."
+            } else {
+                "Read it to your support team."
+            },
+        );
+    });
+    look::body(ui, |ui| {
+        let (words, more) = summary(state);
+        look::heading(ui, &words);
+        if let Some(more) = more {
+            look::text(ui, more);
+        }
+        if !state.controls.is_empty() {
+            ui.add_space(6.0);
+            look::rule(ui);
+            egui::ScrollArea::vertical()
+                .max_height(ui.available_height() - 58.0)
+                .show(ui, |ui| {
+                    for control in &state.controls {
+                        if let Some(message) = access(ui, control) {
+                            did = Some(Did::Say(message));
+                        }
+                        look::rule(ui);
+                    }
+                });
+        }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            ui.horizontal(|ui| {
+                // Lines its words up with the text above.
+                ui.add_space(-18.0);
+                if look::button(ui, Kind::Quiet, "Get a new code", 0.0, true).clicked() {
+                    did = Some(Did::AskForNewCode);
+                }
+            });
+        });
+    });
+    did
+}
+
+/// The state in a few words, and what to do about it if anything.
+fn summary(state: &DeskState) -> (String, Option<&'static str>) {
+    if !state.online {
+        return (
+            "No internet connection".into(),
+            Some("Connect this computer to the internet. Until then nobody can connect to it."),
+        );
+    }
+    let connected: Vec<&ControlState> = state
+        .controls
+        .iter()
+        .filter(|control| control.link == LinkState::Connected)
+        .collect();
+    match connected.as_slice() {
+        [] => ("Nobody is connected".into(), None),
+        [one] => (format!("{} is connected", name(one)), None),
+        many => (format!("{} people are connected", many.len()), None),
+    }
+}
+
+fn name(control: &ControlState) -> String {
+    match (control.home, control.who.as_str()) {
+        (true, _) => "Your support team".into(),
+        (false, "") => "Someone".into(),
+        (false, who) => who.to_owned(),
+    }
+}
+
+/// One control machine with access, and the button to end that.
+fn access(ui: &mut Ui, control: &ControlState) -> Option<WindowToAgent> {
+    let mut message = None;
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width() - 128.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            look::title(ui, &name(control));
+            look::small(ui, &access_words(control));
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let key = control.key;
+            match control.link {
+                LinkState::Off => {
+                    if look::button(ui, Kind::Restore, "Allow again", 112.0, true).clicked() {
+                        message = Some(WindowToAgent::Reconnect { control: key });
+                    }
+                }
+                LinkState::Removed => {}
+                LinkState::Connecting | LinkState::Waiting | LinkState::Connected => {
+                    if look::button(ui, Kind::Danger, "End access", 112.0, true).clicked() {
+                        message = Some(WindowToAgent::Disconnect { control: key });
+                    }
+                }
+            }
+        });
+    });
+    ui.add_space(10.0);
+    message
+}
+
+fn access_words(control: &ControlState) -> String {
+    let words = match (control.link, control.running) {
+        (LinkState::Connected, 0) => "Connected",
+        (LinkState::Connected, _) => "Working on this computer now",
+        (LinkState::Connecting, _) => "Has access, not connected now",
+        (LinkState::Waiting, _) => "Waiting for them to add this computer",
+        (LinkState::Off, _) => "You ended their access",
+        (LinkState::Removed, _) => "Setup file no longer valid. Read them your code.",
+    };
+    if control.home || control.machine.is_empty() || control.link == LinkState::Removed {
+        words.to_owned()
+    } else {
+        format!("{words}, from {}", control.machine)
+    }
+}
+
+/// Someone asks to connect: shown like an incoming call.
+fn question(
+    ui: &mut Ui,
+    state: &DeskState,
+    ask: &AskState,
+    received: Instant,
+    since: Instant,
+) -> Option<Did> {
+    let mut did = None;
+    let who = if ask.who.is_empty() {
+        "Someone"
+    } else {
+        &ask.who
+    };
+    look::display(ui, DISPLAY, |ui| {
+        look::title(ui, "Request to connect from");
+        look::number(ui, &ask.number);
+        look::text(ui, &caller(who, &ask.machine));
+    });
+    look::body(ui, |ui| {
+        look::heading(ui, &format!("Let {who} connect?"));
+        look::text(
+            ui,
+            "Accept only if you asked them for help and they tell you the number above.",
+        );
+        look::text(
+            ui,
+            "They will be able to open files and change anything on this computer, also while \
+             you are away. You can end their access here at any time.",
+        );
+        ui.add_space(8.0);
+        let armed = since.elapsed() >= ARMED_AFTER;
+        if !armed {
+            ui.ctx().request_repaint_after(ARMED_AFTER);
+        }
+        let id = || ask.request_id.clone();
+        let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+        ui.horizontal(|ui| {
+            if look::button(ui, Kind::Plain, "Decline", half, armed).clicked() {
+                did = Some(Did::Say(WindowToAgent::Answer {
+                    request_id: id(),
+                    accept: false,
+                }));
+            }
+            if look::button(ui, Kind::Main, "Accept", half, armed).clicked() {
+                did = Some(if state.may_accept {
+                    Did::Say(WindowToAgent::Answer {
+                        request_id: id(),
+                        accept: true,
+                    })
+                } else {
+                    Did::AsAdministrator(Act::Accept(id()))
+                });
+            }
+        });
+        if !state.may_accept {
+            look::small(ui, "Windows will ask for an administrator to accept.");
+        }
+        let left = Duration::from_secs(u64::from(ask.seconds_left))
+            .saturating_sub(received.elapsed())
+            .as_secs();
+        look::small(
+            ui,
+            &format!("Closes by itself in {}:{:02}", left / 60, left % 60),
+        );
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+    });
+    did
+}
+
+fn caller(who: &str, machine: &str) -> String {
+    if machine.is_empty() {
+        format!("They say they are {who}.")
+    } else {
+        format!("They say they are {who}, on {machine}.")
+    }
+}
+
+/// Do they really want a new code?
+fn new_code(ui: &mut Ui, state: &DeskState) -> Option<Did> {
+    let mut did = None;
+    look::display(ui, DISPLAY, |ui| {
+        look::title(ui, "Your code now");
+        look::number(ui, &state.code);
+    });
+    look::body(ui, |ui| {
+        look::heading(ui, "Get a new code?");
+        look::text(
+            ui,
+            "Everyone who can connect to this computer now loses their access, and this code \
+             stops working. To connect again they need the new code, and you have to accept.",
+        );
+        if !state.may_accept {
+            look::small(ui, "Windows will ask for an administrator.");
+        }
+        ui.add_space(8.0);
+        let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+        ui.horizontal(|ui| {
+            if look::button(ui, Kind::Plain, "Keep this code", half, true).clicked() {
+                did = Some(Did::KeepCode);
+            }
+            if look::button(ui, Kind::Main, "Get a new code", half, true).clicked() {
+                did = Some(if state.may_accept {
+                    Did::Say(WindowToAgent::NewCode)
+                } else {
+                    Did::AsAdministrator(Act::NewCode)
+                });
+            }
+        });
+    });
+    did
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spawn_proto::PublicKeyBytes;
+
+    fn control(home: bool, link: LinkState) -> ControlState {
+        ControlState {
+            key: PublicKeyBytes::from([1; 32]),
+            who: if home { "" } else { "alex" }.into(),
+            machine: if home { "" } else { "ALEX-PC" }.into(),
+            home,
+            link,
+            running: 0,
+        }
+    }
+
+    fn state(controls: Vec<ControlState>) -> DeskState {
+        DeskState {
+            code: "813 542 116".into(),
+            online: true,
+            by_code: true,
+            controls,
+            may_accept: true,
+            ..DeskState::default()
+        }
+    }
+
+    #[test]
+    fn the_summary_says_who_is_connected() {
+        assert_eq!(summary(&state(Vec::new())).0, "Nobody is connected");
+        let home = control(true, LinkState::Connected);
+        let alex = control(false, LinkState::Connected);
+        assert_eq!(
+            summary(&state(vec![home.clone()])).0,
+            "Your support team is connected"
+        );
+        assert_eq!(
+            summary(&state(vec![
+                control(true, LinkState::Waiting),
+                alex.clone()
+            ]))
+            .0,
+            "alex is connected"
+        );
+        assert_eq!(
+            summary(&state(vec![home, alex])).0,
+            "2 people are connected"
+        );
+        let mut offline = state(Vec::new());
+        offline.online = false;
+        let (words, more) = summary(&offline);
+        assert!(words.contains("No internet") && more.is_some());
+    }
+
+    #[test]
+    fn a_running_command_and_the_machine_are_shown() {
+        let mut alex = control(false, LinkState::Connected);
+        assert_eq!(access_words(&alex), "Connected, from ALEX-PC");
+        alex.running = 2;
+        assert!(access_words(&alex).starts_with("Working on this computer now"));
+        for link in [LinkState::Off, LinkState::Removed, LinkState::Waiting] {
+            assert!(!access_words(&control(true, link)).contains("ALEX"));
+        }
+    }
+}

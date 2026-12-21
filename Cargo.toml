@@ -93,6 +93,15 @@ windows-service    = "0.8.1"
 windows-sys        = { version = "0.61.2", default-features = false }
 zeroize            = "1.9.2"
 
+# The Spawn window (spawn-tray, Windows only). eframe draws through DirectX 12
+# (software rendering where there is no driver); `wgpu` only selects that and
+# has to be the version eframe uses. Fonts come from Windows, not from egui.
+eframe             = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "wgpu_no_default_features"] }
+tray-icon          = { version = "0.28.0", default-features = false }
+wgpu               = { version = "30", default-features = false, features = ["dx12", "std", "wgsl"] }
+winit              = { version = "0.30.13", default-features = false }
+winresource        = { version = "0.1.31", default-features = false }
+
 # Test-only
 proptest           = { version = "1.12.0", default-features = false, features = ["std"] }
 tempfile           = "3.27.0"

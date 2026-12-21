@@ -302,7 +302,11 @@ pub fn with_admin_rights(
     if cfg!(windows) {
         println!("Administrator rights are needed: please approve the Windows prompt.\n");
     }
-    match run_elevated(args, &invoker) {
+    let mut show = |text: &str| {
+        print!("{text}");
+        let _ = io::stdout().flush();
+    };
+    match run_elevated(args, &invoker, &mut show) {
         Ok(code) => code,
         Err(err) => {
             println!("{err}");
@@ -396,15 +400,14 @@ pub fn pause() {
     let _ = io::stdin().lock().read_line(&mut String::new());
 }
 
-/// Copies new lines of `path` to stdout; returns how many bytes were shown.
+/// Shows what is new in `path`; returns how many bytes were shown.
 #[cfg(windows)]
-pub(crate) fn follow(path: &Path, shown: usize) -> usize {
+pub(crate) fn follow(path: &Path, shown: usize, show: &mut dyn FnMut(&str)) -> usize {
     let Ok(text) = fs::read_to_string(path) else {
         return shown;
     };
     if text.len() > shown {
-        print!("{}", &text[shown..]);
-        let _ = io::stdout().flush();
+        show(&text[shown..]);
     }
     text.len()
 }

@@ -1,6 +1,6 @@
 [package]
 name = "spawn-tray"
-description = "Spawn per-user tray app (talks to the agent over local IPC)."
+description = "The Spawn window and icon (talks to the agent over local IPC)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,10 +12,17 @@ publish.workspace = true
 name = "spawn-tray"
 path = "src/main.rs"
 
-[dependencies]
-spawn-core.workspace = true
+[target.'cfg(windows)'.dependencies]
+eframe.workspace = true
+spawn-core = { workspace = true, features = ["install", "ipc"] }
 spawn-proto.workspace = true
-tracing.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tray-icon.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+
+[build-dependencies]
+winresource.workspace = true
 
 [lints]
 workspace = true

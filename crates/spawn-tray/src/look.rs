@@ -1,0 +1,353 @@
+//! How the window looks: the dashboard's colours and type (`app.css`), so
+//! both ends of a support call look like one product. The one loud element
+//! is the display at the top, coloured like a desk phone's caller display;
+//! everything else is quiet.
+
+use std::{path::PathBuf, sync::Arc};
+
+use eframe::egui::{
+    self, Button, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
+    FontTweak, Frame, IconData, Margin, Response, RichText, Stroke, StrokeKind, Theme, Ui, Vec2,
+    epaint::text::VariationCoords,
+};
+
+/// The window's size, in points.
+pub(crate) const SIZE: Vec2 = egui::vec2(420.0, 590.0);
+/// Space at the sides.
+pub(crate) const MARGIN: i8 = 28;
+
+pub(crate) struct Colours {
+    pub ground: Color32,
+    pub ink: Color32,
+    pub soft: Color32,
+    pub rule: Color32,
+    pub lcd: Color32,
+    pub lcd_ink: Color32,
+    pub action: Color32,
+    pub action_ink: Color32,
+    pub live: Color32,
+    pub bad: Color32,
+}
+
+const fn rgb(hex: u32) -> Color32 {
+    let [_, r, g, b] = hex.to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+static LIGHT: Colours = Colours {
+    ground: rgb(0x00f3_f5f1),
+    ink: rgb(0x001c_2a20),
+    soft: rgb(0x0055_635a),
+    rule: rgb(0x00d3_dace),
+    lcd: rgb(0x00c4_d6ad),
+    lcd_ink: rgb(0x001c_2a20),
+    action: rgb(0x001c_2a20),
+    action_ink: rgb(0x00ff_ffff),
+    live: rgb(0x0017_693b),
+    bad: rgb(0x00a5_2a1a),
+};
+
+static DARK: Colours = Colours {
+    ground: rgb(0x0012_1713),
+    ink: rgb(0x00e6_ece3),
+    soft: rgb(0x00a5_b1a7),
+    rule: rgb(0x0034_4038),
+    lcd: rgb(0x00a9_bd90),
+    lcd_ink: rgb(0x001c_2a20),
+    action: rgb(0x00db_e7cb),
+    action_ink: rgb(0x001c_2a20),
+    live: rgb(0x007c_cf98),
+    bad: rgb(0x00f0_917f),
+};
+
+/// The colours for the light or dark mode Windows is in.
+pub(crate) fn colours(ui: &Ui) -> &'static Colours {
+    if ui.visuals().dark_mode {
+        &DARK
+    } else {
+        &LIGHT
+    }
+}
+
+fn family(name: &str) -> FontFamily {
+    FontFamily::Name(name.into())
+}
+
+/// Figures and headings (Bahnschrift, the road sign typeface).
+fn digits(size: f32) -> FontId {
+    FontId::new(size, family("digits"))
+}
+
+fn strong(size: f32) -> FontId {
+    FontId::new(size, family("strong"))
+}
+
+/// Uses the fonts Windows has. `false` if there is none to use.
+fn set_fonts(ctx: &Context) -> bool {
+    let dir = std::env::var_os("WINDIR")
+        .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
+        .join("Fonts");
+    let load = |files: &[&str]| {
+        files
+            .iter()
+            .find_map(|file| std::fs::read(dir.join(file)).ok())
+            .map(FontData::from_owned)
+    };
+    let Some(text) = load(&["segoeui.ttf", "tahoma.ttf", "arial.ttf"]) else {
+        return false;
+    };
+    let mut fonts = FontDefinitions::empty();
+    fonts.font_data.insert("text".into(), Arc::new(text));
+    let mut add = |name: &str, data: Option<FontData>| {
+        let mut order = Vec::new();
+        if let Some(data) = data {
+            fonts.font_data.insert(name.into(), Arc::new(data));
+            order.push(name.to_owned());
+        }
+        // Letters a font lacks come from the text font.
+        order.push("text".to_owned());
+        fonts.families.insert(family(name), order);
+    };
+    add(
+        "strong",
+        load(&["seguisb.ttf", "segoeuib.ttf", "arialbd.ttf"]),
+    );
+    add(
+        "digits",
+        load(&["bahnschrift.ttf", "seguisb.ttf"]).map(|data| {
+            data.tweak(FontTweak {
+                coords: VariationCoords::new([(b"wght", 600.0)]),
+                ..FontTweak::default()
+            })
+        }),
+    );
+    for name in [FontFamily::Proportional, FontFamily::Monospace] {
+        fonts.families.insert(name, vec!["text".to_owned()]);
+    }
+    ctx.set_fonts(fonts);
+    true
+}
+
+/// Sets fonts, colours and spacing for the whole window. `false` if Windows
+/// has no usable font.
+pub(crate) fn apply(ctx: &Context) -> bool {
+    for (theme, colours) in [(Theme::Light, &LIGHT), (Theme::Dark, &DARK)] {
+        ctx.style_mut_of(theme, |style| {
+            style.spacing.item_spacing = egui::vec2(12.0, 10.0);
+            style.spacing.button_padding = egui::vec2(18.0, 9.0);
+            style.visuals.override_text_color = Some(colours.ink);
+            style.visuals.panel_fill = colours.ground;
+            style.interaction.selectable_labels = false;
+            style.animation_time = 0.0;
+        });
+    }
+    set_fonts(ctx)
+}
+
+/// The display across the top of the window.
+pub(crate) fn display(ui: &mut Ui, height: f32, content: impl FnOnce(&mut Ui)) {
+    let colours = colours(ui);
+    Frame::new()
+        .fill(colours.lcd)
+        .inner_margin(Margin {
+            left: MARGIN,
+            right: MARGIN,
+            top: 24,
+            bottom: 22,
+        })
+        .show(ui, |ui| {
+            ui.set_min_size(egui::vec2(ui.available_width(), height));
+            ui.visuals_mut().override_text_color = Some(colours.lcd_ink);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            content(ui);
+        });
+}
+
+/// Everything under the display.
+pub(crate) fn body(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .inner_margin(Margin {
+            left: MARGIN,
+            right: MARGIN,
+            top: 22,
+            bottom: 20,
+        })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 9.0;
+            content(ui);
+        });
+}
+
+pub(crate) fn number(ui: &mut Ui, digits_shown: &str) {
+    ui.label(RichText::new(digits_shown).font(digits(46.0)));
+}
+
+pub(crate) fn heading(ui: &mut Ui, words: &str) {
+    ui.label(RichText::new(words).font(digits(22.0)));
+}
+
+pub(crate) fn title(ui: &mut Ui, words: &str) {
+    ui.label(RichText::new(words).font(strong(15.0)));
+}
+
+pub(crate) fn text(ui: &mut Ui, words: &str) {
+    ui.label(RichText::new(words).size(15.0));
+}
+
+pub(crate) fn small(ui: &mut Ui, words: &str) {
+    let colour = colours(ui).soft;
+    ui.label(RichText::new(words).size(13.5).color(colour));
+}
+
+/// What a button is for decides how it looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// The one thing to do here.
+    Main,
+    /// Something else that can be done.
+    Plain,
+    /// On the display.
+    OnDisplay,
+    /// Takes something away.
+    Danger,
+    /// Gives it back.
+    Restore,
+    /// Rarely wanted.
+    Quiet,
+}
+
+/// A button; `width` 0 fits its words.
+pub(crate) fn button(ui: &mut Ui, kind: Kind, words: &str, width: f32, enabled: bool) -> Response {
+    let colours = colours(ui);
+    let (fill, ink, line) = match kind {
+        Kind::Main => (colours.action, colours.action_ink, colours.action),
+        Kind::Plain | Kind::Restore => (Color32::TRANSPARENT, colours.ink, colours.ink),
+        Kind::OnDisplay => (Color32::TRANSPARENT, colours.lcd_ink, colours.lcd_ink),
+        Kind::Danger => (Color32::TRANSPARENT, colours.bad, colours.bad),
+        Kind::Quiet => (Color32::TRANSPARENT, colours.soft, Color32::TRANSPARENT),
+    };
+    let quiet = kind == Kind::Quiet;
+    let mut label = RichText::new(words)
+        .font(if quiet {
+            FontId::proportional(14.0)
+        } else {
+            strong(15.0)
+        })
+        .color(ink);
+    if quiet {
+        label = label.underline();
+    }
+    let height = match kind {
+        Kind::Main | Kind::Plain => 42.0,
+        Kind::OnDisplay | Kind::Danger | Kind::Restore => 34.0,
+        Kind::Quiet => 28.0,
+    };
+    let button = Button::new(label)
+        .fill(fill)
+        .stroke(Stroke::new(1.0, line))
+        .corner_radius(CornerRadius::same(6))
+        .min_size(egui::vec2(width, height));
+    let response = ui.add_enabled(enabled, button);
+    if response.has_focus() {
+        let ring = if kind == Kind::OnDisplay {
+            colours.lcd_ink
+        } else {
+            colours.live
+        };
+        ui.painter().rect_stroke(
+            response.rect.expand(3.0),
+            CornerRadius::same(8),
+            Stroke::new(3.0, ring),
+            StrokeKind::Middle,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A thin line between parts.
+pub(crate) fn rule(ui: &mut Ui) {
+    let colour = colours(ui).rule;
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, colour);
+}
+
+/// The program's icon (`assets/icon.svg` of the dashboard): a display with
+/// three figures on it. `lit` is how it looks while someone is connected.
+pub(crate) fn icon(size: u32, lit: bool) -> IconData {
+    let (case, screen, marks): ([u8; 3], [u8; 3], [u8; 3]) = if lit {
+        ([0x1c, 0x2a, 0x20], [0x5f, 0xd0, 0x85], [0x0b, 0x2a, 0x17])
+    } else {
+        ([0x1c, 0x2a, 0x20], [0xc4, 0xd6, 0xad], [0x1c, 0x2a, 0x20])
+    };
+    // Coordinates are those of the 32-unit drawing; four samples a pixel
+    // give smooth edges.
+    let inside = |x: f32, y: f32, left: f32, top: f32, right: f32, bottom: f32, radius: f32| {
+        let dx = (left + radius - x).max(x - (right - radius)).max(0.0);
+        let dy = (top + radius - y).max(y - (bottom - radius)).max(0.0);
+        dx * dx + dy * dy <= radius * radius
+    };
+    let colour_at = |x: f32, y: f32| {
+        if !inside(x, y, 0.0, 0.0, 32.0, 32.0, 6.0) {
+            None
+        } else if [8.0, 14.0, 20.0]
+            .iter()
+            .any(|left| inside(x, y, *left, 12.0, left + 4.0, 20.0, 0.01))
+        {
+            Some(marks)
+        } else if inside(x, y, 4.0, 8.0, 28.0, 24.0, 2.0) {
+            Some(screen)
+        } else {
+            Some(case)
+        }
+    };
+    #[allow(clippy::cast_precision_loss, reason = "icon sizes are far below 2^23")]
+    let unit = |pixel: u32, part: f32| (pixel as f32 + part) * 32.0 / size as f32;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let mut sum = [0_u32; 3];
+            let mut covered = 0_u32;
+            for (px, py) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                if let Some(colour) = colour_at(unit(x, px), unit(y, py)) {
+                    covered += 1;
+                    for (total, part) in sum.iter_mut().zip(colour) {
+                        *total += u32::from(part);
+                    }
+                }
+            }
+            for total in sum {
+                rgba.push(u8::try_from(total / covered.max(1)).unwrap_or(u8::MAX));
+            }
+            rgba.push(u8::try_from(covered * 255 / 4).unwrap_or(u8::MAX));
+        }
+    }
+    IconData {
+        rgba,
+        width: size,
+        height: size,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_icon_is_a_display_on_a_dark_case() {
+        for lit in [false, true] {
+            let icon = icon(32, lit);
+            assert_eq!(icon.rgba.len(), 32 * 32 * 4);
+            let at = |x: usize, y: usize| {
+                let start = (y * 32 + x) * 4;
+                <[u8; 4]>::try_from(&icon.rgba[start..start + 4]).unwrap()
+            };
+            assert_eq!(at(0, 0)[3], 0, "round corners");
+            assert_eq!(at(2, 16), [0x1c, 0x2a, 0x20, 255], "the case");
+            assert_ne!(at(6, 16), at(2, 16), "the display");
+            assert_ne!(at(10, 16), at(6, 16), "a figure on it");
+        }
+        assert_ne!(icon(16, true).rgba, icon(16, false).rgba);
+    }
+}
