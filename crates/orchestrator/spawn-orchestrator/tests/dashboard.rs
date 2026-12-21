@@ -958,3 +958,174 @@ fn support(settings: &Settings, code: &str, machine: &watch::Receiver<Status>) -
     assert_eq!(page.status, 409, "its code no longer connects anything");
     browser
 }
+
+// ------------------------------------------------------- the real Spawn window
+
+/// The same call answered in the real Spawn window, which the icon opens
+/// when the question comes. The test presses its buttons through Windows UI
+/// Automation, as a screen reader would. It opens windows on this desktop,
+/// so it runs only when asked:
+///
+/// ```text
+/// cargo build -p spawn-tray
+/// cargo test -p spawn-orchestrator --test dashboard -- --ignored
+/// ```
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "opens the Spawn window on this desktop"]
+async fn the_person_answers_in_the_spawn_window() {
+    let program = Path::new(env!("CARGO_BIN_EXE_spawn")).with_file_name("spawn-tray.exe");
+    assert!(
+        program.exists(),
+        "build the window first: cargo build -p spawn-tray"
+    );
+    let data = tempfile::tempdir().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let codes = codes::code_directory().await;
+    let (settings, nodes, service) = control(data.path(), &codes, async {
+        let _ = stopped.await;
+    })
+    .await;
+    let (code, status) = waiting_machine(&settings, nodes).await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let stranger = strangers_machine(elsewhere.path(), &codes);
+    tokio::task::spawn_blocking(move || {
+        let mut browser = support(&settings, &code, &status);
+        answer_in_the_window(&mut browser, &stranger, &program);
+    })
+    .await
+    .unwrap();
+    stop.send(()).unwrap();
+    let _ = tokio::time::timeout(DEADLINE, service).await;
+}
+
+#[cfg(windows)]
+fn answer_in_the_window(browser: &mut Browser, stranger: &Stranger, program: &Path) {
+    let channel = stranger.window.path().display().to_string();
+    // Its own output would keep the test's open after the test.
+    let icon = Command::new(program)
+        .args(["--background", "--channel", &channel])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let _open = Opened(icon);
+    let home = browser.get("/");
+    let dial = |browser: &mut Browser| {
+        let page = browser.submit(&home.form("code"), &[("code", &stranger.code)]);
+        assert!(page.path.starts_with("/calls/"), "{}", page.path);
+        page.path
+    };
+    // The icon counts as someone there. The code may take a moment to be
+    // published.
+    let call = wait_for("the call to ring", || {
+        let call = dial(browser);
+        wait_for("an answer to the call", || {
+            let page = browser.get(&call);
+            if page.shows("Ask them to press Accept") {
+                Some(true)
+            } else {
+                page.shows("Try again").then_some(false)
+            }
+        })
+        .then_some(call)
+    });
+
+    // The icon opened the window, which shows who asks and the number.
+    wait_for("the question in the window", || {
+        window(See, "Let alex connect?", 0).then_some(())
+    });
+    // Accept works only once the question has been readable for a moment.
+    wait_for("Accept to be pressed", || {
+        window(Press, "Accept", 0).then_some(())
+    });
+    let computer = wait_for("the call to lead to the computer", || {
+        let page = browser.get(&call);
+        page.path.starts_with("/computers/").then_some(page.path)
+    });
+    wait_for("their computer to connect", || {
+        browser.get(&computer).shows("Connected").then_some(())
+    });
+    wait_for("the window to say who is connected", || {
+        window(See, "alex is connected", 0).then_some(())
+    });
+
+    // The person ends the access in the window: the second "End access",
+    // after the one for the support team that made their setup file.
+    wait_for("End access to be pressed", || {
+        window(Press, "End access", 1).then_some(())
+    });
+    wait_for("their computer to be offline", || {
+        browser.get(&computer).shows("Ask to connect").then_some(())
+    });
+    wait_for("the window to show they are gone", || {
+        (window(See, "Nobody is connected", 0) && !window(See, "alex", 0)).then_some(())
+    });
+}
+
+/// The icon, and the window it opened: closed however the test ends.
+#[cfg(windows)]
+struct Opened(std::process::Child);
+
+#[cfg(windows)]
+impl Drop for Opened {
+    fn drop(&mut self) {
+        window(Close, "Spawn", 0);
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy)]
+enum Do {
+    See,
+    Press,
+    Close,
+}
+#[cfg(windows)]
+use Do::{Close, Press, See};
+
+/// Does `what` to the `index`th element called `name` in a window of the
+/// Spawn window's program, through Windows UI Automation. `false` if it is
+/// not there (yet), or a button cannot be pressed yet.
+#[cfg(windows)]
+fn window(what: Do, name: &str, index: usize) -> bool {
+    let name = name.replace('\'', "''");
+    let action = match what {
+        Do::See => "exit 0",
+        Do::Press => {
+            "if (-not $e.Current.IsEnabled) { exit 1 }
+             $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); exit 0"
+        }
+        Do::Close => {
+            "$e.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); exit 0"
+        }
+    };
+    let scope = match what {
+        Do::Close => "Element",
+        Do::See | Do::Press => "Descendants",
+    };
+    let script = format!(
+        "Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+         $A = [Windows.Automation.AutomationElement]
+         $ids = @(Get-Process spawn-tray -ErrorAction SilentlyContinue | ForEach-Object {{ $_.Id }})
+         $named = New-Object Windows.Automation.PropertyCondition($A::NameProperty, '{name}')
+         $found = @()
+         $all = $A::RootElement.FindAll([Windows.Automation.TreeScope]::Children,
+             [Windows.Automation.Condition]::TrueCondition)
+         foreach ($w in $all) {{
+           if ($ids -contains $w.Current.ProcessId) {{
+             $found += @($w.FindAll([Windows.Automation.TreeScope]::{scope}, $named))
+           }}
+         }}
+         if ($found.Count -le {index}) {{ exit 1 }}
+         $e = $found[{index}]
+         {action}"
+    );
+    Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}

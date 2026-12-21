@@ -48,6 +48,10 @@ pub const AGENT_ENTRIES: [(&str, &str); 2] = [
     ("agent-windows-x86_64", "Spawn Node Setup.exe"),
     ("agent-linux-x86_64", "spawn-node-setup-linux-x86_64"),
 ];
+/// The Spawn window's program (Windows), which a full build also carries.
+/// A Windows node setup file is that program with the agent and the join
+/// code appended, so the person sees a window rather than a terminal.
+pub const WINDOW_ENTRY: &str = "window-windows-x86_64";
 /// Node setup files work for 30 days…
 pub const NODE_SETUP_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 /// …for up to this many machines.
@@ -185,11 +189,19 @@ fn join_code(info: &JoinInfo, token: &str) -> anyhow::Result<String> {
 }
 
 /// The agent program called `entry` in `bundle` with `code` appended: a node
-/// setup file. `None` if this build does not carry that program.
+/// setup file. The Windows one is the window's program with both appended,
+/// when this build carries it. `None` if this build does not carry the
+/// agent program.
 fn node_setup(bundle: &Bundle, entry: &str, code: &str) -> Option<Vec<u8>> {
-    bundle
-        .get(entry)
-        .map(|agent| Bundle::assemble(agent, &[(join::BUNDLE_ENTRY, code.as_bytes())]))
+    let agent = bundle.get(entry)?;
+    let code = code.as_bytes();
+    Some(match bundle.get(WINDOW_ENTRY) {
+        Some(window) if entry == AGENT_ENTRIES[0].0 => Bundle::assemble(
+            window,
+            &[(join::AGENT_ENTRY, agent), (join::BUNDLE_ENTRY, code)],
+        ),
+        _ => Bundle::assemble(agent, &[(join::BUNDLE_ENTRY, code)]),
+    })
 }
 
 /// The bundle entry and file name of `platform`'s node setup.
@@ -738,6 +750,46 @@ mod tests {
                 .file(&plain, SetupPlatform::Linux, &created.token)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn the_windows_node_setup_is_the_window_carrying_the_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = spawn_core::identity::NodeIdentity::generate()
+            .unwrap()
+            .public_key();
+        let bundle = Bundle::parse(&Bundle::assemble(
+            b"control program",
+            &[
+                ("agent-windows-x86_64", b"windows agent"),
+                (WINDOW_ENTRY, b"spawn window"),
+                ("agent-linux-x86_64", b"linux agent"),
+            ],
+        ))
+        .unwrap();
+        let created = EnrollTokenCreated {
+            token_id: "e_1".into(),
+            token: format!("se_{}", "cd".repeat(32)),
+            expires_at: 0,
+            prefilled: false,
+            max_uses: 100,
+            join: Some(spawn_api::node::JoinInfo {
+                key: key.to_hex(),
+                relay: None,
+                addresses: Vec::new(),
+                fingerprint: spawn_core::identity::Fingerprint::of(&key).to_string(),
+            }),
+        };
+        write_node_setups(&bundle, &created, dir.path(), None).unwrap();
+        let windows = Bundle::read(&dir.path().join("Spawn Node Setup.exe")).unwrap();
+        assert_eq!(windows.exe, b"spawn window");
+        assert_eq!(windows.get(join::AGENT_ENTRY), Some(&b"windows agent"[..]));
+        let code = std::str::from_utf8(windows.get(join::BUNDLE_ENTRY).unwrap()).unwrap();
+        assert_eq!(JoinCode::decode(code).unwrap().token, created.token);
+        // Linux has no window: its setup file is the agent, as before.
+        let linux = Bundle::read(&dir.path().join("spawn-node-setup-linux-x86_64")).unwrap();
+        assert_eq!(linux.exe, b"linux agent");
+        assert_eq!(linux.get(join::AGENT_ENTRY), None);
     }
 
     /// A setup file as `cargo xtask dist` makes it, built at `unix`.
