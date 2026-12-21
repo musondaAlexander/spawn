@@ -8,16 +8,22 @@
 //!   existing variant; add a new one and bump [`PROTO_VER`].
 //! - The orchestrator accepts protocol versions N and N-1 ([`negotiate`]).
 //! - Guard G9 pins the byte layout of every message with golden vectors.
+//!
+//! [`AskToNode`] / [`AskToControl`] (connecting by code) and [`ipc`] (the
+//! window on the node) are separate conversations with their own versions.
 
+mod ask;
 mod bytes;
 pub mod close;
 mod framing;
 mod ids;
+pub mod ipc;
 mod messages;
 mod token;
 mod types;
 mod version;
 
+pub use ask::{AskToControl, AskToNode};
 pub use bytes::{Digest, FixedBytes, PublicKeyBytes, SignatureBytes};
 pub use framing::{FrameError, MAX_FRAME_LEN, decode, encode, read_frame, write_frame};
 pub use ids::{JobId, NodeId, RequestId};

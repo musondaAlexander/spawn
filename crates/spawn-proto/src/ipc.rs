@@ -1,0 +1,138 @@
+//! Agent ⇄ window messages on one computer (SPAWN.md §4.1): a named pipe on
+//! Windows, a Unix socket elsewhere. The window holds no keys and cannot run
+//! commands: it shows what the agent does and passes on the person's
+//! answers. The agent decides, by who is asking, what each of them may do.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{bytes::PublicKeyBytes, ids::RequestId};
+
+/// Version of these messages. Agent and window are installed together; one
+/// that is still running after an update is told to restart.
+pub const IPC_VER: u16 = 1;
+
+/// What kind of program is connected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClientKind {
+    /// The window, open in front of the person.
+    Window,
+    /// The icon near the clock: opens a window when someone asks to connect.
+    Icon,
+    /// `spawn-agent accept` in a terminal.
+    Console,
+}
+
+/// Sent by the window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WindowToAgent {
+    /// First message.
+    Hello {
+        /// [`IPC_VER`].
+        ipc_ver: u16,
+        /// What is connecting.
+        kind: ClientKind,
+    },
+    /// The person answered a request to connect. Accepting needs an
+    /// administrator.
+    Answer {
+        /// The request.
+        request_id: RequestId,
+        /// Accept or decline.
+        accept: bool,
+    },
+    /// End a control machine's access now. Anyone at the computer may.
+    Disconnect {
+        /// The control machine.
+        control: PublicKeyBytes,
+    },
+    /// Let the control machine this computer was set up for connect again
+    /// after [`WindowToAgent::Disconnect`].
+    Reconnect {
+        /// The control machine.
+        control: PublicKeyBytes,
+    },
+    /// Get a new code: a new key, and nobody has access any more. Needs an
+    /// administrator.
+    NewCode,
+}
+
+/// Sent by the agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentToWindow {
+    /// The state now; sent after `Hello` and on every change.
+    State(DeskState),
+    /// The last request needs an administrator; nothing was changed.
+    AdminNeeded,
+    /// The same person opened another window; this one should close.
+    Replaced,
+    /// Another version is installed now; start again from the installed file.
+    Outdated,
+}
+
+/// What a window shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeskState {
+    /// The connect code (`813 542 116`).
+    pub code: String,
+    /// The computer can be reached: it has an internet connection.
+    pub online: bool,
+    /// Other people's control machines can ask by code.
+    pub by_code: bool,
+    /// Who has access, the one this computer was set up for first.
+    pub controls: Vec<ControlState>,
+    /// Someone is asking to connect.
+    pub ask: Option<AskState>,
+    /// This person may give access (is an administrator).
+    pub may_accept: bool,
+    /// Windows this person has open, so the icon opens only one.
+    pub windows: u32,
+}
+
+/// A control machine with access.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlState {
+    /// Its public key.
+    pub key: PublicKeyBytes,
+    /// Who asked for access; empty for the control machine this computer
+    /// was set up for. A claim, shown as such.
+    pub who: String,
+    /// Its machine name; may be empty.
+    pub machine: String,
+    /// The control machine of the setup file.
+    pub home: bool,
+    /// Its connection.
+    pub link: LinkState,
+    /// Commands it is running here now.
+    pub running: u32,
+}
+
+/// The connection to a control machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LinkState {
+    /// Trying to reach it.
+    Connecting,
+    /// Reached; it has not accepted this computer yet.
+    Waiting,
+    /// Connected: it can run commands now.
+    Connected,
+    /// The person ended its access.
+    Off,
+    /// It removed this computer, or its setup file no longer works.
+    Removed,
+}
+
+/// Someone asking to connect.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskState {
+    /// For the answer.
+    pub request_id: RequestId,
+    /// The user name they gave.
+    pub who: String,
+    /// The machine name they gave.
+    pub machine: String,
+    /// Their control machine's own number, derived from its proven key: the
+    /// person can compare it with what the caller reads out.
+    pub number: String,
+    /// Seconds left to answer when this was sent.
+    pub seconds_left: u32,
+}

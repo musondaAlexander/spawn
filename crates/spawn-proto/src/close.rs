@@ -21,6 +21,9 @@ pub const ENROLL_REFUSED: u32 = 7;
 /// The orchestrator cannot serve the node right now (storage error, or too
 /// many enrolment attempts from this address); retry with backoff.
 pub const UNAVAILABLE: u32 = 8;
+/// The person at the node ended this control machine's access (sent by the
+/// agent). The node does not reconnect until they allow it again.
+pub const DISMISSED: u32 = 9;
 
 #[cfg(test)]
 mod tests {
@@ -37,8 +40,9 @@ mod tests {
                 super::SUPERSEDED,
                 super::ENROLL_REFUSED,
                 super::UNAVAILABLE,
+                super::DISMISSED,
             ],
-            [0, 1, 2, 3, 4, 5, 6, 7, 8]
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
         );
     }
 }
