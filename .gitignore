@@ -24,6 +24,6 @@
 .DS_Store
 Thumbs.db
 
-# Claude Code local settings
-.claude/settings.local.json
+# Claude Code local settings (they can hold tokens), at any depth
+**/.claude/settings.local.json
 /dist
