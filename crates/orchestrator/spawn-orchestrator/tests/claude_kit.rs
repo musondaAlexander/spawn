@@ -61,7 +61,10 @@ fn allowed_commands_exist() {
 
 #[test]
 fn commands_for_people_are_blocked_in_every_form() {
-    let deny: BTreeSet<String> = claude::deny_rules().into_iter().collect();
+    let deny: BTreeSet<String> =
+        claude::deny_rules(std::path::Path::new("/home/alex/.config/spawn"))
+            .into_iter()
+            .collect();
     for command in FOR_PEOPLE {
         assert!(
             exists(command) || PLANNED_FOR_PEOPLE.contains(command),

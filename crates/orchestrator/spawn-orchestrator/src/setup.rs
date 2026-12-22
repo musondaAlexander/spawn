@@ -694,7 +694,7 @@ pub fn uninstall(invoker: &Invoker, progress: &mut Progress, purge: bool) -> any
     let _ = fs::remove_file(invoker.config_dir.join(CLIENT_CONF));
     let _ = fs::remove_file(invoker.config_dir.join(paths::CLAUDE_CONF));
     install::remove_spawn_dir_if_empty(&invoker.config_dir);
-    let problems = claude::uninstall(&invoker.home);
+    let problems = claude::uninstall(&invoker.home, &invoker.config_dir);
     if problems.is_empty() {
         progress.say("  removed        Claude Code's Spawn skill and permissions");
     }

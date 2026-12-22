@@ -95,23 +95,31 @@ pub fn allow_rules() -> Vec<String> {
     ALLOWED.iter().flat_map(|command| forms(command)).collect()
 }
 
-/// The `deny` rules setup adds: the commands for people, and reading the
-/// settings folder that holds the keys (Claude's and the person's).
+/// The `deny` rules setup adds: the commands for people, and reading
+/// Spawn's settings folder (`spawn_dir`), which holds the keys (Claude's and
+/// the person's).
 #[must_use]
-pub fn deny_rules() -> Vec<String> {
+pub fn deny_rules(spawn_dir: &Path) -> Vec<String> {
     let mut rules: Vec<String> = FOR_PEOPLE
         .iter()
         .flat_map(|command| forms(command))
         .collect();
-    rules.push(
-        if cfg!(windows) {
-            "Read(~/AppData/Roaming/Spawn/**)"
-        } else {
-            "Read(~/.config/spawn/**)"
-        }
-        .to_owned(),
-    );
+    rules.push(read_rule(spawn_dir));
     rules
+}
+
+/// A `Read` rule for everything in `dir`, as an absolute path: `//` and the
+/// path in POSIX form, which is how Claude Code matches paths on Windows
+/// too (`C:\Users\alex` is `/c/Users/alex`).
+fn read_rule(dir: &Path) -> String {
+    let path = dir.to_string_lossy().replace('\\', "/");
+    let path = match path.as_bytes() {
+        [drive, b':', ..] if drive.is_ascii_alphabetic() => {
+            format!("/{}{}", drive.to_ascii_lowercase() as char, &path[2..])
+        }
+        _ => path,
+    };
+    format!("Read(/{}/**)", path.trim_end_matches('/'))
 }
 
 /// Where the skill goes.
@@ -159,16 +167,19 @@ pub fn install_permissions(invoker: &Invoker) -> anyhow::Result<PathBuf> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
     };
-    let edit = add_rules(text.as_deref()).with_context(|| path.display().to_string())?;
+    let edit = add_rules(text.as_deref(), &invoker.config_dir)
+        .with_context(|| path.display().to_string())?;
     if let Edit::Write(text) = edit {
         install::write_in_home(invoker, &path, &text)?;
     }
     Ok(path)
 }
 
-/// Removes the skill and the permission rules; returns what went wrong.
+/// Removes the skill and the permission rules from the person's `home`
+/// (`spawn_dir`: their Spawn settings folder, as setup wrote the rules for
+/// it); returns what went wrong.
 #[must_use]
-pub fn uninstall(home: &Path) -> Vec<String> {
+pub fn uninstall(home: &Path, spawn_dir: &Path) -> Vec<String> {
     let mut problems = Vec::new();
     let skill = skill_file(home);
     if fs::read_to_string(&skill).is_ok_and(|text| text.contains(SKILL_MARK)) {
@@ -182,7 +193,7 @@ pub fn uninstall(home: &Path) -> Vec<String> {
     }
     let settings = settings_file(home);
     if let Ok(text) = fs::read_to_string(&settings) {
-        let done = match remove_rules(&text) {
+        let done = match remove_rules(&text, spawn_dir) {
             Ok(Edit::Unchanged) => Ok(()),
             Ok(Edit::Write(text)) => fs::write(&settings, text),
             Ok(Edit::Remove) => fs::remove_file(&settings),
@@ -217,11 +228,12 @@ pub enum SettingsError {
     Shape(&'static str),
 }
 
-/// Adds the rules to a settings file's text (`None`: no file yet).
+/// Adds the rules to a settings file's text (`None`: no file yet), for the
+/// Spawn settings folder `spawn_dir`.
 ///
 /// # Errors
 /// [`SettingsError`]: the file is then left alone.
-pub fn add_rules(text: Option<&str>) -> Result<Edit, SettingsError> {
+pub fn add_rules(text: Option<&str>, spawn_dir: &Path) -> Result<Edit, SettingsError> {
     let mut root = match text.map(without_bom).map(str::trim) {
         None | Some("") => Json::Object(Vec::new()),
         Some(text) => serde_json::from_str(text).map_err(SettingsError::Invalid)?,
@@ -233,7 +245,7 @@ pub fn add_rules(text: Option<&str>) -> Result<Edit, SettingsError> {
         return Err(SettingsError::Shape("permissions"));
     };
     let mut changed = false;
-    for (kind, rules) in [("allow", allow_rules()), ("deny", deny_rules())] {
+    for (kind, rules) in [("allow", allow_rules()), ("deny", deny_rules(spawn_dir))] {
         let Json::Array(list) = entry(permissions, kind, || Json::Array(Vec::new())) else {
             return Err(SettingsError::Shape(kind));
         };
@@ -257,7 +269,7 @@ pub fn add_rules(text: Option<&str>) -> Result<Edit, SettingsError> {
 ///
 /// # Errors
 /// [`SettingsError`]: the file is then left alone.
-pub fn remove_rules(text: &str) -> Result<Edit, SettingsError> {
+pub fn remove_rules(text: &str, spawn_dir: &Path) -> Result<Edit, SettingsError> {
     let text = without_bom(text).trim();
     if text.is_empty() {
         return Ok(Edit::Unchanged);
@@ -268,7 +280,7 @@ pub fn remove_rules(text: &str) -> Result<Edit, SettingsError> {
     };
     let ours: Vec<Json> = allow_rules()
         .into_iter()
-        .chain(deny_rules())
+        .chain(deny_rules(spawn_dir))
         .map(Json::String)
         .collect();
     let mut changed = false;
@@ -458,6 +470,18 @@ mod tests {
 }
 "#;
 
+    fn spawn_dir() -> &'static Path {
+        Path::new(r"C:\Users\alex\AppData\Roaming\Spawn")
+    }
+
+    fn add(text: Option<&str>) -> Result<Edit, SettingsError> {
+        add_rules(text, spawn_dir())
+    }
+
+    fn remove(text: &str) -> Result<Edit, SettingsError> {
+        remove_rules(text, spawn_dir())
+    }
+
     fn written(edit: Edit) -> String {
         match edit {
             Edit::Write(text) => text,
@@ -467,13 +491,17 @@ mod tests {
 
     #[test]
     fn rules_are_added_once_and_the_rest_is_kept_in_order() {
-        let added = written(add_rules(Some(THEIRS)).unwrap());
+        let added = written(add(Some(THEIRS)).unwrap());
         let value: serde_json::Value = serde_json::from_str(&added).unwrap();
         let allow = value["permissions"]["allow"].as_array().unwrap();
         assert_eq!(allow[0], "Bash(npm run *)");
         assert!(allow.iter().any(|rule| rule == "Bash(spawn --json ls *)"));
         let deny = value["permissions"]["deny"].as_array().unwrap();
         assert!(deny.iter().any(|rule| rule == "Bash(spawn node approve *)"));
+        assert!(
+            deny.iter()
+                .any(|rule| rule == "Read(//c/Users/alex/AppData/Roaming/Spawn/**)")
+        );
         // Key order and values stay as the person had them.
         let at = |key: &str| added.find(key).unwrap();
         assert!(at("\"permissions\"") < at("\"enabledPlugins\""));
@@ -481,41 +509,50 @@ mod tests {
         assert!(at("\"enabledPlugins\"") < at("\"effortLevel\""));
         assert!(added.contains("\"ratio\": 1.5") && added.contains(r#""D:\\work""#));
         // Running setup again changes nothing.
-        assert_eq!(add_rules(Some(&added)).unwrap(), Edit::Unchanged);
+        assert_eq!(add(Some(&added)).unwrap(), Edit::Unchanged);
         // Uninstalling gives the person's file back exactly.
-        assert_eq!(written(remove_rules(&added).unwrap()), THEIRS);
+        assert_eq!(written(remove(&added).unwrap()), THEIRS);
     }
 
     #[test]
     fn a_new_settings_file_is_removed_again() {
-        let added = written(add_rules(None).unwrap());
+        let added = written(add(None).unwrap());
         assert!(added.starts_with("{\n  \"permissions\": {\n    \"allow\": [\n"));
-        assert_eq!(remove_rules(&added).unwrap(), Edit::Remove);
-        assert!(matches!(
-            add_rules(Some("\u{feff}  \n")),
-            Ok(Edit::Write(_))
-        ));
+        assert_eq!(remove(&added).unwrap(), Edit::Remove);
+        assert!(matches!(add(Some("\u{feff}  \n")), Ok(Edit::Write(_))));
     }
 
     #[test]
     fn files_setup_does_not_understand_are_left_alone() {
         for text in ["{ \"permissions\": ", "[1, 2]", "{\"permissions\": []}"] {
-            assert!(add_rules(Some(text)).is_err(), "{text}");
+            assert!(add(Some(text)).is_err(), "{text}");
         }
-        assert!(add_rules(Some(r#"{"permissions": {"deny": "x"}}"#)).is_err());
-        assert!(remove_rules("not json").is_err());
-        assert_eq!(remove_rules(THEIRS).unwrap(), Edit::Unchanged);
+        assert!(add(Some(r#"{"permissions": {"deny": "x"}}"#)).is_err());
+        assert!(remove("not json").is_err());
+        assert_eq!(remove(THEIRS).unwrap(), Edit::Unchanged);
     }
 
     #[test]
     fn the_person_s_own_spawn_rules_stay() {
         let mine = r#"{"permissions": {"allow": ["Bash(spawn:*)"]}}"#;
-        let added = written(add_rules(Some(mine)).unwrap());
-        let removed = written(remove_rules(&added).unwrap());
+        let added = written(add(Some(mine)).unwrap());
+        let removed = written(remove(&added).unwrap());
         let value: serde_json::Value = serde_json::from_str(&removed).unwrap();
         assert_eq!(
             value,
             serde_json::json!({ "permissions": { "allow": ["Bash(spawn:*)"] } })
+        );
+    }
+
+    #[test]
+    fn the_settings_folder_is_named_as_claude_code_matches_it() {
+        assert_eq!(
+            read_rule(spawn_dir()),
+            "Read(//c/Users/alex/AppData/Roaming/Spawn/**)"
+        );
+        assert_eq!(
+            read_rule(Path::new("/home/alex/.config/spawn/")),
+            "Read(//home/alex/.config/spawn/**)"
         );
     }
 
@@ -530,7 +567,7 @@ mod tests {
             }
         }
         let allow = allow_rules();
-        for rule in deny_rules() {
+        for rule in deny_rules(spawn_dir()) {
             assert!(!allow.contains(&rule), "{rule} is both allowed and denied");
         }
     }
@@ -542,7 +579,7 @@ mod tests {
             user: "alex".into(),
             sid: None,
             ids: None,
-            config_dir: home.path().join("spawn"),
+            config_dir: spawn_dir().to_path_buf(),
             desktop: home.path().to_path_buf(),
             home: home.path().to_path_buf(),
         };
@@ -552,7 +589,7 @@ mod tests {
             install_permissions(&invoker).unwrap();
         }
         assert_eq!(fs::read_to_string(skill_file(home.path())).unwrap(), SKILL);
-        assert!(uninstall(home.path()).is_empty());
+        assert!(uninstall(home.path(), spawn_dir()).is_empty());
         assert!(!settings_file(home.path()).exists());
         assert!(
             home.path().join(".claude").exists(),
@@ -565,7 +602,7 @@ mod tests {
             fs::read_to_string(settings_file(home.path())).unwrap(),
             THEIRS
         );
-        assert!(uninstall(home.path()).is_empty());
+        assert!(uninstall(home.path(), spawn_dir()).is_empty());
         assert_eq!(
             fs::read_to_string(settings_file(home.path())).unwrap(),
             THEIRS
@@ -573,7 +610,7 @@ mod tests {
         // A file it cannot understand is reported and left alone.
         fs::write(settings_file(home.path()), "{ oops").unwrap();
         assert!(install_permissions(&invoker).is_err());
-        assert_eq!(uninstall(home.path()).len(), 1);
+        assert_eq!(uninstall(home.path(), spawn_dir()).len(), 1);
         assert_eq!(
             fs::read_to_string(settings_file(home.path())).unwrap(),
             "{ oops"
@@ -588,15 +625,11 @@ mod tests {
         let skill = skill_file(home.path());
         fs::create_dir_all(skill.parent().unwrap()).unwrap();
         fs::write(&skill, "---\nname: spawn\n---\nmine").unwrap();
-        assert!(uninstall(home.path()).is_empty());
+        assert!(uninstall(home.path(), spawn_dir()).is_empty());
         assert!(skill.exists(), "the person's own skill was removed");
         fs::write(&skill, SKILL).unwrap();
-        fs::write(
-            settings_file(home.path()),
-            written(add_rules(None).unwrap()),
-        )
-        .unwrap();
-        assert!(uninstall(home.path()).is_empty());
+        fs::write(settings_file(home.path()), written(add(None).unwrap())).unwrap();
+        assert!(uninstall(home.path(), spawn_dir()).is_empty());
         assert!(!skill.exists() && !home.path().join(".claude/skills").exists());
         assert!(!settings_file(home.path()).exists());
     }
