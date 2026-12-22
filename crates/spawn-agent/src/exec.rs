@@ -77,6 +77,10 @@ impl Drop for Counted {
     }
 }
 
+/// Carries a cmd line from the first cmd to the second; see [`shell_command`].
+#[cfg(windows)]
+const CMD_LINE: &str = "SPAWN_CMD_LINE";
+
 /// The program and arguments that run `command` with `shell`.
 fn shell_command(shell: Shell, command: &str) -> Command {
     match shell {
@@ -108,12 +112,21 @@ fn shell_command(shell: Shell, command: &str) -> Command {
         }
         #[cfg(windows)]
         Shell::Cmd => {
-            let mut cmd = Command::new(
-                std::env::var_os("ComSpec")
-                    .unwrap_or_else(|| r"C:\Windows\System32\cmd.exe".into()),
-            );
-            // cmd.exe does its own parsing: pass the line through untouched.
-            cmd.raw_arg(format!("/d /s /c \"{command}\""));
+            let comspec = std::env::var_os("ComSpec")
+                .unwrap_or_else(|| r"C:\Windows\System32\cmd.exe".into());
+            let mut cmd = Command::new(&comspec);
+            // cmd.exe writes in the code page its console had when it
+            // started, which garbles other languages, and `chcp` does not
+            // change that for the cmd that runs it. So a first cmd switches
+            // the console to UTF-8 and starts the one that runs the line.
+            // The line reaches that one untouched, as one cmd parses it:
+            // through a variable expanded late (`!…!`), whose value cmd
+            // does not parse again. The exit code stays the command's.
+            cmd.env(CMD_LINE, format!("\"{command}\""));
+            cmd.raw_arg(format!(
+                "/d /v:on /s /c \"chcp 65001 >nul & \"{}\" /d /s /c !{CMD_LINE}!\"",
+                std::path::Path::new(&comspec).display()
+            ));
             cmd
         }
         #[cfg(not(windows))]
@@ -399,8 +412,31 @@ mod tests {
     use super::*;
 
     async fn exec(shell: Shell, command: &str, timeout_s: u32) -> (String, String, End) {
+        let (stdout, stderr, end) = exec_bytes(shell, command, timeout_s).await;
+        (
+            String::from_utf8_lossy(&stdout).into_owned(),
+            String::from_utf8_lossy(&stderr).into_owned(),
+            end,
+        )
+    }
+
+    /// Runs a command and collects what it printed, byte for byte.
+    async fn exec_bytes(shell: Shell, command: &str, timeout_s: u32) -> (Vec<u8>, Vec<u8>, End) {
         let (out, mut outbox) = mpsc::channel(256);
         let (_cancel, mut cancelled) = mpsc::channel(1);
+        // Read while it runs: a full outbox would hold the command up.
+        let collected = tokio::spawn(async move {
+            let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+            while let Some(message) = outbox.recv().await {
+                if let NodeToServer::JobOutput { stream, bytes, .. } = message {
+                    match stream {
+                        OutputStream::Stdout => stdout.extend(bytes),
+                        OutputStream::Stderr => stderr.extend(bytes),
+                    }
+                }
+            }
+            (stdout, stderr)
+        });
         let end = run(
             &JobId::from("j_t"),
             shell,
@@ -413,20 +449,8 @@ mod tests {
         )
         .await;
         drop(out);
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        while let Some(message) = outbox.recv().await {
-            if let NodeToServer::JobOutput { stream, bytes, .. } = message {
-                match stream {
-                    OutputStream::Stdout => stdout.extend(bytes),
-                    OutputStream::Stderr => stderr.extend(bytes),
-                }
-            }
-        }
-        (
-            String::from_utf8_lossy(&stdout).into_owned(),
-            String::from_utf8_lossy(&stderr).into_owned(),
-            end,
-        )
+        let (stdout, stderr) = collected.await.unwrap();
+        (stdout, stderr, end)
     }
 
     #[cfg(windows)]
@@ -488,6 +512,132 @@ mod tests {
         assert!(stdout.contains("\"quoted\""), "{stdout}");
         assert!(stdout.contains("hello-env"), "{stdout}");
         assert!(matches!(end, End::Exited(0)));
+
+        // Exactly what one cmd makes of the line, also of its awkward parts.
+        use std::os::windows::process::CommandExt as _;
+        for line in [
+            r#"echo a^&b ^| "c & d | e" !SPAWN_TEST_VAR! 100%% %SPAWN_TEST_VAR% ^^ ^"x"#,
+            r#"(echo one) && echo two || echo three & echo "%%" ! ^! "!"#,
+            r#"for %i in (a "b c") do @echo [%~i]"#,
+            r#"echo x>nul & ver | findstr /c:"Windows" >nul && echo piped"#,
+            r#"set "v=a&b" & call echo [%v%] & exit /b 5"#,
+        ] {
+            let plain = std::process::Command::new("cmd.exe")
+                .raw_arg(format!("/d /s /c \"{line}\""))
+                .env("SPAWN_TEST_VAR", "hello-env")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let (stdout, stderr, end) = exec(Shell::Cmd, line, 60).await;
+            assert_eq!(stdout.as_bytes(), plain.stdout, "{line}");
+            assert_eq!(stderr.as_bytes(), plain.stderr, "{line}");
+            assert!(
+                matches!(end, End::Exited(code) if Some(code) == plain.status.code()),
+                "{line}: {end:?} {:?}",
+                plain.status
+            );
+        }
+    }
+
+    /// Text in any language arrives as UTF-8, whatever the code page, also
+    /// from programs the shell starts.
+    #[tokio::test]
+    async fn non_english_text_arrives_intact() {
+        const TEXT: &str = "h\u{e9}llo \u{2713} \u{65e5}\u{672c}\u{8a9e} \u{41f}\u{440}\u{438}\u{432}\u{435}\u{442} \u{11f}";
+        #[cfg(windows)]
+        let cases = [
+            (Shell::Default, format!("Write-Output '{TEXT}'")),
+            (Shell::Cmd, format!("echo {TEXT}")),
+            (Shell::Default, format!("cmd /c echo {TEXT}")),
+            (
+                Shell::Cmd,
+                format!("powershell -NoProfile -Command \"Write-Output '{TEXT}'\""),
+            ),
+            (Shell::Default, format!("Write-Error '{TEXT}'")),
+        ];
+        #[cfg(not(windows))]
+        let cases = [
+            (Shell::Default, format!("echo '{TEXT}'")),
+            (Shell::Default, format!("echo '{TEXT}' >&2")),
+        ];
+        for (shell, command) in cases {
+            let (stdout, stderr, _) = exec(shell, &command, 60).await;
+            assert!(
+                stdout.contains(TEXT) || stderr.contains(TEXT),
+                "{command}: {stdout:?} {stderr:?}"
+            );
+        }
+    }
+
+    /// Bytes that are not text arrive unchanged.
+    #[tokio::test]
+    async fn binary_output_arrives_unchanged() {
+        #[cfg(windows)]
+        let command =
+            "$o = [Console]::OpenStandardOutput(); $o.Write([byte[]](0..255), 0, 256); $o.Flush()";
+        #[cfg(not(windows))]
+        let command =
+            r#"i=0; while [ $i -lt 256 ]; do printf "\\$(printf %o $i)"; i=$((i+1)); done"#;
+        let (stdout, _, end) = exec_bytes(Shell::Default, command, 60).await;
+        assert_eq!(stdout, (0..=255).collect::<Vec<u8>>());
+        assert!(matches!(end, End::Exited(0)), "{end:?}");
+    }
+
+    /// Several megabytes arrive in full and in order.
+    #[tokio::test]
+    async fn megabytes_of_output_arrive_in_full() {
+        const LINES: usize = 5 * 1024;
+        #[cfg(windows)]
+        let command = format!(
+            "$o = [Console]::OpenStandardOutput(); \
+             for ($i = 0; $i -lt {LINES}; $i++) {{ \
+               $b = [Text.Encoding]::ASCII.GetBytes(('{{0:D8}}' -f $i) + ('x' * 1015) + \"`n\"); \
+               $o.Write($b, 0, $b.Length) }}; $o.Flush()"
+        );
+        #[cfg(not(windows))]
+        let command = format!(
+            "i=0; while [ $i -lt {LINES} ]; do printf '%08d%01015d\\n' $i 0; i=$((i+1)); done"
+        );
+        let (stdout, _, end) = exec_bytes(Shell::Default, &command, 120).await;
+        assert_eq!(stdout.len(), LINES * 1024);
+        for (n, line) in stdout.split(|b| *b == b'\n').take(LINES).enumerate() {
+            assert_eq!(&line[..8], format!("{n:08}").as_bytes(), "line {n}");
+        }
+        assert!(matches!(end, End::Exited(0)), "{end:?}");
+    }
+
+    /// A command that asks for input ends at once: nobody can answer it.
+    #[tokio::test]
+    async fn a_command_asking_for_input_ends_at_once() {
+        #[cfg(windows)]
+        let cases = [
+            (Shell::Default, "Read-Host 'Your name'"),
+            (
+                Shell::Default,
+                "$Host.UI.PromptForChoice('t', 'Go on?', @('&Yes', '&No'), 0)",
+            ),
+            (Shell::Default, "Get-Credential"),
+            (Shell::Cmd, "set /p name=Your name? & echo got [%name%]"),
+            (Shell::Cmd, "pause"),
+            (Shell::Cmd, "choice /c yn /m \"Go on\""),
+            (Shell::Default, "cmd /c pause"),
+            (Shell::Default, "timeout /t 30"),
+        ];
+        #[cfg(not(windows))]
+        let cases = [
+            (Shell::Default, "read name; echo \"got [$name]\""),
+            (Shell::Default, "cat"),
+        ];
+        for (shell, command) in cases {
+            let started = Instant::now();
+            let (_, _, end) = exec(shell, command, 60).await;
+            assert!(!matches!(end, End::TimedOut), "{command}: {end:?}");
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "{command} took {:?}",
+                started.elapsed()
+            );
+        }
     }
 
     #[tokio::test]
