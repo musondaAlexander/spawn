@@ -406,3 +406,9 @@ Asked for by the user: reach any computer with only its code, once the person th
 - **Tests:** agent exec tests (Windows and Linux), the scheduler's cancel test (audit row), and `cli_exec.rs` with the real programs: a force-ended `spawn exec` leaves the job running, `job wait` says so, `job cancel` stops it, `--detach` then `job wait` for success and failure, and on Linux a real Ctrl-C. On Windows a real Ctrl-Break against a throwaway control service and agent stopped the job in 0.5 s; text in other languages arrived intact through the real programs.
 - **For the user:** whether "still running" after `spawn job wait` deserves its own exit code (a SPAWN.md §4.4 contract change); today it is 1 with `running` in the document.
 - **Next:** TM.5 (Claude operator kit and the MVP acceptance run).
+
+### TM.5 progress (2026-12-22)
+- **Built:** the Claude operator kit in `claude/` (guide and permissions), README "Using Spawn with Claude", and the kit test `claude_kit.rs`. DECISIONS.md, same date: Claude's own technician token is the real limit, and the kit is copied out of the repository before use.
+- **Human-eyes:** `claude/.claude/settings.json` (permissions) and the guide's rules.
+- **Next:** an automated end-to-end test for detach, wait and full output of several MB; then the acceptance run with the user: install the new control, put the agent on this PC and a Linux container, create Claude's token, copy the kit, and run the five kinds of command from a fresh session while the user follows in the dashboard. Then the Definition of Done.
+
