@@ -151,6 +151,29 @@ fn size(bytes: usize) -> String {
     format!("{mb:.1} MB")
 }
 
+/// Writes `bytes` to `path`. A copy of the old file that is still running
+/// (Windows does not let it be overwritten, but allows a rename) is moved
+/// aside to `<path>.old` first.
+fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let cannot = |err: std::io::Error| format!("cannot write {}: {err}", path.display());
+    match fs::write(path, bytes) {
+        Ok(()) => Ok(()),
+        Err(err) if path.exists() => {
+            let mut old = path.as_os_str().to_owned();
+            old.push(".old");
+            let old = PathBuf::from(old);
+            let _ = fs::remove_file(&old);
+            fs::rename(path, &old).map_err(|_| cannot(err))?;
+            println!(
+                "dist: the old file is in use, so it was moved to {}",
+                old.display()
+            );
+            fs::write(path, bytes).map_err(cannot)
+        }
+        Err(err) => Err(cannot(err)),
+    }
+}
+
 /// Runs the task.
 pub fn run(args: &[String]) -> ExitCode {
     match build(args.iter().any(|arg| arg == "--no-linux")) {
@@ -225,7 +248,7 @@ fn build(skip_linux: bool) -> Result<PathBuf, String> {
     let dist = root.join("dist");
     fs::create_dir_all(&dist).map_err(|err| format!("cannot create {}: {err}", dist.display()))?;
     let path = dist.join(file_name);
-    fs::write(&path, &setup).map_err(|err| format!("cannot write {}: {err}", path.display()))?;
+    replace(&path, &setup)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
