@@ -75,6 +75,41 @@ pub(crate) fn start_installed(args: &[&str]) {
         .spawn();
 }
 
+/// Puts `text` on the clipboard with Windows' own `clip.exe`, which copies
+/// plain ASCII such as the code exactly.
+fn copy(text: &str) -> bool {
+    use std::{
+        io::Write,
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+    };
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if !text.is_ascii() {
+        return false;
+    }
+    let clip = std::env::var_os("SystemRoot")
+        .map_or_else(
+            || std::path::PathBuf::from(r"C:\Windows"),
+            std::path::PathBuf::from,
+        )
+        .join(r"System32\clip.exe");
+    let Ok(mut child) = Command::new(clip)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    else {
+        return false;
+    };
+    // Closing stdin tells clip.exe that this is all.
+    let written = child
+        .stdin
+        .take()
+        .is_some_and(|mut input| input.write_all(text.as_bytes()).is_ok());
+    child.wait().is_ok_and(|status| status.success()) && written
+}
+
 /// What the person did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Did {
@@ -166,9 +201,10 @@ impl Window {
     fn act(&mut self, ctx: &egui::Context, did: Did) {
         match did {
             Did::Copy(code) => {
-                ctx.copy_text(code);
-                self.copied = Some(Instant::now());
-                ctx.request_repaint_after(COPIED_FOR);
+                if copy(&code) {
+                    self.copied = Some(Instant::now());
+                    ctx.request_repaint_after(COPIED_FOR);
+                }
             }
             Did::Say(message) => {
                 if message == WindowToAgent::NewCode {

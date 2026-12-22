@@ -96,7 +96,9 @@ zeroize            = "1.9.2"
 # The Spawn window (spawn-tray, Windows only). eframe draws through DirectX 12
 # (software rendering where there is no driver); `wgpu` only selects that and
 # has to be the version eframe uses. Fonts come from Windows, not from egui.
-eframe             = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "wgpu_no_default_features"] }
+# No `clipboard` feature: its crates are under BSL-1.0, which deny.toml does
+# not allow; the window copies with Windows' clip.exe.
+eframe             = { version = "0.38.1", default-features = false, features = ["accesskit", "wgpu_no_default_features"] }
 tray-icon          = { version = "0.28.0", default-features = false }
 wgpu               = { version = "30", default-features = false, features = ["dx12", "std", "wgsl"] }
 winit              = { version = "0.30.13", default-features = false }
