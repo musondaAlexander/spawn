@@ -189,6 +189,16 @@ pub enum ExecEvent {
     Result(ExecResult),
 }
 
+/// `spawn exec --detach` output: the job started and carries on without
+/// the CLI. Follow it with `spawn job wait` or `spawn job output --follow`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExecDetached {
+    /// Job id.
+    pub job_id: String,
+    /// The node it runs on.
+    pub node: NodeRef,
+}
+
 /// `POST /api/v1/jobs/{id}/cancel` response (202).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobCancelled {

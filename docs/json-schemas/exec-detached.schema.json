@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExecDetached",
+  "description": "`spawn exec --detach` output: the job started and carries on without\nthe CLI. Follow it with `spawn job wait` or `spawn job output --follow`.",
+  "type": "object",
+  "properties": {
+    "job_id": {
+      "description": "Job id.",
+      "type": "string"
+    },
+    "node": {
+      "description": "The node it runs on.",
+      "$ref": "#/$defs/NodeRef"
+    }
+  },
+  "required": [
+    "job_id",
+    "node"
+  ],
+  "$defs": {
+    "NodeRef": {
+      "description": "A node, as named in job events and results.",
+      "type": "object",
+      "properties": {
+        "alias": {
+          "description": "Alias.",
+          "type": "string"
+        },
+        "display_name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "node_id": {
+          "description": "Node id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "alias",
+        "display_name"
+      ]
+    }
+  }
+}
