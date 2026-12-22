@@ -2,7 +2,8 @@
 //! and a real agent: `ls`, `info`, `exec` with live output, `--json`, exit
 //! codes; a job that carries on when `spawn exec` is ended by force (as
 //! Claude's command tool does), `job wait`, `job cancel`, `exec --detach`,
-//! and Ctrl-C stopping the job on the node.
+//! Ctrl-C stopping the job on the node, and megabytes of non-English output
+//! read back in full and in parts, as Claude reads a long job.
 
 #![allow(
     clippy::unwrap_used,
@@ -174,12 +175,26 @@ mod cmd {
     pub const ECHO: &str = "Write-Output 'hello from the node'";
     pub const FAIL: &str = "Write-Output 'about to fail'; exit 7";
     pub const SLEEP: &str = "Start-Sleep -Seconds 120";
+    /// [`super::LINES`] lines like [`super::big_line`], then a line on stderr.
+    pub const BIG: &str = "$x = 'x' * 60; 1..40000 | ForEach-Object { 'line {0:D5} h\u{e9}llo \u{2713} \u{65e5}\u{672c}\u{8a9e} \u{41f}\u{440}\u{438}\u{432}\u{435}\u{442} {1}' -f $_, $x }; [Console]::Error.WriteLine('done \u{e9}crit')";
 }
 #[cfg(not(windows))]
 mod cmd {
     pub const ECHO: &str = "echo 'hello from the node'";
     pub const FAIL: &str = "echo 'about to fail'; exit 7";
     pub const SLEEP: &str = "sleep 120";
+    pub const BIG: &str = "seq 1 40000 | awk '{ printf \"line %05d h\u{e9}llo \u{2713} \u{65e5}\u{672c}\u{8a9e} \u{41f}\u{440}\u{438}\u{432}\u{435}\u{442} %s\\n\", $1, \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" }'; echo 'done \u{e9}crit' >&2";
+}
+
+/// How many lines [`cmd::BIG`] prints: about 4 MB.
+const LINES: usize = 40_000;
+
+/// Line `n` (from 1) of [`cmd::BIG`].
+fn big_line(n: usize) -> String {
+    format!(
+        "line {n:05} h\u{e9}llo \u{2713} \u{65e5}\u{672c}\u{8a9e} \u{41f}\u{440}\u{438}\u{432}\u{435}\u{442} {}",
+        "x".repeat(60)
+    )
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -395,6 +410,57 @@ async fn ls_info_and_exec_through_the_real_cli() {
         assert_eq!(code, Some(1));
         assert_eq!(job_status(&db, &job).await, "cancelled");
     }
+
+    // Megabytes of non-English text, as Claude runs a long job: detached,
+    // waited for, then read in full and in parts.
+    let (code, out, err) = cli(
+        &env,
+        &[
+            "--json",
+            "exec",
+            "--detach",
+            "--timeout",
+            "600",
+            &alias,
+            cmd::BIG,
+        ],
+    )
+    .await;
+    assert_eq!(code, 0, "{err}");
+    let job = json(&out)["job_id"].as_str().unwrap().to_owned();
+    let (code, out, err) = cli(&env, &["--json", "job", "wait", &job, "--timeout", "540"]).await;
+    assert_eq!(code, 0, "{out}{err}");
+    let result = &json(&out)["results"][0];
+    assert_eq!(result["status"], "ok");
+    assert_eq!(result["truncated"], false);
+    let bytes = result["stdout_bytes"].as_u64().unwrap();
+    assert!(bytes > 4_000_000, "only {bytes} bytes");
+    assert_eq!(
+        result["stdout_tail"].as_str().unwrap().lines().last(),
+        Some(big_line(LINES).as_str())
+    );
+    let (code, out, err) = cli(&env, &["job", "output", &job]).await;
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.len() as u64, bytes);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), LINES);
+    for (at, line) in lines.iter().enumerate() {
+        assert_eq!(*line, big_line(at + 1), "line {}", at + 1);
+    }
+    let (_, out, _) = cli(&env, &["job", "output", &job, "--tail", "2"]).await;
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [big_line(LINES - 1), big_line(LINES)]
+    );
+    let (_, out, _) = cli(&env, &["job", "output", &job, "--lines", "31415-31416"]).await;
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [big_line(31_415), big_line(31_416)]
+    );
+    let (_, out, _) = cli(&env, &["job", "output", &job, "--grep", "line 27182 "]).await;
+    assert_eq!(out.trim_end(), format!("27182:{}", big_line(27_182)));
+    let (_, out, _) = cli(&env, &["job", "output", &job, "--stderr"]).await;
+    assert_eq!(out.trim_end(), "done \u{e9}crit");
 
     // Offline: exit 5.
     let _ = stop.send(());
