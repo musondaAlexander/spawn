@@ -135,6 +135,8 @@ pub(crate) fn apply(ctx: &Context) -> bool {
         ctx.style_mut_of(theme, |style| {
             style.spacing.item_spacing = egui::vec2(12.0, 10.0);
             style.spacing.button_padding = egui::vec2(18.0, 9.0);
+            // A scroll bar beside the list, not over its buttons.
+            style.spacing.scroll = egui::style::ScrollStyle::solid();
             style.visuals.override_text_color = Some(colours.ink);
             style.visuals.panel_fill = colours.ground;
             style.interaction.selectable_labels = false;
@@ -248,8 +250,9 @@ pub(crate) fn button(ui: &mut Ui, kind: Kind, words: &str, width: f32, enabled: 
         .stroke(Stroke::new(1.0, line))
         .corner_radius(CornerRadius::same(6))
         .min_size(egui::vec2(width, height));
-    // A button of a set width has its words in the middle.
-    let response = if width > 0.0 {
+    // A button of a set width has its words in the middle; in a row they
+    // are already, and the button grows to fit them.
+    let response = if width > 0.0 && !ui.layout().main_dir().is_horizontal() {
         ui.allocate_ui_with_layout(
             egui::vec2(width, height),
             egui::Layout::centered_and_justified(egui::Direction::TopDown),
