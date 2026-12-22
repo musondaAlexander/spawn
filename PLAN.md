@@ -408,7 +408,6 @@ Asked for by the user: reach any computer with only its code, once the person th
 - **Next:** TM.5 (Claude operator kit and the MVP acceptance run).
 
 ### TM.5 progress (2026-12-22)
-- **Built:** the Claude operator kit in `claude/` (guide and permissions), README "Using Spawn with Claude", and the kit test `claude_kit.rs`. DECISIONS.md, same date: Claude's own technician token is the real limit, and the kit is copied out of the repository before use.
-- **Human-eyes:** `claude/.claude/settings.json` (permissions) and the guide's rules.
-- **Next:** an automated end-to-end test for detach, wait and full output of several MB; then the acceptance run with the user: install the new control, put the agent on this PC and a Linux container, create Claude's token, copy the kit, and run the five kinds of command from a fresh session while the user follows in the dashboard. Then the Definition of Done.
-
+- **Built:** setup prepares Claude Code (`spawn-orchestrator` `claude.rs`, the skill in `src/claude/SKILL.md`). It gives Claude its own technician key in `claude.conf`, which `spawn` uses when Claude Code runs it, adds the Spawn skill to `~/.claude/skills`, and adds permissions to `~/.claude/settings.json`. Uninstall removes them. README "Using Spawn with Claude"; the kit test `claude_kit.rs` checks the installer's lists and skill against the CLI. DECISIONS.md, same date: "Setup prepares Claude Code" (replaces the copied `claude/` kit, now removed). The exit criterion's "a fresh session started in `claude/`" becomes "a fresh session in any folder on the control machine".
+- **Human-eyes:** setup (`setup.rs`, `claude.rs`: it issues Claude's key and edits the person's Claude Code settings), the CLI's choice of key (`spawn-cli` `settings_file`), and the skill's rules.
+- **Next:** the user runs the new setup once (UAC). Then an automated end-to-end test for detach, wait and full output of several MB, and the acceptance run: the agent on this PC and a Linux container, and the five kinds of command from a fresh session while the user follows in the dashboard. Then the Definition of Done.
