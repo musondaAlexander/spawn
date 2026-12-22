@@ -162,12 +162,15 @@ pub fn current_invoker() -> Result<Invoker> {
             .map_or_else(|| PathBuf::from(r"C:\Users\Public"), PathBuf::from)
             .join("Desktop")
     });
+    let home = std::env::var_os("USERPROFILE")
+        .map_or_else(|| PathBuf::from(r"C:\Users").join(&user), PathBuf::from);
     Ok(Invoker {
         user,
         sid,
         ids: None,
         config_dir: crate::paths::client_config_dir(),
         desktop,
+        home,
     })
 }
 

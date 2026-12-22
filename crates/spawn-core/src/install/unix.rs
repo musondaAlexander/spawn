@@ -61,7 +61,8 @@ pub fn current_invoker() -> Result<Invoker> {
         sid: None,
         ids,
         config_dir: home.join(".config").join("spawn"),
-        desktop: home,
+        desktop: home.clone(),
+        home,
     })
 }
 

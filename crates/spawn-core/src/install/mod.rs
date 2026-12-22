@@ -159,6 +159,9 @@ pub struct Invoker {
     pub config_dir: PathBuf,
     /// Where to put files for the user (the Desktop on Windows).
     pub desktop: PathBuf,
+    /// The user's home directory (`%USERPROFILE%`, `~`), where other
+    /// programs keep their per-user settings (Claude Code's `.claude`).
+    pub home: PathBuf,
 }
 
 impl Invoker {
@@ -176,6 +179,7 @@ impl Invoker {
                 ("ids", &ids),
                 ("config_dir", &self.config_dir.display().to_string()),
                 ("desktop_dir", &self.desktop.display().to_string()),
+                ("home_dir", &self.home.display().to_string()),
             ],
         )
     }
@@ -191,6 +195,7 @@ impl Invoker {
             ids,
             config_dir: PathBuf::from(conf.get("config_dir")?),
             desktop: PathBuf::from(conf.get("desktop_dir")?),
+            home: PathBuf::from(conf.get("home_dir")?),
         })
     }
 }
@@ -393,6 +398,40 @@ pub fn write_user_file(invoker: &Invoker, path: &Path, contents: &str) -> Result
     give_to_user(invoker, path, false)
 }
 
+/// Writes a file in the user's own space (another program's settings, in
+/// their home directory), creating missing folders. Unlike
+/// [`write_user_file`] it leaves access as the folder gives it, because the
+/// folder is not Spawn's, and an existing file keeps its owner and mode.
+/// With sudo, the folders and file it creates belong to the user.
+///
+/// # Errors
+/// [`InstallError`].
+pub fn write_in_home(invoker: &Invoker, path: &Path, contents: &str) -> Result<()> {
+    let what = format!("writing {}", path.display());
+    let mut created: Vec<PathBuf> = path
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| !dir.exists())
+        .map(Path::to_path_buf)
+        .collect();
+    if !path.exists() {
+        created.push(path.to_path_buf());
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(io_error(what.clone()))?;
+    }
+    fs::write(path, contents).map_err(io_error(what.clone()))?;
+    #[cfg(unix)]
+    if let Some((uid, gid)) = invoker.ids {
+        for made in &created {
+            std::os::unix::fs::chown(made, Some(uid), Some(gid)).map_err(io_error(what.clone()))?;
+        }
+    }
+    #[cfg(windows)]
+    let _ = (invoker, created);
+    Ok(())
+}
+
 /// "Press Enter to close" for windows opened by a double-click.
 pub fn pause() {
     print!("\nPress Enter to close this window.");
@@ -424,6 +463,7 @@ mod tests {
             ids: Some((1000, 1000)),
             config_dir: PathBuf::from("C:/Users/alex/AppData/Roaming/Spawn"),
             desktop: PathBuf::from("C:/Users/alex/OneDrive/Desktop"),
+            home: PathBuf::from("C:/Users/alex"),
         };
         let conf = Conf::parse(&invoker.to_conf(), "t").unwrap();
         assert_eq!(Invoker::from_conf(&conf), Some(invoker));

@@ -125,6 +125,10 @@ pub fn client_config_file() -> PathBuf {
     client_config_dir().join("client.conf")
 }
 
+/// Name of the CLI settings Claude Code uses, next to `client.conf`: the
+/// same control machine, with Claude's own token (written by setup).
+pub const CLAUDE_CONF: &str = "claude.conf";
+
 /// The current user's Spawn settings directory.
 #[must_use]
 pub fn client_config_dir() -> PathBuf {
