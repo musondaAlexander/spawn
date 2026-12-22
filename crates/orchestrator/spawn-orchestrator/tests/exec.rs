@@ -304,8 +304,18 @@ async fn cancel_and_timeout_stop_the_command() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     f.scheduler.cancel(&f.admin, &job.job_id).await.unwrap();
     let started = Instant::now();
+    let job_id = job.job_id.clone();
     let (_, result) = finish(job).await;
     assert_eq!(result.status, JobStatus::Cancelled);
+    let (actor, node_id): (String, Option<String>) = sqlx::query_as(
+        "SELECT actor, node_id FROM audit WHERE action = 'job.cancel' AND subject = ?",
+    )
+    .bind(&job_id)
+    .fetch_one(f.db.reader())
+    .await
+    .expect("stopping a job is audited");
+    assert_eq!(actor, f.admin.user_id());
+    assert_eq!(node_id.as_deref(), Some(result.node_id.as_str()));
     assert!(started.elapsed() < Duration::from_secs(20));
     assert!(result.stderr_tail.contains("cancelled"));
 

@@ -62,6 +62,7 @@ const MAX_COMMAND: usize = 32 * 1024;
 const MAX_ENV: usize = 64;
 
 const NODE_EXEC: Action = Action::new("node.exec");
+const JOB_CANCEL: Action = Action::new("job.cancel");
 
 /// This module's migrations (`jobs`, `job_results`).
 #[must_use]
@@ -324,6 +325,7 @@ const fn shell_name(shell: Shell) -> &'static str {
 /// time output is kept (followers wait on it; it closes when the job's
 /// result is stored).
 struct Running {
+    node_id: String,
     cancel: mpsc::Sender<()>,
     progress: watch::Receiver<u64>,
 }
@@ -552,6 +554,7 @@ impl Scheduler {
             .insert(
                 job_id.clone(),
                 Running {
+                    node_id: node.node_id.clone(),
                     cancel: cancel_tx,
                     progress: progress_rx,
                 },
@@ -725,22 +728,39 @@ impl Scheduler {
         );
     }
 
-    /// Asks the node to stop a running job.
+    /// Asks the node to stop a running job. Audited (`job.cancel`) before
+    /// the node is asked.
     ///
     /// # Errors
-    /// [`RegistryError::Forbidden`] without `node:exec`, or `NoSuchJob`.
+    /// [`RegistryError::Forbidden`] without `node:exec`, `NoSuchJob`, or
+    /// storage errors (then the job is not stopped).
     pub async fn cancel(&self, by: &Principal, job_id: &str) -> Result<(), SchedulerError> {
         if !by.has(Scope::NodeExec) {
             return Err(RegistryError::Forbidden(Scope::NodeExec).into());
         }
-        let sender = self
+        let (sender, node_id) = self
             .inner
             .running
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(job_id)
-            .map(|running| running.cancel.clone())
+            .map(|running| (running.cancel.clone(), running.node_id.clone()))
             .ok_or(SchedulerError::NoSuchJob)?;
+        let mut tx = self.inner.db.writer().begin().await?;
+        append(
+            &mut tx,
+            self.inner.clock.now(),
+            &Entry {
+                action: JOB_CANCEL,
+                actor: by.user_id(),
+                subject: job_id,
+                node_id: Some(&node_id),
+                reason: None,
+                detail: json!({ "api_token": by.token_id() }),
+            },
+        )
+        .await?;
+        tx.commit().await?;
         let _ = sender.try_send(());
         tracing::info!(job = %job_id, user = %by.user_id(), "job cancel requested");
         Ok(())
