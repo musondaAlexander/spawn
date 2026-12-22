@@ -59,7 +59,7 @@ The orchestrator serves `/api/v1` and the probes (`/healthz`, `/readyz`, `/metri
 - Accepted risk until the policy engine (S9/S10): any token with `node:exec` (admin and technician defaults) can run any command on any active node, as SYSTEM/root. Every run is audited (`node.exec`: actor, node, command, shell, cwd, timeout, environment *names*) before it is sent.
 - Refused before starting, with the normal envelope: `node_offline` (409; the CLI exits 5), `conflict` (node not active), `not_found`, `ambiguous_selector`, `validation_failed` (empty command, timeout outside 1 s–1 day, bad environment names).
 - Otherwise the answer streams one JSON object per line: `{"event":"started","job_id":…,"node":{…}}`, then `{"event":"output","stream":"stdout"|"stderr","data":"…"}` (UTF-8 text) and `{"event":"keepalive"}` every 15 s of silence, then one `{"event":"result",…}` with the SPAWN §9 document (status `ok`, `failed`, `timeout`, `cancelled`, `offline` or `lost`; exit code; 50-line tails; `stdout_ref`/`stderr_ref`).
-- If the client disconnects (Ctrl-C), the job is cancelled on the node. `POST /api/v1/jobs/{id}/cancel` does the same from elsewhere.
+- A client that disconnects does not stop the job: it runs to its end or its timeout, and its output is kept. `POST /api/v1/jobs/{id}/cancel` stops it (audited as `job.cancel`: actor, job, node); the CLI sends it when someone presses Ctrl-C.
 - Output is kept in the control data folder (`jobs/<job>/<node>.stdout|stderr`, at most 10 MB per stream) for 30 days. Environment values are never stored.
 
 ### Job history and output (`GET /api/v1/jobs…`)
@@ -104,9 +104,14 @@ spawn ls --online                                  # machines, connected or not
 spawn info "james front desk"                      # id, alias or words of the name
 spawn exec build-01 cargo test --workspace         # live output; Ctrl-C stops it on the node
 spawn --json exec build-01 "uname -a"              # one result document
+spawn exec --detach build-01 ./long-build.sh       # prints the job id and returns at once
+spawn job wait j_… --timeout 540                   # the result once it ends (the job is never stopped)
+spawn job cancel j_…                               # stop it
 spawn job ls --node build-01                       # past and running jobs
 spawn job output j_… --grep error                  # read back what a job printed
 ```
 The token is never accepted as a flag, so it stays out of shell history and the process list. Every command supports `--json`.
 
 Exit codes: 0 ok, 1 failed (including a command that exited non-zero, timed out or was cancelled, and `unauthorized`, `forbidden`, `conflict`, an unreachable control service or wrong key), 2 usage, `validation_failed`, `not_found` or `ambiguous_selector`, 5 node offline.
+
+`spawn exec` prints the job id on stderr as soon as the job starts, also with `--json`. If `spawn exec` is ended any way other than Ctrl-C (a closed window, or Claude Code's command tool ending it after its time limit), the job carries on: `spawn job wait <job>` gives its result. `spawn job wait` exits like `spawn exec` would have, and with 1 when the job is still running at the end of the wait; its document then says `running`, so wait again.

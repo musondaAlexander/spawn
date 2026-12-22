@@ -90,8 +90,9 @@ Here you compare fingerprints instead of the code: the one `spawn node pending` 
 | `spawn status` | is Spawn Control installed and running? |
 | `spawn ls [--online] [--tag k=v]` | your machines, and which are connected now |
 | `spawn info <node>` | everything about one machine: id, alias, or words of its name |
-| `spawn exec <node> <command…>` | run a command on a machine, with live output; Ctrl-C stops it there (`--shell`, `--timeout`, `--cwd`, `--env K=V`) |
+| `spawn exec <node> <command…>` | run a command on a machine, with live output; Ctrl-C stops it there, while closing the window leaves it running (`--shell`, `--timeout`, `--cwd`, `--env K=V`, `--detach` to return at once) |
 | `spawn job ls` / `show <job>` / `output <job>` | past and running jobs, and everything they printed (`--tail`, `--grep`, `--follow`) |
+| `spawn job wait <job>` / `cancel <job>` | wait for a job's result (`--timeout`, 540 s by default; the job carries on after), or stop it |
 | `spawn whoami` | your user, role and permissions |
 | `spawn node pending` | machines waiting for approval |
 | `spawn node approve <id> …` / `deny <id> …` | approve or turn away a machine (admins) |
