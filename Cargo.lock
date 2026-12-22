@@ -5307,6 +5307,7 @@ dependencies = [
  "serde_json",
  "spawn-api",
  "spawn-core",
+ "tempfile",
 ]
 
 [[package]]

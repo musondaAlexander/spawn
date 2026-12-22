@@ -323,12 +323,13 @@ impl std::fmt::Debug for Settings {
 }
 
 impl Settings {
-    /// Resolves flags, environment and `client.conf`.
+    /// Resolves flags, environment and `client.conf` (`claude.conf` when
+    /// Claude Code runs this, see [`settings_file`]).
     ///
     /// # Errors
     /// A usage error naming what is missing.
     pub fn resolve(args: &ClientArgs) -> Result<Self, ApiError> {
-        let file = paths::client_config_file();
+        let file = settings_file(&paths::client_config_dir(), run_by_claude_code());
         let conf = Conf::load(&file)
             .map_err(|err| usage(err.to_string()))?
             .unwrap_or_default();
@@ -368,6 +369,25 @@ impl Settings {
     /// If the TLS client cannot be built.
     pub fn connect(&self) -> Result<Api, ApiError> {
         Api::new(&self.url, self.fingerprint, self.token.clone())
+    }
+}
+
+/// Whether Claude Code started this program: it marks every command it
+/// runs with `CLAUDECODE=1`.
+fn run_by_claude_code() -> bool {
+    std::env::var("CLAUDECODE").is_ok_and(|value| !value.is_empty() && value != "0")
+}
+
+/// The settings file to read. Setup gives Claude Code its own, with a token
+/// that can look and run commands but never approve or remove machines, so
+/// Claude uses that one and the audit log names it. Without it (a control
+/// installed before Claude had its own), the person's own file.
+fn settings_file(dir: &std::path::Path, claude: bool) -> std::path::PathBuf {
+    let own = dir.join(paths::CLAUDE_CONF);
+    if claude && own.exists() {
+        own
+    } else {
+        dir.join("client.conf")
     }
 }
 
@@ -1028,6 +1048,21 @@ fn candidate_lines(err: &ApiError) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_code_uses_its_own_settings_when_setup_made_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let (person, claude) = (
+            dir.path().join("client.conf"),
+            dir.path().join("claude.conf"),
+        );
+        std::fs::write(&person, "token = mine\n").unwrap();
+        // Before setup gave Claude its own: the person's file.
+        assert_eq!(settings_file(dir.path(), true), person);
+        std::fs::write(&claude, "token = claude's\n").unwrap();
+        assert_eq!(settings_file(dir.path(), true), claude);
+        assert_eq!(settings_file(dir.path(), false), person);
+    }
 
     #[test]
     fn ambiguous_names_list_their_candidates() {

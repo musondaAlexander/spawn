@@ -17,5 +17,8 @@ serde_json.workspace = true
 spawn-api.workspace = true
 spawn-core = { workspace = true, features = ["tls"] }
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true
