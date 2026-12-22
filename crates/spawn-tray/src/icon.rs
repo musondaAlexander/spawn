@@ -1,8 +1,15 @@
 //! The icon near the clock. It runs for as long as someone is signed in and
 //! shows whether anyone is connected. When someone asks to connect and no
-//! window is open, it opens one.
+//! window is open, it opens one. A person has one icon: a second one leaves
+//! the first be.
 
-use std::sync::Arc;
+use std::{
+    fs::{self, File, OpenOptions},
+    os::windows::fs::OpenOptionsExt as _,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use spawn_core::ipc::Address;
 use spawn_proto::{
@@ -34,9 +41,68 @@ enum Wake {
     Open,
 }
 
+/// How long a new icon waits for an older one of the same person to end
+/// (it may be on its way out, starting this one) before leaving it be.
+const OTHER_ICON_WAIT: Duration = Duration::from_secs(10);
+
+/// Who has the file that makes an icon the person's only one.
+#[derive(Debug)]
+enum OneIcon {
+    /// This icon. Windows lets go of the file when the program ends,
+    /// however it ends.
+    Mine(#[allow(dead_code, reason = "held, never read: closing it lets the file go")] File),
+    /// Another icon of the same person.
+    Other,
+    /// The file cannot be used (no profile folder, say): the icon runs
+    /// anyway, and the agent still closes all but the newest it can reach.
+    Unknown,
+}
+
+/// The file, in the person's own local profile folder.
+fn one_icon_file() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| PathBuf::from(dir).join("Spawn").join("icon.lock"))
+}
+
+/// Takes the file, waiting up to `wait` for another icon to let it go.
+fn one_icon(path: &Path, wait: Duration) -> OneIcon {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    if let Some(dir) = path.parent()
+        && fs::create_dir_all(dir).is_err()
+    {
+        return OneIcon::Unknown;
+    }
+    let deadline = Instant::now() + wait;
+    loop {
+        // Nobody else may open it while this is open.
+        let opened = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(path);
+        match opened {
+            Ok(file) => return OneIcon::Mine(file),
+            Err(err) if err.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
+                if Instant::now() >= deadline {
+                    return OneIcon::Other;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(_) => return OneIcon::Unknown,
+        }
+    }
+}
+
 /// Shows the icon until the agent says another one took over; returns the
-/// exit code.
+/// exit code. Ends at once if the person already has an icon.
 pub(crate) fn run(address: Address) -> i32 {
+    // Held for as long as the icon runs.
+    let _only = match one_icon_file().map(|file| one_icon(&file, OTHER_ICON_WAIT)) {
+        Some(OneIcon::Other) => return 0,
+        held => held,
+    };
     let Ok(events) = EventLoop::<Wake>::with_user_event().build() else {
         return 1;
     };
@@ -191,7 +257,32 @@ impl Icon {
 mod tests {
     use super::*;
     use spawn_proto::{PublicKeyBytes, ipc::ControlState};
-    use std::time::Instant;
+
+    #[test]
+    fn a_person_has_one_icon() {
+        let dir = std::env::temp_dir().join(format!("spawn-icon-{}", std::process::id()));
+        let path = dir.join("icon.lock");
+        let OneIcon::Mine(first) = one_icon(&path, Duration::ZERO) else {
+            panic!("the first icon did not get the file");
+        };
+        let started = Instant::now();
+        assert!(matches!(
+            one_icon(&path, Duration::from_millis(500)),
+            OneIcon::Other
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(500));
+        // An older icon ending while a new one waits: the new one takes over.
+        let ending = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(first);
+        });
+        assert!(matches!(
+            one_icon(&path, Duration::from_secs(5)),
+            OneIcon::Mine(_)
+        ));
+        ending.join().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_icon_says_who_is_connected() {

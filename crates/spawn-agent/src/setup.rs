@@ -249,7 +249,11 @@ fn install_window(bundle: &Bundle, progress: &mut Progress) -> bool {
 #[cfg(windows)]
 fn add_window(program: &[u8], exe: &Path) -> Result<(), String> {
     let fail = |err: install::InstallError| err.to_string();
-    // A copy that is running keeps running until a newer one replaces it.
+    // Running copies end first: left running, an old icon stays beside the
+    // new one, as two icons. Whoever runs setup starts the new ones (the
+    // setup window, for the person who ran it); everyone else signed in
+    // gets theirs at their next sign-in.
+    install::end_program(exe);
     install::install_file(program, exe, true).map_err(fail)?;
     install::add_autostart(WINDOW_NAME, exe, "--background").map_err(fail)?;
     install::add_start_menu_shortcut(
