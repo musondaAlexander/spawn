@@ -766,8 +766,17 @@ pub fn status() -> String {
         String::new()
     };
     let client = paths::client_config_file();
+    let claude = paths::client_config_dir().join(paths::CLAUDE_CONF);
+    let claude = if claude.exists() {
+        format!(
+            "\n  claude code    {} (what spawn uses when Claude Code runs it)",
+            claude.display()
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "Spawn Control {}{build}\n  service        {state}\n  data           {}\n  your settings  {}",
+        "Spawn Control {}{build}\n  service        {state}\n  data           {}\n  your settings  {}{claude}",
         env!("CARGO_PKG_VERSION"),
         paths::control_data_dir().display(),
         if client.exists() {
