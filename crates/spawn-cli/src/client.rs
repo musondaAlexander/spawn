@@ -15,6 +15,7 @@ use spawn_core::identity::Fingerprint;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Where and how to reach the orchestrator.
+#[derive(Clone)]
 pub struct Api {
     client: Client,
     base: String,

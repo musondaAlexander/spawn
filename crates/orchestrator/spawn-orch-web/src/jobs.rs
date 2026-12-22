@@ -1,10 +1,11 @@
 //! `/api/v1` S4 routes: list nodes, node info, run a command, cancel it.
 //! HUMAN-EYES PATH: `POST /exec` runs commands on machines.
 //!
-//! `POST /exec` streams `application/x-ndjson` (see `spawn_api::job`). If
-//! the client goes away (Ctrl-C), the next line fails to send and the job
-//! is cancelled; a keepalive line every [`KEEPALIVE`] makes sure that is
-//! noticed even while the command is silent.
+//! `POST /exec` streams `application/x-ndjson` (see `spawn_api::job`), with
+//! a keepalive line every [`KEEPALIVE`] while the command is silent. A
+//! client that goes away does not stop the job: Claude's command tool ends
+//! `spawn exec` after a few minutes, and the job must carry on. Stopping
+//! is explicit (`POST /jobs/{id}/cancel`; the CLI sends it on Ctrl-C).
 
 use std::{
     collections::BTreeMap,
@@ -338,10 +339,9 @@ pub(crate) async fn exec(
                 _ = keepalive.tick() => ExecEvent::Keepalive,
             };
             if alive && tx.send(line(&event)).await.is_err() {
-                // The client went away (Ctrl-C): stop the command.
+                // The job carries on; its output is still kept.
                 alive = false;
-                tracing::info!(job = %job_id, "client disconnected; cancelling the job");
-                let _ = scheduler.cancel(&principal, &job_id).await;
+                tracing::info!(job = %job_id, "client went away; the job carries on");
             }
         }
     });

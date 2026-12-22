@@ -20,15 +20,19 @@ use std::{
     collections::BTreeMap,
     io::{BufRead, Write},
     process::ExitCode,
-    time::Duration,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use clap::{Args, Subcommand};
 use spawn_api::{
     ApiError, ErrorCode,
     job::{
-        ExecEvent, ExecRequest, ExecResult, JobDetail, JobList, JobOutput, NodeInfo, NodeList,
-        OutputEvent,
+        ExecDetached, ExecEvent, ExecRequest, ExecResult, JobCancelled, JobDetail, JobList,
+        JobOutput, NodeInfo, NodeList, OutputEvent,
     },
     node::{
         ApproveNode, CreateEnrollToken, DenyNode, EnrollTokenCreated, Node, NodeDetails,
@@ -77,8 +81,10 @@ pub enum ClientCommand {
     /// Run a command on one machine and stream its output.
     ///
     /// Example: spawn exec build-01 cargo test --workspace
-    /// Ctrl-C stops the command on the machine. Exit code: 0 if it exited 0,
-    /// 1 if it failed, timed out or was cancelled, 5 if the machine is offline.
+    /// Ctrl-C stops the command on the machine. If this program is ended any
+    /// other way, the command carries on: `spawn job wait <job>` gives its
+    /// result. Exit code: 0 if it exited 0, 1 if it failed, timed out or was
+    /// cancelled, 5 if the machine is offline.
     Exec {
         /// Node id, alias or name (must match exactly one machine).
         node: String,
@@ -94,6 +100,10 @@ pub enum ClientCommand {
         /// Environment variable as KEY=VALUE (repeatable).
         #[arg(long = "env", value_parser = parse_tag)]
         env: Vec<(String, String)>,
+        /// Start it and return at once with its job id; then
+        /// `spawn job wait <job>` or `spawn job output <job> --follow`.
+        #[arg(long)]
+        detach: bool,
         /// The command line (quote it, or put it after the options).
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
@@ -144,6 +154,24 @@ pub enum JobCommand {
     },
     /// Show one job: command, result and the last lines of its output.
     Show {
+        /// Job id (`j_…`).
+        job: String,
+    },
+    /// Wait for a job to end, then show its result. Never stops the job.
+    ///
+    /// Exit code: 0 if it succeeded; 1 if it failed, timed out, was
+    /// cancelled or lost, or is still running when the wait ends (the result
+    /// then says `running`: wait again); 5 if the machine was offline.
+    Wait {
+        /// Job id (`j_…`).
+        job: String,
+        /// Seconds to wait at most (under Claude Code's 10-minute limit by
+        /// default). The job carries on after.
+        #[arg(long, default_value_t = 540)]
+        timeout: u64,
+    },
+    /// Stop a running job on its machine.
+    Cancel {
         /// Job id (`j_…`).
         job: String,
     },
@@ -387,6 +415,7 @@ pub fn execute(args: &ClientArgs, command: ClientCommand, json: bool) -> ExitCod
             timeout,
             cwd,
             env,
+            detach,
             command,
         } => {
             let request = ExecRequest {
@@ -397,7 +426,16 @@ pub fn execute(args: &ClientArgs, command: ClientCommand, json: bool) -> ExitCod
                 env: env.into_iter().collect(),
                 timeout_s: Some(timeout),
             };
-            match exec(args, &request, json) {
+            match exec(args, &request, detach, json) {
+                Ok(code) => code,
+                Err(err) => {
+                    report(&err, json);
+                    err.code().exit_code().into()
+                }
+            }
+        }
+        ClientCommand::Job(JobCommand::Wait { job, timeout }) => {
+            match job_wait(args, &job, Duration::from_secs(timeout), json) {
                 Ok(code) => code,
                 Err(err) => {
                     report(&err, json);
@@ -538,10 +576,153 @@ fn job_output(
     Err(lost("before the job did"))
 }
 
-/// Streams a job: live output (unless `json`), then the result.
-fn exec(args: &ClientArgs, request: &ExecRequest, json: bool) -> Result<ExitCode, ApiError> {
+/// `spawn job wait`: asks for the job until it ends or `limit` passes.
+fn job_wait(
+    args: &ClientArgs,
+    job: &str,
+    limit: Duration,
+    json: bool,
+) -> Result<ExitCode, ApiError> {
+    let api = Settings::resolve(args)?.connect()?;
+    let path = format!("/jobs/{}", job_segment(job)?);
+    let deadline = Instant::now() + limit;
+    let mut pause = Duration::from_millis(250);
+    let detail = loop {
+        let waited_enough = Instant::now() >= deadline;
+        match api.get::<JobDetail>(&path) {
+            Ok(detail) if waited_enough || !still_running(&detail) => break detail,
+            Ok(_) => {}
+            // A control service restarting is no reason to stop waiting.
+            Err(err) if err.code() == ErrorCode::Unavailable && !waited_enough => {}
+            Err(err) => return Err(err),
+        }
+        std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
+        pause = (pause * 2).min(Duration::from_secs(2));
+    };
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&detail).unwrap_or_else(|_| "{}".to_owned())
+        );
+    } else {
+        print!("{}", output::job_detail(&detail));
+        let _ = std::io::stdout().flush();
+    }
+    if still_running(&detail) {
+        eprintln!(
+            "spawn: {} is still running after {} s and carries on; wait again with \
+             `spawn job wait {}`",
+            detail.job_id,
+            limit.as_secs(),
+            detail.job_id
+        );
+    }
+    Ok(job_exit(&detail))
+}
+
+fn still_running(job: &JobDetail) -> bool {
+    job.results.iter().any(|run| run.result.status == "running")
+}
+
+/// The exit code for a job, as `spawn exec` would have ended.
+fn job_exit(job: &JobDetail) -> ExitCode {
+    let statuses = || job.results.iter().map(|run| run.result.status.as_str());
+    let code = if job.results.is_empty() {
+        spawn_api::ExitCode::Failed
+    } else if statuses().all(|status| status == "offline") {
+        spawn_api::ExitCode::NodeOffline
+    } else if statuses().all(|status| status == "ok") {
+        spawn_api::ExitCode::Ok
+    } else {
+        spawn_api::ExitCode::Failed
+    };
+    code.into()
+}
+
+fn cancel_job(api: &client::Api, job: &str) -> Result<JobCancelled, ApiError> {
+    api.post(
+        &format!("/jobs/{}/cancel", job_segment(job)?),
+        &serde_json::json!({}),
+    )
+}
+
+/// Ctrl-C while `spawn exec` follows a job. The first press asks the
+/// control machine to stop the job and keeps printing until its result
+/// arrives; the second leaves at once.
+#[derive(Default)]
+struct Interrupt {
+    state: Mutex<Interrupted>,
+    presses: AtomicU32,
+}
+
+#[derive(Default)]
+struct Interrupted {
+    /// The job, once the control machine named it.
+    job: Option<String>,
+    /// Ctrl-C came before that.
+    early: bool,
+}
+
+impl Interrupt {
+    fn pressed(&self, api: &client::Api) {
+        if self.presses.fetch_add(1, Ordering::SeqCst) > 0 {
+            eprintln!("spawn: stopped waiting");
+            std::process::exit(spawn_api::ExitCode::Failed.code().into());
+        }
+        let job = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.early = state.job.is_none();
+            state.job.clone()
+        };
+        match job {
+            Some(job) => stop_job(api, &job),
+            None => eprintln!(
+                "spawn: stopping the command as soon as it starts (Ctrl-C again to stop waiting)"
+            ),
+        }
+    }
+
+    fn started(&self, api: &client::Api, job: &str) {
+        let early = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.job = Some(job.to_owned());
+            state.early
+        };
+        if early {
+            stop_job(api, job);
+        }
+    }
+}
+
+fn stop_job(api: &client::Api, job: &str) {
+    eprintln!("spawn: stopping {job} on the machine (Ctrl-C again to stop waiting)");
+    match cancel_job(api, job) {
+        // Already over: its result is on its way.
+        Ok(_) => {}
+        Err(err) if err.code() == ErrorCode::NotFound => {}
+        Err(err) => eprintln!("spawn: could not stop {job}: {}", err.error.message),
+    }
+}
+
+/// Streams a job: live output (unless `json`), then the result. With
+/// `detach`, returns as soon as the job has started.
+fn exec(
+    args: &ClientArgs,
+    request: &ExecRequest,
+    detach: bool,
+    json: bool,
+) -> Result<ExitCode, ApiError> {
     let api = Settings::resolve(args)?.connect()?;
     let budget = Duration::from_secs(u64::from(request.timeout_s.unwrap_or(300)) + 120);
+    let interrupt = Arc::new(Interrupt::default());
+    if !detach {
+        let (api, interrupt) = (api.clone(), Arc::clone(&interrupt));
+        // Without it, Ctrl-C would end this program and the job would
+        // carry on, which is right only when nobody pressed Ctrl-C.
+        if let Err(err) = ctrlc::set_handler(move || interrupt.pressed(&api)) {
+            eprintln!("spawn: Ctrl-C will not stop the command on the machine ({err})");
+        }
+    }
     let lines = api.post_lines("/exec", request, budget)?;
     let lost = |why: &str| {
         ApiError::new(
@@ -556,9 +737,13 @@ fn exec(args: &ClientArgs, request: &ExecRequest, json: bool) -> Result<ExitCode
         };
         match event {
             ExecEvent::Started { job_id, node } => {
-                if !json {
-                    eprintln!("spawn: {job_id} on {} ({})", node.alias, node.display_name);
+                if detach {
+                    return Ok(detached(&ExecDetached { job_id, node }, json));
                 }
+                // Also with --json: if this program is ended, the job
+                // carries on, and this is how to find it.
+                eprintln!("spawn: {job_id} on {} ({})", node.alias, node.display_name);
+                interrupt.started(&api, &job_id);
             }
             ExecEvent::Output { stream, data } => {
                 if json {
@@ -576,6 +761,23 @@ fn exec(args: &ClientArgs, request: &ExecRequest, json: bool) -> Result<ExitCode
         }
     }
     Err(lost("without a result"))
+}
+
+fn detached(started: &ExecDetached, json: bool) -> ExitCode {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(started).unwrap_or_else(|_| "{}".to_owned())
+        );
+    } else {
+        println!("{}", started.job_id);
+        eprintln!(
+            "spawn: started on {} ({}); it carries on without this window. \
+             Its result: `spawn job wait {}`",
+            started.node.alias, started.node.display_name, started.job_id
+        );
+    }
+    ExitCode::SUCCESS
 }
 
 fn report_result(result: &ExecResult, json: bool) -> ExitCode {
@@ -657,6 +859,17 @@ pub fn run(
         ClientCommand::Job(JobCommand::Show { job }) => {
             let detail: JobDetail = api.get(&format!("/jobs/{}", job_segment(&job)?))?;
             Ok(output::render(&detail, output::job_detail(&detail)))
+        }
+        ClientCommand::Job(JobCommand::Cancel { job }) => {
+            let cancelled = cancel_job(&api, &job)?;
+            let text = format!(
+                "Asked {0} to stop. Its result: `spawn job wait {0}`",
+                cancelled.job_id
+            );
+            Ok(output::render(&cancelled, text))
+        }
+        ClientCommand::Job(JobCommand::Wait { .. }) => {
+            Err(usage("job wait waits; use spawn_cli::execute"))
         }
         ClientCommand::Job(JobCommand::Output { .. }) => {
             Err(usage("job output streams; use spawn_cli::execute"))

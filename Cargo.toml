@@ -59,6 +59,9 @@ anyhow             = "1.0.105"
 askama             = { version = "0.16.1", default-features = false, features = ["derive", "std", "config"] }
 axum               = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "form", "matched-path"] }
 clap               = { version = "4.6.10", features = ["derive", "env"] }
+# Ctrl-C in `spawn exec` (stops the job on the node). Catching it needs
+# platform calls; this keeps them out of our code (no `unsafe`).
+ctrlc              = "3.5.4"
 ed25519-dalek      = { version = "3.0.0", default-features = false, features = ["zeroize", "pkcs8", "alloc"] }
 getrandom          = "0.4.4"
 futures-core       = { version = "0.3.34", default-features = false, features = ["std"] }

@@ -1,6 +1,8 @@
 //! The real `spawn` program against the real control service (in-process)
 //! and a real agent: `ls`, `info`, `exec` with live output, `--json`, exit
-//! codes, and Ctrl-C (a dropped connection) cancelling the job on the node.
+//! codes; a job that carries on when `spawn exec` is ended by force (as
+//! Claude's command tool does), `job wait`, `job cancel`, `exec --detach`,
+//! and Ctrl-C stopping the job on the node.
 
 #![allow(
     clippy::unwrap_used,
@@ -8,6 +10,7 @@
 )]
 
 use std::{
+    io::{BufRead, BufReader, Read},
     net::{SocketAddr, TcpListener, UdpSocket},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -72,6 +75,51 @@ async fn cli(env: &Env, args: &[&str]) -> (i32, String, String) {
     .unwrap()
 }
 
+/// Starts `spawn <args>` (an `exec`) and returns it with the job id it
+/// printed. The rest of its stderr is read and dropped, so it never blocks.
+async fn start_exec(env: &Env, args: &[&str]) -> (std::process::Child, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_spawn"));
+    command
+        .env_remove("SPAWN_TOKEN")
+        .env("APPDATA", env.settings.path())
+        .env("XDG_CONFIG_HOME", env.settings.path())
+        .envs(env.vars.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    tokio::task::spawn_blocking(move || {
+        let mut child = command.spawn().unwrap();
+        let mut stderr = BufReader::new(child.stderr.take().unwrap());
+        let mut line = String::new();
+        let job = loop {
+            line.clear();
+            assert!(stderr.read_line(&mut line).unwrap() > 0, "no job id");
+            if let Some(job) = line
+                .strip_prefix("spawn: ")
+                .and_then(|rest| rest.split_whitespace().next())
+                .filter(|word| word.starts_with("j_"))
+            {
+                break job.to_owned();
+            }
+        };
+        std::thread::spawn(move || {
+            let _ = stderr.read_to_end(&mut Vec::new());
+        });
+        (child, job)
+    })
+    .await
+    .unwrap()
+}
+
+/// The job's stored state.
+async fn job_status(db: &spawn_orch_kernel::Db, job: &str) -> String {
+    sqlx::query_scalar("SELECT status FROM job_results WHERE job_id = ?")
+        .bind(job)
+        .fetch_one(db.reader())
+        .await
+        .unwrap()
+}
+
 fn json(text: &str) -> Value {
     serde_json::from_str(text.trim()).unwrap_or(Value::Null)
 }
@@ -103,6 +151,8 @@ fn admin_token(data_dir: &Path) -> String {
             "node:approve",
             "--scope",
             "node:exec",
+            "--scope",
+            "job:read",
         ])
         .output()
         .unwrap();
@@ -265,37 +315,85 @@ async fn ls_info_and_exec_through_the_real_cli() {
         (2, Some("not_found"))
     );
 
-    // Ctrl-C: the CLI dies, the job is cancelled on the node.
-    let mut child = Command::new(env!("CARGO_BIN_EXE_spawn"))
-        .env_remove("SPAWN_TOKEN")
-        .env("APPDATA", env.settings.path())
-        .env("XDG_CONFIG_HOME", env.settings.path())
-        .envs(env.vars.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-        .args(["exec", &alias, cmd::SLEEP])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    child.kill().unwrap();
-    let _ = child.wait();
     let db = spawn_orch_kernel::Db::open(&data.path().join("spawn.db"))
         .await
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(40);
-    loop {
-        let status: Option<String> = sqlx::query_scalar(
-            "SELECT r.status FROM job_results r JOIN jobs j ON j.job_id = r.job_id \
-             WHERE j.command LIKE '%Sleep%' OR j.command LIKE '%sleep%'",
-        )
-        .fetch_optional(db.reader())
+
+    // Ended by force, as Claude's command tool ends a long command: the job
+    // carries on, `job wait` says so, and `job cancel` stops it.
+    let (mut child, job) = start_exec(&env, &["--json", "exec", &alias, cmd::SLEEP]).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    child.kill().unwrap();
+    let _ = child.wait();
+    let started = Instant::now();
+    let (code, out, err) = cli(&env, &["--json", "job", "wait", &job, "--timeout", "3"]).await;
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(json(&out)["results"][0]["status"], "running");
+    assert!(err.contains("still running"), "{err}");
+    assert!(started.elapsed() >= Duration::from_secs(3));
+    assert_eq!(job_status(&db, &job).await, "running");
+    let (code, out, err) = cli(&env, &["--json", "job", "cancel", &job]).await;
+    assert_eq!(
+        (code, json(&out)["job_id"].as_str()),
+        (0, Some(job.as_str())),
+        "{err}"
+    );
+    let (code, out, _) = cli(&env, &["--json", "job", "wait", &job, "--timeout", "60"]).await;
+    assert_eq!(code, 1);
+    assert_eq!(json(&out)["results"][0]["status"], "cancelled");
+    let (code, out, _) = cli(&env, &["--json", "job", "cancel", &job]).await;
+    assert_eq!(
+        (code, json(&out)["error"]["code"].as_str()),
+        (2, Some("not_found"))
+    );
+
+    // --detach: the job id at once, then the result from `job wait`.
+    let (code, out, err) = cli(&env, &["--json", "exec", "--detach", &alias, cmd::ECHO]).await;
+    assert_eq!(code, 0, "{err}");
+    let detached = json(&out);
+    assert_eq!(detached["node"]["alias"], alias.as_str());
+    let job = detached["job_id"].as_str().unwrap().to_owned();
+    let (code, out, err) = cli(&env, &["--json", "job", "wait", &job]).await;
+    assert_eq!(code, 0, "{err}");
+    let result = &json(&out)["results"][0];
+    assert_eq!(result["status"], "ok");
+    assert_eq!(
+        result["stdout_tail"].as_str().unwrap().trim(),
+        "hello from the node"
+    );
+    let (code, out, _) = cli(&env, &["exec", "--detach", &alias, cmd::FAIL]).await;
+    assert_eq!(code, 0);
+    let (code, out, err) = cli(&env, &["job", "wait", out.trim()]).await;
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        out.contains("exit 7") || out.contains("exit code 7"),
+        "{out}"
+    );
+
+    // Ctrl-C stops the job on the node; the CLI ends with its result.
+    #[cfg(unix)]
+    {
+        let (mut child, job) = start_exec(&env, &["exec", &alias, cmd::SLEEP]).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let sent = Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+        let code = tokio::task::spawn_blocking(move || {
+            let deadline = Instant::now() + Duration::from_secs(40);
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break status.code();
+                }
+                assert!(Instant::now() < deadline, "spawn exec did not end");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        })
         .await
         .unwrap();
-        if status.as_deref() == Some("cancelled") {
-            break;
-        }
-        assert!(Instant::now() < deadline, "job not cancelled: {status:?}");
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(code, Some(1));
+        assert_eq!(job_status(&db, &job).await, "cancelled");
     }
 
     // Offline: exit 5.
