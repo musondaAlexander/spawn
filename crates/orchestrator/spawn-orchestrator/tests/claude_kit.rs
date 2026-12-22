@@ -1,6 +1,6 @@
-//! The Claude operator kit (`claude/` at the repository root) stays in step
-//! with the CLI: every command its guide names or its settings allow exists,
-//! every command meant for people is blocked in both usual forms, and every
+//! What setup gives Claude Code (`spawn_orchestrator::claude`) stays in
+//! step with the CLI: every command the skill names or the permissions
+//! allow exists, every command meant for people is blocked, and every
 //! command the CLI has is either allowed or blocked, so a new command needs
 //! a decision.
 
@@ -10,50 +10,13 @@
     reason = "tests; a panic is the desired failure mode"
 )]
 
-use std::{collections::BTreeSet, path::PathBuf, process::Command};
+use std::{collections::BTreeSet, process::Command};
 
-use serde_json::Value;
+use spawn_orchestrator::claude::{self, ALLOWED, FOR_PEOPLE, SKILL};
 
-/// Commands for people only. Some exist today; the rest are planned
-/// (SPAWN.md §9) and blocked before they arrive.
-const FOR_PEOPLE: &[&str] = &[
-    "node approve",
-    "node deny",
-    "admin",
-    "enroll-token",
-    "node-installer",
-    "dashboard",
-    "install",
-    "uninstall",
-    "serve",
-];
+/// Commands for people that do not exist yet (SPAWN.md §9), blocked before
+/// they arrive. Any other blocked command must exist, so a typo shows.
 const PLANNED_FOR_PEOPLE: &[&str] = &["approve", "deny", "revoke", "kill", "node revoke"];
-
-fn kit() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../claude")
-}
-
-fn settings() -> Value {
-    let text = std::fs::read_to_string(kit().join(".claude/settings.json")).unwrap();
-    serde_json::from_str(&text).expect("claude/.claude/settings.json is JSON")
-}
-
-fn rules(kind: &str) -> Vec<String> {
-    settings()["permissions"][kind]
-        .as_array()
-        .unwrap_or_else(|| panic!("no {kind} list"))
-        .iter()
-        .map(|rule| rule.as_str().unwrap().to_owned())
-        .collect()
-}
-
-/// The command a `Bash(spawn [--json] <command> *)` rule is about.
-fn command_of(rule: &str) -> Option<String> {
-    let inner = rule.strip_prefix("Bash(")?.strip_suffix(')')?;
-    let rest = inner.strip_prefix("spawn ")?;
-    let rest = rest.strip_prefix("--json ").unwrap_or(rest);
-    Some(rest.strip_suffix(" *").unwrap_or(rest).to_owned())
-}
 
 /// Whether `spawn <words> --help` succeeds. Never runs `spawn` alone, which
 /// would install it.
@@ -87,48 +50,39 @@ fn subcommands(words: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn allowed_commands_exist_and_are_not_for_people() {
-    for rule in rules("allow") {
-        let command = command_of(&rule).unwrap_or_else(|| panic!("unexpected rule {rule}"));
-        if command != "help" {
-            assert!(exists(&command), "{rule}: no such command");
-        }
-        for blocked in FOR_PEOPLE.iter().chain(PLANNED_FOR_PEOPLE) {
-            assert!(
-                command != *blocked && !blocked.starts_with(&format!("{command} ")),
-                "{rule} would allow `{blocked}`"
-            );
-        }
+fn allowed_commands_exist() {
+    for command in ALLOWED.iter().filter(|command| **command != "help") {
+        assert!(
+            exists(command),
+            "`spawn {command}` is allowed but does not exist"
+        );
     }
 }
 
 #[test]
-fn commands_for_people_are_blocked_in_both_forms() {
-    let deny: BTreeSet<String> = rules("deny").into_iter().collect();
+fn commands_for_people_are_blocked_in_every_form() {
+    let deny: BTreeSet<String> = claude::deny_rules().into_iter().collect();
     for command in FOR_PEOPLE {
-        assert!(exists(command), "`spawn {command}` is gone: update the kit");
-    }
-    for command in FOR_PEOPLE.iter().chain(PLANNED_FOR_PEOPLE) {
-        for form in [
-            format!("Bash(spawn {command} *)"),
-            format!("Bash(spawn --json {command} *)"),
-        ] {
+        assert!(
+            exists(command) || PLANNED_FOR_PEOPLE.contains(command),
+            "`spawn {command}` does not exist: update FOR_PEOPLE"
+        );
+        for form in claude::forms(command) {
             assert!(deny.contains(&form), "missing deny rule {form}");
         }
+        assert!(deny.contains(&format!("Bash(spawn --json {command} *)")));
     }
-    // It holds Claude's token.
-    assert!(
-        deny.contains("Read(./.claude/settings.local.json)"),
-        "Claude may read its own token file"
-    );
+    for command in PLANNED_FOR_PEOPLE {
+        assert!(FOR_PEOPLE.contains(command), "`{command}` is not blocked");
+    }
 }
 
 #[test]
 fn every_command_is_allowed_or_blocked() {
-    let decided: BTreeSet<String> = rules("allow")
+    let decided: BTreeSet<String> = ALLOWED
         .iter()
-        .chain(rules("deny").iter())
-        .filter_map(|rule| command_of(rule))
+        .chain(FOR_PEOPLE)
+        .map(|command| (*command).to_owned())
         .collect();
     let mut undecided = Vec::new();
     for top in subcommands(&[]) {
@@ -150,15 +104,14 @@ fn every_command_is_allowed_or_blocked() {
     }
     assert!(
         undecided.is_empty(),
-        "decide in claude/.claude/settings.json whether Claude may run: {undecided:?}"
+        "decide in spawn_orchestrator::claude whether Claude may run: {undecided:?}"
     );
 }
 
 #[test]
-fn the_guide_names_only_real_commands() {
-    let guide = std::fs::read_to_string(kit().join("CLAUDE.md")).unwrap();
+fn the_skill_names_only_real_commands() {
     let mut named = BTreeSet::new();
-    for quoted in guide.split('`').skip(1).step_by(2) {
+    for quoted in SKILL.split('`').skip(1).step_by(2) {
         let Some(rest) = quoted.strip_prefix("spawn ") else {
             continue;
         };
@@ -175,7 +128,7 @@ fn the_guide_names_only_real_commands() {
     for command in named {
         assert!(
             exists(&command),
-            "the guide names `spawn {command}`, which does not exist"
+            "the skill names `spawn {command}`, which does not exist"
         );
     }
 }

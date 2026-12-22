@@ -4,6 +4,7 @@
 //! only adapters between module interfaces.
 
 pub mod admin;
+pub mod claude;
 pub mod dashboard;
 pub mod https;
 pub mod server;

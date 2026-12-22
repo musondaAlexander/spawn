@@ -9,6 +9,8 @@
 //!    administrators, with `control.conf`, the control key and the database.
 //! 3. Issues an admin token for the person installing, saved in their
 //!    `client.conf` (readable only by them), so `spawn` commands just work.
+//!    Prepares Claude Code for them too ([`crate::claude`]): its own
+//!    technician token in `claude.conf`, the Spawn skill and permissions.
 //! 4. Registers and starts the service (automatic start, restart on failure),
 //!    opens the node port in the firewall, adds the program to PATH and to
 //!    Apps & Features.
@@ -36,7 +38,7 @@ use spawn_orch_registry::{IssueApiToken, Registry, Role, Scope};
 use spawn_orch_web::{SetupFile, SetupFiles, SetupPlatform};
 
 use crate::{
-    dashboard, migrations,
+    claude, dashboard, migrations,
     server::{
         CONTROL_CONF, DEFAULT_DASHBOARD_PORT, DEFAULT_LISTEN, DEFAULT_QUIC_LISTEN, ServeConfig,
         load_identity,
@@ -56,8 +58,9 @@ pub const WINDOW_ENTRY: &str = "window-windows-x86_64";
 pub const NODE_SETUP_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 /// …for up to this many machines.
 pub const NODE_SETUP_USES: u32 = 100;
-/// The installer's admin token lasts a year; running setup again renews it.
-const ADMIN_TOKEN_TTL: Duration = Duration::from_secs(365 * 24 * 3600);
+/// The installer's tokens (the person's and Claude's) last a year; running
+/// setup again renews them.
+const TOKEN_TTL: Duration = Duration::from_secs(365 * 24 * 3600);
 const FIREWALL_RULE: &str = "Spawn Control (nodes)";
 #[cfg(windows)]
 const UNINSTALL_KEY: &str = "Spawn";
@@ -338,34 +341,126 @@ pub fn make_node_setups(
     Ok((files, created))
 }
 
-/// Issues the installer's admin token (revoking the one a previous install
-/// made) and returns `(token, token_id)`.
-async fn admin_token(
+/// A token setup issued: `(token, token_id)`.
+type Issued = (String, String);
+
+/// Issues the installer's tokens, revoking the ones a previous install made
+/// (`previous`: their ids from `client.conf` and `claude.conf`): the
+/// person's admin token, and Claude's technician token. Claude's failing
+/// (say a user `claude` with another role already exists) does not stop
+/// setup.
+async fn issue_tokens(
     data_dir: &Path,
     user: &str,
-    previous: Option<String>,
-) -> anyhow::Result<(String, String)> {
+    previous: [Option<String>; 2],
+) -> anyhow::Result<(Issued, anyhow::Result<Issued>)> {
     let db = Db::open(&data_dir.join("spawn.db")).await?;
     db.migrate(migrations())
         .await
         .context("migrating the database")?;
     let registry = Registry::new(db.clone(), Arc::new(SystemClock), EventBus::new());
-    if let Some(previous) = previous {
+    let [previous_admin, previous_claude] = previous;
+    if let Some(previous) = previous_admin {
         let _ = registry
             .revoke_api_token(&previous, "replaced by a new install")
             .await;
     }
-    let issued = registry
+    let admin = registry
         .issue_api_token(IssueApiToken {
             user: user.to_owned(),
             role: Role::Admin,
             scopes: Some(Scope::ALL.to_vec()),
-            ttl: Some(ADMIN_TOKEN_TTL),
+            ttl: Some(TOKEN_TTL),
         })
         .await
         .map_err(|err| anyhow!("creating the admin token: {err}"))?;
+    // The role's default scopes, which never include the human-only ones.
+    let claude = registry
+        .issue_api_token(IssueApiToken {
+            user: claude::USER.to_owned(),
+            role: Role::Technician,
+            scopes: None,
+            ttl: Some(TOKEN_TTL),
+        })
+        .await
+        .map(|issued| (issued.secret.expose().to_owned(), issued.token_id))
+        .map_err(|err| anyhow!("{err}"));
+    // Only once there is a new one, so Claude never ends up with none.
+    if let (Ok(_), Some(previous)) = (&claude, previous_claude) {
+        let _ = registry
+            .revoke_api_token(&previous, "replaced by a new install")
+            .await;
+    }
     db.close().await;
-    Ok((issued.secret.expose().to_owned(), issued.token_id))
+    Ok(((admin.secret.expose().to_owned(), admin.token_id), claude))
+}
+
+/// The id of the token a settings file setup wrote holds.
+fn token_id_in(path: &Path) -> Option<String> {
+    Conf::load(path)
+        .ok()
+        .flatten()
+        .and_then(|conf| conf.get("token_id").map(str::to_owned))
+}
+
+/// Gives Claude Code its own key, the Spawn skill and the permissions
+/// (see [`crate::claude`]). Failures are reported; setup carries on.
+fn prepare_claude(
+    invoker: &Invoker,
+    progress: &mut Progress,
+    settings: &Settings,
+    issued: anyhow::Result<Issued>,
+) {
+    let conf = invoker.config_dir.join(paths::CLAUDE_CONF);
+    let key = issued.and_then(|(token, token_id)| {
+        install::write_user_file(
+            invoker,
+            &conf,
+            &Conf::render(
+                "Spawn CLI settings Claude Code uses on this computer, written by Spawn\n\
+                 Control setup. The token (user claude, role technician) can look at\n\
+                 machines and run commands, but never approve or remove them. Keep this\n\
+                 file private.",
+                &[
+                    ("url", &settings.url),
+                    ("fingerprint", &settings.fingerprint.to_string()),
+                    ("token", &token),
+                    ("token_id", &token_id),
+                ],
+            ),
+        )
+        .map_err(anyhow::Error::from)
+    });
+    match key {
+        Ok(()) => progress.say(format!(
+            "  claude code    its own key (user {}, technician) in {}",
+            claude::USER,
+            conf.display()
+        )),
+        Err(err) => progress.say(format!(
+            "  warning        Claude Code was not given its own key ({err:#}); \
+             it uses yours until setup runs again"
+        )),
+    }
+    match claude::install_skill(invoker) {
+        Ok(path) => progress.say(format!(
+            "                 the Spawn skill, {}",
+            path.display()
+        )),
+        Err(err) => progress.say(format!(
+            "  warning        the Spawn skill was not added: {err:#}"
+        )),
+    }
+    match claude::install_permissions(invoker) {
+        Ok(path) => progress.say(format!(
+            "                 permissions for spawn commands, {}",
+            path.display()
+        )),
+        Err(err) => progress.say(format!(
+            "  warning        Claude Code's permissions were not added ({err:#}); \
+             it asks before each spawn command"
+        )),
+    }
 }
 
 fn wait_until_ready(settings: &Settings, timeout: Duration) -> anyhow::Result<()> {
@@ -445,15 +540,16 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
     progress.say(format!("  fingerprint    {}", identity.fingerprint()));
 
     let client_conf = invoker.config_dir.join(CLIENT_CONF);
-    let previous = Conf::load(&client_conf)
-        .ok()
-        .flatten()
-        .and_then(|conf| conf.get("token_id").map(str::to_owned));
+    let previous = [
+        token_id_in(&client_conf),
+        token_id_in(&invoker.config_dir.join(paths::CLAUDE_CONF)),
+    ];
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("starting the runtime")?;
-    let (token, token_id) = runtime.block_on(admin_token(&data_dir, &invoker.user, previous))?;
+    let ((token, token_id), claude_token) =
+        runtime.block_on(issue_tokens(&data_dir, &invoker.user, previous))?;
     drop(runtime);
     let settings = Settings {
         url: config.local_url(),
@@ -479,6 +575,7 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
         invoker.user,
         client_conf.display()
     ));
+    prepare_claude(invoker, progress, &settings, claude_token);
 
     install::install_service(&ServiceSpec {
         name: paths::CONTROL_SERVICE.to_owned(),
@@ -595,7 +692,15 @@ pub fn uninstall(invoker: &Invoker, progress: &mut Progress, purge: bool) -> any
     install::unregister_uninstall(UNINSTALL_KEY);
     install::remove_start_menu_shortcut(dashboard::SHORTCUT);
     let _ = fs::remove_file(invoker.config_dir.join(CLIENT_CONF));
+    let _ = fs::remove_file(invoker.config_dir.join(paths::CLAUDE_CONF));
     install::remove_spawn_dir_if_empty(&invoker.config_dir);
+    let problems = claude::uninstall(&invoker.home);
+    if problems.is_empty() {
+        progress.say("  removed        Claude Code's Spawn skill and permissions");
+    }
+    for problem in problems {
+        progress.say(format!("  warning        not cleaned up: {problem}"));
+    }
     // The node setup files setup left on the Desktop carry an enrolment
     // code for this machine: they go with it (also any `.old` copies an
     // earlier version left).
@@ -684,6 +789,33 @@ pub fn is_installed() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn setup_gives_claude_its_own_limited_key_and_renews_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let ((admin, admin_id), claude) = issue_tokens(dir.path(), "alex", [None, None])
+            .await
+            .unwrap();
+        let (claude, claude_id) = claude.unwrap();
+        let db = Db::open(&dir.path().join("spawn.db")).await.unwrap();
+        let registry = Registry::new(db.clone(), Arc::new(SystemClock), EventBus::new());
+        let theirs = registry.authenticate(&admin).await.unwrap();
+        assert_eq!((theirs.user(), theirs.role()), ("alex", Role::Admin));
+        let own = registry.authenticate(&claude).await.unwrap();
+        assert_eq!((own.user(), own.role()), (claude::USER, Role::Technician));
+        assert!(own.has(Scope::NodeExec) && own.has(Scope::NodeRead));
+        assert!(!own.has(Scope::NodeApprove) && !own.has(Scope::NodeRevoke));
+        // Setup again: new keys, and the old ones stop working.
+        let ((admin2, _), claude2) =
+            issue_tokens(dir.path(), "alex", [Some(admin_id), Some(claude_id)])
+                .await
+                .unwrap();
+        assert!(registry.authenticate(&admin).await.is_err());
+        assert!(registry.authenticate(&claude).await.is_err());
+        assert!(registry.authenticate(&admin2).await.is_ok());
+        assert!(registry.authenticate(&claude2.unwrap().0).await.is_ok());
+        db.close().await;
+    }
 
     #[test]
     fn node_setups_carry_the_agent_and_the_join_code() {
