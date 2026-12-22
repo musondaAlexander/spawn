@@ -44,7 +44,11 @@ const RENEW: Duration = Duration::from_secs(60 * 60);
 /// How long others may cache a record, in seconds.
 const TTL: u32 = 60;
 /// Time allowed for one lookup.
-const LOOKUP_TIMEOUT: Duration = Duration::from_secs(15);
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(12);
+/// Lookups to try before giving up. The public directory sometimes answers
+/// slowly or not at all, more often for a record published a moment ago;
+/// the next try usually works.
+const LOOKUP_TRIES: u32 = 3;
 
 /// Where code records are kept.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -238,18 +242,25 @@ pub async fn find(
         .map_err(|_| FindError::Unreachable)?
         .clone();
     let client = PkarrRelayClient::new(url, endpoint.tls_config().clone(), resolver);
-    let looked_up =
-        tokio::time::timeout(LOOKUP_TIMEOUT, client.resolve(record_key(&digits).public()))
-            .await
-            .map_err(|_| FindError::Unreachable)?;
-    let packet = match looked_up {
-        Ok(packet) => packet,
-        Err(err) if no_record(&err) => return Err(FindError::Unknown),
-        Err(err) => {
-            tracing::warn!(err = %format!("{err:#}"), "cannot look up a connect code");
-            return Err(FindError::Unreachable);
+    let record = record_key(&digits).public();
+    let mut packet = None;
+    for attempt in 1..=LOOKUP_TRIES {
+        match tokio::time::timeout(LOOKUP_TIMEOUT, client.resolve(record)).await {
+            Ok(Ok(found)) => {
+                packet = Some(found);
+                break;
+            }
+            Ok(Err(err)) if no_record(&err) => return Err(FindError::Unknown),
+            Ok(Err(err)) => {
+                tracing::warn!(attempt, err = %format!("{err:#}"), "cannot look up a connect code");
+            }
+            Err(_) => tracing::warn!(attempt, "the code directory did not answer in time"),
         }
-    };
+        if attempt < LOOKUP_TRIES {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+    let packet = packet.ok_or(FindError::Unreachable)?;
     let info = EndpointInfo::from_pkarr_signed_packet(&packet).map_err(|_| FindError::Unknown)?;
     believe(&digits, &info).ok_or_else(|| {
         tracing::warn!("ignoring a code record that does not match its code");
@@ -372,7 +383,7 @@ mod tests {
             match find(&here, &CodeDirectory::Public, &code).await {
                 Ok(found) => break found,
                 Err(err) => {
-                    assert!(started.elapsed() < Duration::from_secs(30), "{err}");
+                    assert!(started.elapsed() < Duration::from_secs(60), "{err}");
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
             }
