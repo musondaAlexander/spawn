@@ -159,10 +159,19 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
     match fs::write(path, bytes) {
         Ok(()) => Ok(()),
         Err(err) if path.exists() => {
-            let mut old = path.as_os_str().to_owned();
-            old.push(".old");
-            let old = PathBuf::from(old);
-            let _ = fs::remove_file(&old);
+            let named = |suffix: String| {
+                let mut name = path.as_os_str().to_owned();
+                name.push(suffix);
+                PathBuf::from(name)
+            };
+            let mut old = named(".old".into());
+            // An `.old` that is still running too: a name of its own.
+            if fs::remove_file(&old).is_err() && old.exists() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs());
+                old = named(format!(".old-{now}"));
+            }
             fs::rename(path, &old).map_err(|_| cannot(err))?;
             println!(
                 "dist: the old file is in use, so it was moved to {}",
