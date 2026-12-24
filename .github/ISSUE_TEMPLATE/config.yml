@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/musondaAlexander/spawn/security/advisories/new
+    about: Privately, so it can be fixed before it is public
+  - name: Guide
+    url: https://musondaalexander.github.io/spawn/guide/
+    about: How to install and use Spawn, and what to try when it does not work

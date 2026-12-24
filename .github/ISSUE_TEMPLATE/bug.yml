@@ -1,0 +1,45 @@
+name: Something does not work
+description: Report a bug in Spawn
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out keys, tokens, connect codes and setup files. For a security problem, [report it privately](https://github.com/musondaAlexander/spawn/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `spawn status` shows
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Which computer has the problem?
+      options:
+        - My own (Spawn Control)
+        - The one I am connecting to
+        - Both, or not sure
+    validations:
+      required: true
+  - type: input
+    id: systems
+    attributes:
+      label: Systems
+      placeholder: Windows 11 here, Ubuntu 24.04 there
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Lines from around that time, if you have them. The guide's "Settings and files" page says where the logs are.
+      render: text
