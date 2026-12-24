@@ -1,0 +1,126 @@
+name: Release
+
+# A version tag builds the setup files and publishes them. Run by hand, it
+# only builds them (as workflow artifacts), to try a release out.
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  version:
+    name: tag matches Cargo.toml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || {
+            echo "::error::the tag is $GITHUB_REF_NAME but Cargo.toml says $version"
+            exit 1
+          }
+          grep -q "^## $version" CHANGELOG.md || {
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          }
+
+  # Each system's programs for connected computers. Ubuntu 22.04 on purpose:
+  # its older glibc (2.35) is the oldest the Linux programs then run on.
+  agents:
+    name: agent (${{ matrix.os }})
+    needs: version
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - run: cargo build --release --locked -p spawn-agent
+      - if: runner.os == 'Windows'
+        run: cargo build --release --locked -p spawn-tray
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            target/release/spawn-agent
+            target/release/spawn-agent.exe
+            target/release/spawn-tray.exe
+
+  # The setup files; each carries the agents for both systems.
+  setup:
+    name: setup file (${{ matrix.os }})
+    needs: agents
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            file: spawn-control-setup-linux-x86_64
+          - os: windows-latest
+            file: Spawn-Control-Setup-windows-x86_64.exe
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: actions/download-artifact@v5
+        with:
+          path: target/carried
+      - if: runner.os == 'Linux'
+        run: >
+          cargo xtask dist
+          --with agent-windows-x86_64=target/carried/agent-Windows/spawn-agent.exe
+          --with window-windows-x86_64=target/carried/agent-Windows/spawn-tray.exe
+      - if: runner.os == 'Windows'
+        run: |
+          cargo xtask dist --with agent-linux-x86_64=target/carried/agent-Linux/spawn-agent
+          mv "dist/Spawn Control Setup.exe" "dist/${{ matrix.file }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-${{ runner.os }}
+          if-no-files-found: error
+          path: dist/${{ matrix.file }}
+
+  publish:
+    name: publish
+    if: github.ref_type == 'tag'
+    needs: setup
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: setup-*
+          path: files
+          merge-multiple: true
+      - name: Checksums and release notes
+        run: |
+          (cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
+          {
+            echo "## Install"
+            echo
+            echo "Download the file for your own computer. [The guide](https://musondaalexander.github.io/spawn/guide/install.html) has the steps and explains the Windows warning."
+          } >> notes.md
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: files/*
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "Spawn ${GITHUB_REF_NAME#v}" --notes-file notes.md

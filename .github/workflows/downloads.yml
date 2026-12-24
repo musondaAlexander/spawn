@@ -1,0 +1,48 @@
+name: Record downloads
+
+# GitHub only shows running totals. Once a day this adds them to
+# downloads.csv on the `stats` branch, so growth over time can be seen.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: downloads
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Record today's totals
+        run: |
+          set -euo pipefail
+          today=$(date -u +%F)
+          url="https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git"
+          git init -q stats && cd stats
+          git remote add origin "$url"
+          if git ls-remote --exit-code origin stats > /dev/null; then
+            git fetch -q --depth 1 origin stats
+            git checkout -q -b stats FETCH_HEAD
+          else
+            git checkout -q --orphan stats
+            echo "date,version,file,downloads" > downloads.csv
+          fi
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq \
+            ".[] | select(.draft | not) | .tag_name as \$v | .assets[] | [\"$today\", \$v, .name, .download_count] | join(\",\")" > today.csv
+          # Run twice in a day, the later totals replace the earlier ones.
+          grep -v "^$today," downloads.csv > kept.csv
+          cat kept.csv today.csv > downloads.csv
+          rm kept.csv today.csv
+          git add downloads.csv
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "stats: downloads up to $today"
+          git push -q origin stats
