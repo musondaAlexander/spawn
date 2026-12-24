@@ -959,6 +959,72 @@ fn support(settings: &Settings, code: &str, machine: &watch::Receiver<Status>) -
     browser
 }
 
+// ------------------------------------------------- a dashboard to photograph
+
+/// A dashboard with made-up computers, for the website's screenshots and
+/// for videos. Real agents, all on this computer; nothing touches an
+/// installed Spawn. It writes a sign-in link to `target/demo/link` and runs
+/// until that file is deleted (or for an hour):
+///
+/// ```text
+/// cargo test -p spawn-orchestrator --test dashboard demo -- --ignored
+/// ```
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs until target/demo/link is deleted"]
+async fn demo() {
+    let data = tempfile::tempdir().unwrap();
+    let codes = codes::code_directory().await;
+    let (settings, nodes, _service) = control(data.path(), &codes, std::future::pending()).await;
+    let mut machines = Vec::new();
+    for _ in 0..5 {
+        machines.push(waiting_machine(&settings, nodes).await);
+    }
+    tokio::task::spawn_blocking(move || {
+        let (address, path) = split_url(&dashboard_link(&settings).url);
+        let mut browser = Browser::new(address);
+        let home = browser.get(&path);
+        // The last one stays waiting.
+        let names = ["GRACE'S LAPTOP", "FRONT DESK", "STUDIO PC", "BUILD 01"];
+        for (name, (code, _)) in names.iter().zip(&machines) {
+            let confirm = wait_for("the machine to ask to join", || {
+                let page = browser.submit(&home.form("code"), &[("code", code)]);
+                page.path.starts_with("/connect/").then_some(page)
+            });
+            let page = browser.submit(&confirm.form("name"), &[("name", name)]);
+            let page = wait_for("the machine to connect", || {
+                let page = browser.get(&page.path);
+                page.shows("Connected").then_some(page)
+            });
+            for command in DEMO_COMMANDS {
+                let job = browser.submit(&page.form("command"), &[("command", command)]);
+                wait_for("the command to finish", || {
+                    browser.get(&job.path).shows("Finished").then_some(())
+                });
+            }
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("link");
+        std::fs::write(&link, dashboard_link(&settings).url).unwrap();
+        let end = Instant::now() + Duration::from_secs(3600);
+        while link.exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// Harmless, and nothing they print is private to this computer.
+const DEMO_COMMANDS: [&str; 2] = if cfg!(windows) {
+    [
+        "Get-Date -Format 'dddd HH:mm'",
+        "Get-Service Spooler, W32Time, Dnscache, Audiosrv | Format-Table Status, Name, DisplayName",
+    ]
+} else {
+    ["date '+%A %H:%M'", "ls -l /etc/hosts"]
+};
+
 // ------------------------------------------------------- the real Spawn window
 
 /// The same call answered in the real Spawn window, which the icon opens
