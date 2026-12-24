@@ -27,9 +27,11 @@ use spawn_api::dashboard::DashboardLink;
 use spawn_cli::Settings;
 use spawn_core::{
     codes::CodeDirectory,
+    conf::Conf,
     identity::{NodeIdentity, connect_code},
     ipc::{self, Address},
     join,
+    paths::CLAUDE_CONF,
 };
 use spawn_orch_relay::{EnrollToken, Relays};
 use spawn_orchestrator::server::{self, ServeConfig};
@@ -969,12 +971,17 @@ fn support(settings: &Settings, code: &str, machine: &watch::Receiver<Status>) -
 /// ```text
 /// cargo test -p spawn-orchestrator --test dashboard demo -- --ignored
 /// ```
+///
+/// `target/demo/config` is a settings folder with only Claude's key for the
+/// demo, limited as setup's is. Claude Code started with `APPDATA` (Linux:
+/// `XDG_CONFIG_HOME`) set to it reaches these computers and no others.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "runs until target/demo/link is deleted"]
 async fn demo() {
     let data = tempfile::tempdir().unwrap();
     let codes = codes::code_directory().await;
     let (settings, nodes, _service) = control(data.path(), &codes, std::future::pending()).await;
+    let data_dir = data.path().to_path_buf();
     let mut machines = Vec::new();
     for _ in 0..5 {
         machines.push(waiting_machine(&settings, nodes).await);
@@ -1003,16 +1010,68 @@ async fn demo() {
             }
         }
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/demo");
-        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config");
+        write_claude_conf(&config, &settings, &claude_token(&data_dir));
+        // The code of the machine that is still waiting, to type in.
+        std::fs::write(dir.join("code"), &machines[4].0).unwrap();
         let link = dir.join("link");
         std::fs::write(&link, dashboard_link(&settings).url).unwrap();
         let end = Instant::now() + Duration::from_secs(3600);
+        let mut written = Instant::now();
         while link.exists() && Instant::now() < end {
+            // A link works for a minute: keep one that still does.
+            if written.elapsed() > Duration::from_secs(20) {
+                let fresh = dashboard_link(&settings).url;
+                if link.exists() {
+                    std::fs::write(&link, fresh).unwrap();
+                }
+                written = Instant::now();
+            }
             std::thread::sleep(Duration::from_millis(500));
         }
+        let _ = std::fs::remove_dir_all(&config);
     })
     .await
     .unwrap();
+}
+
+/// A key like the one setup gives Claude: the user `claude`, a technician
+/// with the role's default scopes.
+fn claude_token(data: &Path) -> String {
+    let data = data.display().to_string();
+    let (code, out, err) = spawn(
+        None,
+        &[
+            "admin",
+            "--data-dir",
+            &data,
+            "--json",
+            "create-token",
+            "--user",
+            "claude",
+            "--role",
+            "technician",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let issued: serde_json::Value = serde_json::from_str(&out).unwrap();
+    issued["token"].as_str().unwrap().to_owned()
+}
+
+/// Writes `claude.conf` where `spawn` looks for it when `config` is the
+/// user's settings folder.
+fn write_claude_conf(config: &Path, settings: &Settings, token: &str) {
+    let dir = config.join(if cfg!(windows) { "Spawn" } else { "spawn" });
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = Conf::render(
+        "Claude's key for the demo. It works only while the demo runs.",
+        &[
+            ("url", &settings.url),
+            ("fingerprint", &settings.fingerprint.to_string()),
+            ("token", token),
+        ],
+    );
+    std::fs::write(dir.join(CLAUDE_CONF), text).unwrap();
 }
 
 /// Harmless, and nothing they print is private to this computer.
