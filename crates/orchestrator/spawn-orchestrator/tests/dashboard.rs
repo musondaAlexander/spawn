@@ -1034,7 +1034,7 @@ const DEMO_COMMANDS: [&str; 2] = if cfg!(windows) {
 ///
 /// ```text
 /// cargo build -p spawn-tray
-/// cargo test -p spawn-orchestrator --test dashboard -- --ignored
+/// cargo test -p spawn-orchestrator --test dashboard the_person -- --ignored
 /// ```
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
