@@ -1,0 +1,36 @@
+title: What is Spawn?
+slug: what-is-spawn
+voice: ryan
+scenes:
+  - type: title
+    heading: They read you a code. You fix their computer.
+    subheading: Spawn, free and open source
+    narration:
+      - Someone you know has a computer problem, and they are nowhere near you.
+      - Spawn lets you help them with nothing more than a nine digit code.
+  - type: browser
+    login: support
+    url: /
+    narration:
+      - This is Spawn's dashboard, and it runs on your own computer.
+      - These are the computers you look after, and you can see which are online.
+      - When someone new needs help, they read you their code, and you type it in here.
+      - Open a computer to see how it is doing, and to run commands on it.
+    actions:
+      - {at: 1, do: highlight, selector: "section[aria-labelledby=computers-title]"}
+      - {at: 2, do: highlight, selector: "section.display"}
+      - {at: 3, do: click, selector: "a.row:has-text('GRACE')"}
+  - type: browser
+    login: support
+    url: /activity
+    narration:
+      - Everything that runs is recorded, with who ran it and what came back.
+    actions:
+      - {at: 0, do: highlight, selector: "#live-activity"}
+  - type: title
+    heading: Get Spawn
+    subheading: musondaalexander.github.io/spawn
+    narration:
+      - Spawn works with Windows and Linux.
+      - This is an early release, so use it only with computers you own or are trusted with.
+      - Download it from the Spawn website, and tell us what you think.

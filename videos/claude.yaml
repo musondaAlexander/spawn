@@ -1,0 +1,34 @@
+title: Claude Code and Spawn
+slug: claude-and-spawn
+voice: ryan
+scenes:
+  - type: title
+    heading: Ask Claude to look into it
+    subheading: Claude Code with Spawn
+    narration:
+      - What if Claude could check a computer for you, wherever that computer is?
+      - Spawn's setup prepares Claude Code, so there is nothing to configure.
+  - type: clip
+    file: claude-connect.mp4
+    narration:
+      - Open Claude Code in a terminal, and ask if it can connect to Spawn.
+      - Claude checks its own key, then lists the computers and says which are online.
+  - type: clip
+    file: claude-check.mp4
+    narration:
+      - Now ask about one of them, in your own words.
+      - Claude runs the command on that computer, reads the result, and tells you what it found.
+  - type: browser
+    login: support
+    url: /activity
+    narration:
+      - Back in the dashboard, Claude's commands are recorded under its own name.
+      - Its key lets it run commands, but it can never approve or remove a computer.
+      - It is also told to ask you before it changes anything.
+    actions:
+      - {at: 0, delay: 0.8, do: highlight, selector: "li:has-text('claude') >> nth=0"}
+  - type: title
+    heading: You stay in charge
+    subheading: musondaalexander.github.io/spawn
+    narration:
+      - Spawn is free, open source, and works just as well without Claude.

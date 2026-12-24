@@ -1,0 +1,32 @@
+title: Why pick Spawn?
+slug: why-spawn
+voice: ryan
+scenes:
+  - type: title
+    heading: Why pick Spawn?
+    subheading: For the work between SSH and remote desktop
+    narration:
+      - There are already good ways to reach another computer, so why use Spawn?
+  - type: browser
+    url: https://musondaalexander.github.io/spawn/
+    narration:
+      - SSH often needs an open port or a VPN, but Spawn works through a home router as it is.
+      - Remote desktop shows you a screen, while Spawn gives you commands and their full output.
+      - That also makes it a good fit for an AI agent, which gets its own limited key.
+    actions:
+      - {at: 0, do: scroll, selector: "table"}
+      - {at: 1, do: highlight, selector: "tr:has-text('What you work with')"}
+      - {at: 2, do: highlight, selector: "tr:has-text('Letting an AI agent help')"}
+  - type: title
+    heading: It runs on your computer
+    subheading: No Spawn account. No Spawn cloud.
+    narration:
+      - Your keys, your list of computers and your history stay with you.
+      - If you need to see and click through someone's apps, use a remote desktop tool instead.
+      - And rules that limit which commands may run are not built yet, so connect only computers you own or are trusted with.
+  - type: title
+    heading: Help build it
+    subheading: github.com/musondaAlexander/spawn
+    narration:
+      - Spawn is written in Rust, and it is open source under the Apache licence.
+      - Try it, report a problem, or help us build what comes next.

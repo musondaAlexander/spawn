@@ -1,0 +1,133 @@
+"""Checks, rehearses or renders one of Spawn's videos against a fresh demo.
+
+    python videos/make.py check|rehearse|render NAME   (e.g. how-it-works)
+
+Needs the `vidpipe` program. Each run starts the demo dashboard (see
+docs/development.md), because its sign-in link works once and a recording
+changes its computers. Title cards are drawn here, in the website's colours
+and type (needs Playwright). Everything it makes goes to target/videos/.
+"""
+
+import html
+import http.server
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import yaml
+
+import terminal
+
+ROOT = Path(__file__).resolve().parent.parent
+DEMO = ROOT / "target" / "demo"
+OUT = ROOT / "target" / "videos"
+def vidpipe_python():
+    tools = subprocess.run(["uv", "tool", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    return str(Path(tools) / "vidpipe" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+
+
+class SignIn(http.server.BaseHTTPRequestHandler):
+    """Sends the recorder to the demo's newest sign-in link: each works for a
+    minute, and the voice takes longer than that to make."""
+
+    def do_GET(self):
+        self.send_response(302)
+        self.send_header("Location", (DEMO / "link").read_text())
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+TITLE_FONT = "barlow-semi-condensed-600.woff2"
+START = ["cargo", "test", "-p", "spawn-orchestrator", "--test", "dashboard", "demo", "--", "--ignored"]
+
+
+def start_demo():
+    link = DEMO / "link"
+    if link.exists():  # running already (for the Claude video): use it, leave it running
+        return None, link.read_text(), (DEMO / "code").read_text()
+    demo = subprocess.Popen(START, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    while not link.exists() or not link.read_text():
+        if demo.poll() is not None:
+            sys.exit("the demo did not start; run it by hand to see why")
+        time.sleep(0.3)
+    return demo, link.read_text(), (DEMO / "code").read_text()
+
+
+CARD = """<!doctype html><meta charset="utf-8"><style>
+@font-face {{ font-family: Title; src: url("{fonts}/{font}"); font-weight: 600; }}
+body {{ margin: 0; width: 1920px; height: 1080px; box-sizing: border-box; padding: 0 150px 90px;
+  display: flex; flex-direction: column; justify-content: center; background: #c4d6ad; color: #1c2a20; }}
+img {{ width: 120px; margin-bottom: 44px; }}
+h1 {{ margin: 0; font: 600 112px/1.08 Title, sans-serif; max-width: 1500px; text-wrap: balance; }}
+p {{ margin: 32px 0 0; font: 600 46px/1.3 Title, sans-serif; }}
+</style><body><img src="{icon}"><h1>{heading}</h1><p>{sub}</p>"""
+
+
+def cards(name, board):
+    """Replaces each title scene with a still of Spawn's own title card."""
+    from playwright.sync_api import sync_playwright
+
+    site = ROOT / "site"
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1920, "height": 1080})
+        for i, scene in enumerate(board["scenes"]):
+            if scene["type"] != "title":
+                continue
+            stem = OUT / f"{name}-card-{i}"
+            stem.with_suffix(".html").write_text(
+                CARD.format(fonts=(site / "fonts").as_uri(), font=TITLE_FONT, icon=(site / "icon.svg").as_uri(),
+                            heading=html.escape(scene["heading"]), sub=html.escape(scene.get("subheading", ""))),
+                encoding="utf-8")
+            page.goto(stem.with_suffix(".html").as_uri())
+            page.evaluate("document.fonts.ready.then(() => null)")
+            page.screenshot(path=stem.with_suffix(".png"))
+            subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(stem.with_suffix(".png")),
+                 "-t", "1", "-r", "30", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p",
+                 str(stem.with_suffix(".mp4"))], check=True)
+            board["scenes"][i] = {"type": "clip", "file": f"{stem.name}.mp4", "narration": scene["narration"]}
+        browser.close()
+
+
+def main():
+    action, name = sys.argv[1:]
+    if action not in ("check", "rehearse", "render"):
+        sys.exit(__doc__)
+    text = (ROOT / "videos" / f"{name}.yaml").read_text(encoding="utf-8")
+    OUT.mkdir(parents=True, exist_ok=True)
+    demo, link, code = None, "http://127.0.0.1:1/", "000000000"
+    if action != "check" and "login: support" in text:
+        demo, link, code = start_demo()
+    try:
+        if demo and name == "claude":
+            terminal.repeat()
+        parts = urlsplit(link)
+        board = yaml.safe_load(text.replace("{{CODE}}", code))
+        board["project"] = ROOT.as_posix()
+        if "login: support" in text:
+            board["app"] = {"url": f"{parts.scheme}://{parts.netloc}"}
+            door = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SignIn)
+            threading.Thread(target=door.serve_forever, daemon=True).start()
+            sign_in = f"http://127.0.0.1:{door.server_port}/"
+            board["logins"] = {"support": {"url": sign_in, "steps": [{"do": "wait", "seconds": 0.2}]}}
+        cards(name, board)
+        file = OUT / f"{name}.storyboard.yaml"
+        file.write_text(yaml.safe_dump(board, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        return subprocess.run([vidpipe_python(), "-B", str(ROOT / "videos" / "voice.py"), action, str(file), "--json"], cwd=OUT, check=False).returncode
+    finally:
+        if demo:
+            (DEMO / "link").unlink(missing_ok=True)
+            demo.wait(timeout=60)
+
+
+if __name__ == "__main__":
+    os.environ.setdefault("PYTHONUTF8", "1")
+    sys.exit(main())

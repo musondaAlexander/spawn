@@ -1,0 +1,45 @@
+title: How Spawn works
+slug: how-spawn-works
+voice: ryan
+scenes:
+  - type: title
+    heading: From a phone call to a fix
+    subheading: How Spawn works
+    narration:
+      - Let's connect a computer with Spawn, and run a command on it.
+      - First, you send the other person a small setup file, and they open it.
+      - Spawn then shows them a nine digit code, which they read out to you.
+  - type: browser
+    login: support
+    url: /
+    narration:
+      - You type that code into your dashboard.
+      - Spawn finds the computer, and shows the code again so you can check it with them.
+      - Give the computer a name that you will recognise.
+      - Then connect it, and it comes online within seconds.
+    actions:
+      - {at: 0, do: type, selector: "#code", value: "{{CODE}}"}
+      - {at: 1, do: click, selector: "section.display button"}
+      - {at: 1, delay: 1.6, do: highlight, selector: "p.readout"}
+      - {at: 2, do: fill, selector: "#name", value: "RECEPTION PC"}
+      - {at: 3, do: click, selector: "button:has-text('Connect this computer')"}
+  - type: browser
+    login: support
+    url: /
+    narration:
+      - Now the new computer is on your list, so let's open it.
+      - Type a command, just as you would if you were sitting there.
+      - Run it, and the output comes straight back to your screen.
+      - Here we can see that the print and sound services are both running.
+    actions:
+      - {at: 0, delay: 0.8, do: click, selector: "a.row:has-text('RECEPTION')"}
+      - {at: 1, do: type, selector: "#command", value: "Get-Service Spooler, Audiosrv"}
+      - {at: 2, do: click, selector: "form.run button"}
+      - {at: 3, do: highlight, selector: "section.output >> nth=0"}
+  - type: title
+    heading: Nothing connects until you confirm it
+    subheading: The code only says which computer is theirs
+    narration:
+      - The code is not a password, and on its own it gives nobody access.
+      - The connection is encrypted from end to end, with no ports to open and no VPN.
+      - And every command is recorded, so you always know what was done.
