@@ -8,6 +8,9 @@
 //!   agent.
 //!
 //! `--no-linux` skips the Docker build of the Linux agent on Windows.
+//! `--with ENTRY=FILE` carries a program built elsewhere, such as
+//! `agent-linux-x86_64=spawn-agent`; the release workflow builds each
+//! system's programs on that system and gives every setup file all of them.
 
 use std::{
     env, fs,
@@ -185,7 +188,8 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// Runs the task.
 pub fn run(args: &[String]) -> ExitCode {
-    match build(args.iter().any(|arg| arg == "--no-linux")) {
+    let built = parse(args).and_then(|(skip_linux, with)| build(skip_linux, &with));
+    match built {
         Ok(file) => {
             println!("\ndist: ready: {}", file.display());
             ExitCode::SUCCESS
@@ -197,8 +201,43 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn build(skip_linux: bool) -> Result<PathBuf, String> {
+/// Entries `--with` may add.
+const CARRIED: [&str; 3] = ["agent-windows-x86_64", WINDOW_ENTRY, "agent-linux-x86_64"];
+
+/// Whether to skip the Docker build, and the `--with` programs.
+type Options = (bool, Vec<(&'static str, PathBuf)>);
+
+fn parse(args: &[String]) -> Result<Options, String> {
+    let mut skip_linux = false;
+    let mut with = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--no-linux" => skip_linux = true,
+            "--with" => {
+                let (name, file) = args
+                    .next()
+                    .and_then(|value| value.split_once('='))
+                    .ok_or("--with needs ENTRY=FILE")?;
+                let entry = CARRIED
+                    .into_iter()
+                    .find(|entry| *entry == name)
+                    .ok_or_else(|| format!("--with: {name} is not one of {CARRIED:?}"))?;
+                with.push((entry, PathBuf::from(file)));
+            }
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    Ok((skip_linux, with))
+}
+
+fn build(skip_linux: bool, with: &[(&'static str, PathBuf)]) -> Result<PathBuf, String> {
     let root = workspace_root();
+    // Read first: a wrong path should not cost a release build.
+    let with: Vec<(&str, Vec<u8>)> = with
+        .iter()
+        .map(|(name, file)| Ok((*name, read(file)?)))
+        .collect::<Result<_, String>>()?;
     let exe = env::consts::EXE_SUFFIX;
     println!("dist: building the agent and the control program (release)…");
     cargo(&["build", "--release", "--locked", "-p", "spawn-agent"])?;
@@ -238,7 +277,7 @@ fn build(skip_linux: bool) -> Result<PathBuf, String> {
                     .join(format!("spawn-tray{exe}")),
             )?,
         ));
-        if !skip_linux {
+        if !skip_linux && !with.iter().any(|(name, _)| *name == "agent-linux-x86_64") {
             entries.push(("agent-linux-x86_64", linux_agent(&root)?));
         }
         "Spawn Control Setup.exe"
@@ -246,6 +285,12 @@ fn build(skip_linux: bool) -> Result<PathBuf, String> {
         entries.push(("agent-linux-x86_64", host_agent));
         "spawn-control-setup-linux-x86_64"
     };
+    for (name, data) in with {
+        if entries.iter().any(|(own, _)| *own == name) {
+            return Err(format!("--with {name}: this build makes its own"));
+        }
+        entries.push((name, data));
+    }
     let unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
@@ -289,6 +334,24 @@ mod tests {
         assert_eq!(bundle.exe, b"program");
         assert_eq!(bundle.get("agent-windows-x86_64"), Some(&b"agent"[..]));
         assert_eq!(bundle.get("x"), Some(&b""[..]));
+    }
+
+    #[test]
+    fn options_are_checked_before_anything_is_built() {
+        let args = |list: &[&str]| list.iter().map(|&arg| arg.to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            parse(&args(&["--no-linux", "--with", "agent-linux-x86_64=a=b"])),
+            Ok((true, vec![("agent-linux-x86_64", PathBuf::from("a=b"))]))
+        );
+        assert_eq!(parse(&[]), Ok((false, Vec::new())));
+        for wrong in [
+            &["--with"][..],
+            &["--with", "agent"],
+            &["--with", "x=y"],
+            &["--nope"],
+        ] {
+            assert!(parse(&args(wrong)).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]
