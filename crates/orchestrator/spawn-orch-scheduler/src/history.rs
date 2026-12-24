@@ -267,9 +267,11 @@ impl Scheduler {
             Some(selector) => Some(self.inner.registry.resolve(selector).await?.node_id),
             None => None,
         };
-        let cursor: Option<(i64, String)> = match &query.before {
+        // `created_at` has whole seconds; `rowid` keeps jobs started within
+        // the same second in the order they were added.
+        let cursor: Option<(i64, i64)> = match &query.before {
             Some(before) => Some(
-                sqlx::query_as("SELECT created_at, job_id FROM jobs WHERE job_id = ?")
+                sqlx::query_as("SELECT created_at, rowid FROM jobs WHERE job_id = ?")
                     .bind(before)
                     .fetch_optional(self.inner.db.reader())
                     .await?
@@ -287,13 +289,13 @@ impl Scheduler {
                     WHERE r.job_id = j.job_id AND r.node_id = ?1)) \
                AND (?2 IS NULL OR EXISTS (SELECT 1 FROM job_results r \
                     WHERE r.job_id = j.job_id AND r.status = ?2)) \
-               AND (?3 IS NULL OR j.created_at < ?3 OR (j.created_at = ?3 AND j.job_id < ?4)) \
-             ORDER BY j.created_at DESC, j.job_id DESC LIMIT ?5"
+               AND (?3 IS NULL OR j.created_at < ?3 OR (j.created_at = ?3 AND j.rowid < ?4)) \
+             ORDER BY j.created_at DESC, j.rowid DESC LIMIT ?5"
         ))
         .bind(&node_id)
         .bind(query.status.map(JobStatus::as_str))
-        .bind(cursor.as_ref().map(|(at, _)| *at))
-        .bind(cursor.as_ref().map(|(_, id)| id.as_str()))
+        .bind(cursor.map(|(at, _)| at))
+        .bind(cursor.map(|(_, row)| row))
         .bind(i64::from(limit))
         .fetch_all(self.inner.db.reader())
         .await?;
