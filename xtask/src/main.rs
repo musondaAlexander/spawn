@@ -2,11 +2,13 @@
 //!
 //! - `size-check`: GUARD G2, the agent footprint (SPAWN.md §1, §12).
 //! - `dist`: builds and assembles the control setup file (see `dist.rs`).
+//! - `site`: puts the website together (see `site.rs`).
 //!
 //! G2 is RELEASE-BLOCKING and OWNED BY THE USER (AGENT.md §3.1). Do not change
 //! [`AGENT_MAX_BYTES`] or how the binary is built without explicit sign-off.
 
 mod dist;
+mod site;
 
 use std::{
     env,
@@ -23,8 +25,11 @@ fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
         Some("size-check") => size_check(),
         Some("dist") => dist::run(&env::args().skip(2).collect::<Vec<_>>()),
+        Some("site") => site::run(),
         _ => {
-            eprintln!("usage: cargo xtask size-check | dist [--no-linux]");
+            eprintln!(
+                "usage: cargo xtask size-check | dist [--no-linux] [--with ENTRY=FILE] | site"
+            );
             ExitCode::from(2)
         }
     }

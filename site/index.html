@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spawn: remote support by code, for you and Claude Code</title>
+<meta name="description" content="Free, open-source remote support for Windows and Linux. Someone reads you a code, and you or Claude Code can run commands on their computer, on any network.">
+<link rel="canonical" href="https://musondaalexander.github.io/spawn/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="They read you a code. You fix their computer.">
+<meta property="og:description" content="Free, open-source remote support for Windows and Linux, for you and Claude Code.">
+<meta property="og:url" content="https://musondaalexander.github.io/spawn/">
+<meta property="og:image" content="https://musondaalexander.github.io/spawn/img/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#c4d6ad">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/barlow-semi-condensed-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<div class="hero">
+  <header class="wrap top">
+    <a class="brand" href="./"><img src="icon.svg" alt="" width="32" height="32">Spawn</a>
+    <nav aria-label="Main">
+      <a href="guide/">Guide</a>
+      <a href="#download">Download</a>
+      <a href="https://github.com/musondaAlexander/spawn">GitHub</a>
+    </nav>
+  </header>
+  <div class="wrap">
+    <h1><span>They read you a code.</span> <span>You fix their computer.</span></h1>
+    <div class="pitch">
+      <p>Spawn connects you to Windows and Linux computers on any network. You, or Claude Code, run commands on them and read back everything they print. Free and open source.</p>
+      <div class="buttons">
+        <a class="button" data-system="windows" href="https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Control-Setup-windows-x86_64.exe">Download for Windows</a>
+        <a class="button plain" data-system="linux" href="https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-control-setup-linux-x86_64">Download for Linux</a>
+      </div>
+    </div>
+    <figure class="display" id="display">
+      <div class="blocks" role="img" aria-label="An example code: 813 542 116"><span>813</span><span>542</span><span>116</span></div>
+      <figcaption>Grace’s laptop is connected</figcaption>
+    </figure>
+  </div>
+</div>
+
+<main id="content">
+<section class="wrap" aria-labelledby="how">
+  <div class="head">
+    <h2 id="how">From a phone call to a fix</h2>
+    <p>The person you are helping needs no account and no technical knowledge. You need no open ports and no VPN.</p>
+  </div>
+  <div class="flow">
+    <ol>
+      <li><h3>Send them the setup file</h3><p>Spawn makes it for you. They open it and choose Yes.</p></li>
+      <li><h3>They read you the code</h3><p>Nine digits, on their screen. You type them into your dashboard and check that it is their computer.</p></li>
+      <li><h3>Get to work</h3><p>Run commands and watch the output as it arrives. The computer stays on your list for next time.</p></li>
+    </ol>
+    <div class="shot"><img src="img/computers.webp" width="1600" height="1112" alt="The Spawn dashboard: a field for the code, one computer waiting to be connected, and a list of connected computers."></div>
+  </div>
+</section>
+
+<section class="wrap" aria-labelledby="claude">
+  <div class="talk">
+    <div class="words">
+      <h2 id="claude">Ask Claude to look into it</h2>
+      <p>Setup prepares Claude Code on your computer. Open it in any folder, say what is wrong and which computer it is, and Claude investigates over Spawn.</p>
+      <ul>
+        <li>Claude has its own key. It can run commands, but it can never approve, remove or add a computer.</li>
+        <li>Everything it runs is recorded under its own name, so you can always tell its work from yours.</li>
+        <li>It is told to ask you before changing anything.</li>
+        <li>Nothing from Claude is installed on the other computers.</li>
+      </ul>
+      <p>Spawn works just as well without Claude, from the dashboard or a terminal. <a href="guide/claude-code.html">How Claude Code uses Spawn</a></p>
+    </div>
+    <figure class="session">
+      <p class="ask">Grace says nothing prints. Can you check her laptop?</p>
+      <pre>spawn exec "GRACE'S LAPTOP" "Get-Service Spooler"</pre>
+      <pre>Status   Name      DisplayName
+------   ----      -----------
+Stopped  Spooler   Print Spooler</pre>
+      <p>The print service on Grace’s laptop is stopped, so nothing can print. Shall I start it?</p>
+      <figcaption>An example conversation</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="wrap" aria-labelledby="why">
+  <div class="head">
+    <h2 id="why">When to pick Spawn</h2>
+    <p>SSH and remote desktop tools are good at what they do. Spawn is for the work between them.</p>
+  </div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Comparison table">
+  <table class="compare">
+    <thead><tr><td></td><th scope="col" class="ours">Spawn</th><th scope="col">SSH</th><th scope="col">Remote desktop</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Reaching a computer behind a home router</th><td class="ours">Works as it is</td><td>Needs an open port or a VPN</td><td>Usually works as it is</td></tr>
+      <tr><th scope="row">Setting up the other side</th><td class="ours">Open a file, read out a code</td><td>Install a server, manage keys and accounts</td><td>Open an app, read out a code</td></tr>
+      <tr><th scope="row">What you work with</th><td class="ours">Commands and their full output</td><td>A terminal</td><td>Their screen, mouse and keyboard</td></tr>
+      <tr><th scope="row">Letting an AI agent help</th><td class="ours">Built in, with its own limited key</td><td>Possible, with your own access</td><td>Has to read the screen</td></tr>
+      <tr><th scope="row">A record of what was done</th><td class="ours">Every command, who ran it, and its output for 30 days</td><td>Up to you</td><td>Depends on the product</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="after"><strong>Spawn does not show the other computer’s screen.</strong> If you need to click through someone’s apps, use a remote desktop tool.</p>
+</section>
+
+<section class="wrap" aria-labelledby="trust">
+  <div class="head">
+    <h2 id="trust">Who can do what</h2>
+    <p>Spawn runs commands with full rights on the computers you connect. It should be clear who holds that power.</p>
+  </div>
+  <dl class="trust">
+    <div><dt>It runs on your computer</dt><dd>There is no Spawn account and no Spawn cloud. The keys, the list of computers and the history stay on your control machine.</dd></div>
+    <div><dt>The connection is encrypted end to end</dt><dd>When two computers cannot reach each other directly, a relay passes the traffic on. It cannot read it, and you can run your own.</dd></div>
+    <div><dt>The code is not a password</dt><dd>It only says which computer is theirs. A computer joins when you confirm it, and a computer that belongs to another control machine asks the person there first.</dd></div>
+    <div><dt>The person can end it</dt><dd>On Windows, the Spawn window shows who has access and ends it with one button.</dd></div>
+  </dl>
+  <div class="caution">
+    <h3>This is an early release</h3>
+    <p>Rules that limit which commands are allowed are not built yet. Today, anyone with an admin or technician key can run any command, as SYSTEM or root, on every computer you connect. Every run is recorded, but not prevented. Use Spawn with computers you own or are trusted with, and keep it away from critical systems for now.</p>
+  </div>
+</section>
+
+<section class="band" id="download" aria-labelledby="get">
+  <div class="wrap">
+    <div class="head">
+      <h2 id="get">Download Spawn</h2>
+      <p>Install it on your own computer. It makes the setup files for everyone else’s, Windows and Linux both. <span data-version></span></p>
+    </div>
+    <div class="systems">
+      <div>
+        <h3>Windows</h3>
+        <a class="button" href="https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Control-Setup-windows-x86_64.exe">Download for Windows</a>
+        <ol>
+          <li>Open the file and choose Yes when Windows asks.</li>
+          <li>If Windows says it protected your PC, choose More info, then Run anyway. Spawn is not signed with a publisher certificate yet.</li>
+          <li>The dashboard opens by itself. After that, find Spawn Dashboard in the Start menu.</li>
+        </ol>
+        <p>For 64-bit Windows. Tested on Windows 11.</p>
+      </div>
+      <div>
+        <h3>Linux</h3>
+        <a class="button" href="https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-control-setup-linux-x86_64">Download for Linux</a>
+        <pre>chmod +x spawn-control-setup-linux-x86_64
+sudo ./spawn-control-setup-linux-x86_64
+spawn dashboard</pre>
+        <p>For 64-bit x86 systems with systemd: Ubuntu 22.04, Debian 12 or newer, and others of that age.</p>
+      </div>
+    </div>
+    <div class="fine">
+      <p>Each release lists the files’ SHA-256 checksums, and GitHub attests that they were built from the public source. <a href="guide/install.html#check-your-download">Check your download</a></p>
+      <p><a href="https://github.com/musondaAlexander/spawn/releases">All versions and release notes</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="wrap" aria-labelledby="open">
+  <div class="head">
+    <h2 id="open">Help build it</h2>
+    <p>Spawn is written in Rust and licensed under Apache 2.0: use it, change it and share it, at work too. Next on the plan are running one command on many computers at once, and rules for what may run where.</p>
+  </div>
+  <div class="buttons">
+    <a class="button" href="https://github.com/musondaAlexander/spawn">See the source</a>
+    <a class="button plain" href="https://github.com/musondaAlexander/spawn/blob/main/CONTRIBUTING.md">How to contribute</a>
+    <a class="button plain" href="https://github.com/musondaAlexander/spawn/issues">Report a problem</a>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p>Spawn is made by Alexander Musonda and contributors. Apache License 2.0.</p>
+    <nav aria-label="Footer">
+      <a href="guide/">Guide</a>
+      <a href="downloads.html">Download numbers</a>
+      <a href="https://github.com/musondaAlexander/spawn/blob/main/SECURITY.md">Security</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

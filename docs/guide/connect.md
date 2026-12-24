@@ -1,0 +1,38 @@
+# Connect a computer
+
+1. **Get the setup file.** In the dashboard, choose *Add a computer* and download the file for Windows or Linux. The files that setup left on your Desktop work too. One file works for 30 days, on up to 100 computers.
+2. **Send it to the person you are helping.** On Windows they open it, choose *Set up*, then *Yes*. If Windows does not recognise the app, they choose *More info*, then *Run anyway*. On Linux they run:
+
+   ```sh
+   chmod +x spawn-node-setup-linux-x86_64
+   sudo ./spawn-node-setup-linux-x86_64
+   ```
+
+3. **Ask for the code.** Spawn shows them nine digits, such as `813 542 116`. They can see it again from *Spawn* in the Start menu, or with `spawn-agent code` on Linux.
+4. **Type it in on the Computers page.** Check that the computer it finds is theirs, give it a name, and choose *Connect this computer*. It comes online within seconds.
+
+The computer's page shows how it is doing, runs commands on it and keeps their output. *Remove this computer* cuts it off at once and for good. To add it again, its user installs from a new setup file.
+
+## What the code can and cannot do
+
+The code is not a password. It tells you which computer is theirs, and on its own it gives no access.
+
+The setup file does carry a key: anyone who has it can *ask* to join your control machine. Nothing joins until you connect it.
+
+## A computer someone else set up
+
+If a computer already has Spawn from another control machine, type its code all the same. Spawn finds it over the internet and asks the person there. Their Spawn window shows your name, your computer and a number that your screen shows too. Once they choose *Accept*, the computer is on your list, and next time you need not ask.
+
+Accepting needs an administrator of that computer. On Linux, they run `sudo spawn-agent accept`.
+
+The person sees in their window who has access and can end it at any time. *Get a new code* ends everyone's access.
+
+## From a terminal
+
+```powershell
+spawn node pending
+spawn node approve n_1a2b3c4d --name "FRONT DESK LAPTOP" --device-type laptop --purpose support --reason "new laptop"
+spawn node deny n_5e6f7a8b --reason "not ours"
+```
+
+Here you compare fingerprints instead of the code: the one that `spawn node pending` shows must match the one on the computer.

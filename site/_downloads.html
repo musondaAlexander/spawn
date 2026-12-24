@@ -1,0 +1,20 @@
+<h1>Download numbers</h1>
+<p class="count" id="total" aria-live="polite">…</p>
+<p id="state">Asking GitHub</p>
+<div id="detail" hidden>
+<table>
+<tbody>
+<tr><th scope="row">In the last 7 days</th><td class="num" id="week">…</td></tr>
+<tr><th scope="row">In the last 30 days</th><td class="num" id="month">…</td></tr>
+</tbody>
+</table>
+<h2>By version</h2>
+<table>
+<thead><tr><th scope="col">Version</th><th scope="col" class="num">Windows</th><th scope="col" class="num">Linux</th><th scope="col" class="num">Together</th></tr></thead>
+<tbody id="versions"></tbody>
+</table>
+</div>
+<h2>What is counted</h2>
+<p>GitHub counts each time a setup file is downloaded from a release, including repeats and automated downloads. It does not say who downloaded it. Spawn itself has no usage reporting.</p>
+<p>The setup files that your own Spawn makes for other computers are not downloads from here, so they are not counted.</p>
+<noscript><p>These numbers need JavaScript. The same counts are on GitHub’s releases page.</p></noscript>
