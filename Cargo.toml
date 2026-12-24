@@ -29,7 +29,7 @@ members = [
 edition = "2024"
 version = "0.1.0"
 rust-version = "1.97"
-license = "LicenseRef-Proprietary"
+license = "Apache-2.0"
 repository = "https://github.com/musondaAlexander/spawn"
 publish = false
 

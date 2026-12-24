@@ -670,7 +670,7 @@ members = [
 [workspace.package]
 edition = "2021"
 version = "0.1.0"
-license = "Proprietary"
+license = "Apache-2.0"
 
 [workspace.dependencies]
 tokio        = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs", "io-util", "time", "signal", "sync"] }

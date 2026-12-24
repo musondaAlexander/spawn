@@ -41,7 +41,7 @@ exceptions = [
 ]
 
 [licenses.private]
-# Our own crates are publish = false and LicenseRef-Proprietary.
+# Our own crates are publish = false (Apache-2.0).
 ignore = true
 
 [bans]
