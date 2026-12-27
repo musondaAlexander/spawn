@@ -4,7 +4,8 @@
 
 Needs the `vidpipe` program. Each run starts the demo dashboard (see
 docs/development.md), because its sign-in link works once and a recording
-changes its computers. Title cards are drawn here, in the website's colours
+changes its computers. The video about the three editions has a demo of its own,
+with a server and a controller. Title cards are drawn here, in the website's colours
 and type (needs Playwright). Everything it makes goes to target/videos/.
 """
 
@@ -33,11 +34,12 @@ def vidpipe_python():
 
 class SignIn(http.server.BaseHTTPRequestHandler):
     """Sends the recorder to the demo's newest sign-in link: each works for a
-    minute, and the voice takes longer than that to make."""
+    minute, and the voice takes longer than that to make. /server-link leads to
+    the server's dashboard, in the demo of the three editions."""
 
     def do_GET(self):
         self.send_response(302)
-        self.send_header("Location", (DEMO / "link").read_text())
+        self.send_header("Location", (DEMO / ("server-link" if self.path == "/server-link" else "link")).read_text())
         self.end_headers()
 
     def log_message(self, *args):
@@ -46,13 +48,14 @@ class SignIn(http.server.BaseHTTPRequestHandler):
 
 TITLE_FONT = "barlow-semi-condensed-600.woff2"
 START = ["cargo", "test", "-p", "spawn-orchestrator", "--test", "dashboard", "demo", "--", "--ignored"]
+EDITIONS = "three-editions"
 
 
-def start_demo():
+def start_demo(name):
     link = DEMO / "link"
     if link.exists():  # running already (for the Claude video): use it, leave it running
         return None, link.read_text(), (DEMO / "code").read_text()
-    demo = subprocess.Popen(START, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    demo = subprocess.Popen(["server_edition" if name == EDITIONS and part == "dashboard" else part for part in START], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     while not link.exists() or not link.read_text():
         if demo.poll() is not None:
             sys.exit("the demo did not start; run it by hand to see why")
@@ -70,6 +73,46 @@ p {{ margin: 32px 0 0; font: 600 46px/1.3 Title, sans-serif; }}
 </style><body><img src="{icon}"><h1>{heading}</h1><p>{sub}</p>"""
 
 
+# Cards that move in and then stand still, some with a picture of the Spawn
+# window (videos/windows.ps1) beside the words. `t` runs from 0 to 1.
+MOVING = """<!doctype html><meta charset="utf-8"><style>
+@font-face {{ font-family: Title; src: url("{fonts}/{font}"); font-weight: 600; }}
+body {{ margin: 0; width: 1920px; height: 1080px; box-sizing: border-box; padding: 0 130px 80px; overflow: hidden;
+  display: flex; align-items: center; justify-content: space-between; gap: 90px; background: #c4d6ad; color: #1c2a20; }}
+.words {{ flex: 1; opacity: var(--t); transform: translateY(calc((1 - var(--t)) * 36px)); }}
+.words img {{ width: 104px; margin-bottom: 40px; display: block; }}
+h1 {{ margin: 0; font: 600 112px/1.06 Title, sans-serif; text-wrap: balance; }}
+p {{ margin: 30px 0 0; font: 600 46px/1.3 Title, sans-serif; }}
+.window {{ height: 860px; border-radius: 18px; box-shadow: 0 30px 70px #1c2a2066; margin-top: 40px;
+  transform: translateX(calc((1 - var(--t)) * 900px)); }}
+</style><body><div class="words"><img src="{icon}"><h1>{heading}</h1><p>{sub}</p></div>{window}"""
+FRAMES = 18
+
+
+def moving_card(page, scene, stem, site):
+    picture = ""
+    if "window" in scene:
+        file = OUT / f"window-{scene['window']}.png"
+        if not file.exists():
+            sys.exit("run videos/windows.ps1 first: it photographs the Spawn window")
+        picture = f'<img class="window" src="{file.as_uri()}">'
+    stem.with_suffix(".html").write_text(
+        MOVING.format(fonts=(site / "fonts").as_uri(), font=TITLE_FONT, icon=(site / "icon.svg").as_uri(), window=picture,
+                      heading=html.escape(scene["heading"]).replace("\n", "<br>"), sub=html.escape(scene.get("subheading", ""))),
+        encoding="utf-8")
+    page.goto(stem.with_suffix(".html").as_uri())
+    page.evaluate("document.fonts.ready.then(() => null)")
+    for frame in range(FRAMES + 1):
+        page.evaluate("t => document.body.style.setProperty('--t', t)", 1 - (1 - frame / FRAMES) ** 3)
+        page.screenshot(path=f"{stem}-{frame:02}.png")
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-framerate", "30", "-i", f"{stem}-%02d.png",
+         "-vf", "tpad=stop_mode=clone:stop_duration=0.4", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p",
+         str(stem.with_suffix(".mp4"))], check=True)
+    for frame in range(FRAMES + 1):
+        Path(f"{stem}-{frame:02}.png").unlink()
+
+
 def cards(name, board):
     """Replaces each title scene with a still of Spawn's own title card."""
     from playwright.sync_api import sync_playwright
@@ -82,6 +125,10 @@ def cards(name, board):
             if scene["type"] != "title":
                 continue
             stem = OUT / f"{name}-card-{i}"
+            if name == EDITIONS:
+                moving_card(page, scene, stem, site)
+                board["scenes"][i] = {"type": "clip", "file": f"{stem.name}.mp4", "narration": scene["narration"]}
+                continue
             stem.with_suffix(".html").write_text(
                 CARD.format(fonts=(site / "fonts").as_uri(), font=TITLE_FONT, icon=(site / "icon.svg").as_uri(),
                             heading=html.escape(scene["heading"]), sub=html.escape(scene.get("subheading", ""))),
@@ -105,12 +152,18 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     demo, link, code = None, "http://127.0.0.1:1/", "000000000"
     if action != "check" and "login: support" in text:
-        demo, link, code = start_demo()
+        demo, link, code = start_demo(name)
     try:
         if demo and name == "claude":
             terminal.repeat()
         parts = urlsplit(link)
-        board = yaml.safe_load(text.replace("{{CODE}}", code))
+        text = text.replace("{{CODE}}", code)
+        server = "http://127.0.0.1:1"
+        if name == EDITIONS and action != "check":
+            text = text.replace("{{NUMBER}}", (DEMO / "number").read_text())
+            to = urlsplit((DEMO / "server-link").read_text())
+            server = f"{to.scheme}://{to.netloc}"
+        board = yaml.safe_load(text.replace("{{SERVER}}", server))
         board["project"] = ROOT.as_posix()
         if "login: support" in text:
             board["app"] = {"url": f"{parts.scheme}://{parts.netloc}"}
@@ -118,6 +171,8 @@ def main():
             threading.Thread(target=door.serve_forever, daemon=True).start()
             sign_in = f"http://127.0.0.1:{door.server_port}/"
             board["logins"] = {"support": {"url": sign_in, "steps": [{"do": "wait", "seconds": 0.2}]}}
+            if "login: server" in text:
+                board["logins"]["server"] = {"url": sign_in + "server-link", "steps": [{"do": "wait", "seconds": 0.2}]}
         cards(name, board)
         file = OUT / f"{name}.storyboard.yaml"
         file.write_text(yaml.safe_dump(board, sort_keys=False, allow_unicode=True), encoding="utf-8")

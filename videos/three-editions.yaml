@@ -1,0 +1,84 @@
+title: Spawn, three editions
+slug: spawn-three-editions
+voice: ryan
+scenes:
+  - type: title
+    heading: "They read you\nnine digits.\nYou fix their PC."
+    subheading: New in Spawn 0.2, client, controller and server
+    window: asked
+    narration:
+      - Fixing someone's computer from far away should be this simple.
+      - They read you nine digits, they accept, and you are in.
+  - type: title
+    heading: "1. The client"
+    subheading: For the computer that needs help
+    window: alone
+    narration:
+      - Spawn now comes as three downloads, and the first one is the client.
+      - It goes on the computer that needs help, and it shows a code.
+  - type: title
+    heading: "Nobody gets in\nuntil they accept"
+    subheading: And they can end it at any time
+    window: asked
+    narration:
+      - When you ask to connect, they see who is asking, and they decide.
+  - type: title
+    heading: "2. The controller"
+    subheading: For the computer you help from
+    narration:
+      - The second one is the controller, for the person who helps.
+  - type: browser
+    login: support
+    url: /
+    narration:
+      - You type in the code that they read to you.
+      - Spawn finds their computer, wherever it is, and asks them.
+      - They press accept, and you are connected.
+      - Now you can run a command, and read everything it prints.
+      - Here, the print and sound services are both running.
+    actions:
+      - {at: 0, do: type, selector: "#code", value: "{{CODE}}"}
+      - {at: 1, do: click, selector: "section.display button"}
+      - {at: 3, do: fill, selector: "#command", value: "Get-Service Spooler, Audiosrv"}
+      - {at: 3, delay: 1.7, do: click, selector: "form.run button"}
+      - {at: 4, do: highlight, selector: "section.output >> nth=0"}
+  - type: title
+    heading: "3. The server"
+    subheading: For a team that shares computers
+    narration:
+      - And if you help people as a team, there is now a server.
+  - type: browser
+    login: support
+    url: /server
+    narration:
+      - The server has a number of its own, with twenty digits.
+      - Type it into your controller, and ask to join.
+    actions:
+      - {at: 0, do: fill, selector: "#number", value: "{{NUMBER}}"}
+      - {at: 1, do: click, selector: "section.display button"}
+  - type: browser
+    login: server
+    url: "{{SERVER}}/controllers"
+    narration:
+      - On the server, someone you trust compares the code and approves you.
+      - Nobody joins without that, and access can be taken away at once.
+    actions:
+      - {at: 0, do: highlight, selector: "section[aria-labelledby=waiting-title]"}
+      - {at: 1, do: click, selector: "button:has-text('Approve')"}
+  - type: browser
+    login: support
+    url: /server
+    narration:
+      - Now open the server from your own computer.
+      - Your whole team works from one list of computers, with one shared history.
+    actions:
+      - {at: 0, delay: 0.8, do: click, selector: "button:has-text('Open the server')"}
+      - {at: 1, do: highlight, selector: "section[aria-labelledby=computers-title]"}
+  - type: title
+    heading: "Free and\nopen source"
+    subheading: musondaalexander.github.io/spawn
+    window: helped
+    narration:
+      - Spawn is free and open source, for Windows and Linux.
+      - It is still an early release, so use it only on computers you own or are trusted with.
+      - Try it, and tell me what you think.

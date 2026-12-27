@@ -33,7 +33,7 @@ fn state(name: &str) -> spawn_proto::ipc::DeskState {
         request_id: RequestId("a_1".into()),
         who: "alex".into(),
         machine: "ALEX-PC".into(),
-        number: "813 542 116".into(),
+        number: "204 118 733".into(),
         seconds_left: 118,
     };
     match name {
@@ -46,6 +46,7 @@ fn state(name: &str) -> spawn_proto::ipc::DeskState {
                 control(3, "jordan", "FRONT-DESK", LinkState::Off, 0),
             ];
         }
+        "helped" => state.controls = vec![control(2, "alex", "ALEX-PC", LinkState::Connected, 1)],
         "removed" => state.controls = vec![control(1, "", "", LinkState::Removed, 0)],
         "asked" | "unseen" => state.ask = Some(ask),
         "asked-user" => {

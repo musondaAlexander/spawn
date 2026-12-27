@@ -83,6 +83,12 @@ fn admin(data: &Path, args: &[&str]) -> (bool, serde_json::Value) {
 
 impl Machine {
     fn start(codes: &CodeDirectory, server_mode: &str) -> Self {
+        Self::named(codes, server_mode, None, "alex")
+    }
+
+    /// The same with a computer name of its own (Windows), and the name of
+    /// the person who runs it.
+    fn named(codes: &CodeDirectory, server_mode: &str, name: Option<&str>, user: &str) -> Self {
         let data = tempfile::tempdir().unwrap();
         let (api, dashboard) = (free_port(), free_port());
         let nodes = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -98,14 +104,18 @@ impl Machine {
             ),
         )
         .unwrap();
-        let service = Command::new(env!("CARGO_BIN_EXE_spawn"))
+        let mut service = Command::new(env!("CARGO_BIN_EXE_spawn"));
+        if let Some(name) = name {
+            service.env("COMPUTERNAME", name);
+        }
+        let service = service
             .args(["serve", "--data-dir"])
             .arg(data.path())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let mut args = vec!["create-token", "--user", "alex", "--role", "admin"];
+        let mut args = vec!["create-token", "--user", user, "--role", "admin"];
         for scope in [
             "node:read",
             "node:enroll",
@@ -134,10 +144,15 @@ impl Machine {
 
     /// A browser signed in to this machine's own dashboard.
     fn browser(&self) -> Browser {
+        Browser::sign_in(&self.link())
+    }
+
+    /// A link that signs a browser in once, within a minute.
+    fn link(&self) -> String {
         let fingerprint = wait_for("the control key", || {
             std::fs::read_to_string(self.data.path().join("orchestrator.fingerprint")).ok()
         });
-        let link = wait_for("a login link", || {
+        wait_for("a login link", || {
             let output = Command::new(env!("CARGO_BIN_EXE_spawn"))
                 .args(["--json", "dashboard", "--no-open"])
                 .env("SPAWN_URL", format!("https://127.0.0.1:{}", self.api))
@@ -147,8 +162,7 @@ impl Machine {
                 .unwrap();
             let link: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
             Some(link["url"].as_str()?.to_owned())
-        });
-        Browser::sign_in(&link)
+        })
     }
 }
 
@@ -257,7 +271,9 @@ fn client(dir: &Path, codes: &CodeDirectory) -> (Address, String, watch::Receive
     config.relays = Relays::Disabled;
     config.codes = codes.clone();
     config.backoff_max = Duration::from_millis(500);
-    let name = format!("spawn-test-server-{}", std::process::id());
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("spawn-test-server-{}-{next}", std::process::id());
     let window = if cfg!(windows) {
         Address::custom(&name)
     } else {
@@ -418,6 +434,126 @@ async fn a_controller_and_a_computer_work_through_a_server_until_removed() {
             server.admin(&["controllers"]).1["controllers"][0]["status"],
             "removed"
         );
+    })
+    .await
+    .unwrap();
+}
+
+// ------------------------------------------- all three editions, to record
+
+/// The computers of the demo's server, and what was run on each.
+const TEAM: [&str; 4] = ["FRONT DESK", "GRACE'S LAPTOP", "STUDIO PC", "WAREHOUSE"];
+const RAN: [&str; 2] = if cfg!(windows) {
+    [
+        "Get-Date -Format 'dddd HH:mm'",
+        "Get-Service Spooler, Dnscache | Format-Table Status, Name, DisplayName",
+    ]
+} else {
+    ["date '+%A %H:%M'", "ls -l /etc/hosts"]
+};
+
+/// The person at the client: accepts every request, after reading it.
+async fn accept_everyone(window: Address) {
+    use spawn_core::ipc;
+    use spawn_proto::{
+        ipc::{AgentToWindow, ClientKind, IPC_VER, WindowToAgent},
+        read_frame, write_frame,
+    };
+    let mut stream = loop {
+        if let Ok(stream) = ipc::connect(&window).await {
+            break stream;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let hello = WindowToAgent::Hello {
+        ipc_ver: IPC_VER,
+        kind: ClientKind::Window,
+    };
+    write_frame(&mut stream, &hello).await.unwrap();
+    while let Ok(Some(message)) = read_frame::<_, AgentToWindow>(&mut stream).await {
+        if let AgentToWindow::State(state) = message
+            && let Some(ask) = state.ask
+        {
+            tokio::time::sleep(Duration::from_millis(3500)).await;
+            let request_id = ask.request_id;
+            let answer = WindowToAgent::Answer {
+                request_id,
+                accept: true,
+            };
+            write_frame(&mut stream, &answer).await.unwrap();
+        }
+    }
+}
+
+/// A server with a team's made-up computers, a controller that has not
+/// joined it yet, and a client whose person accepts whoever asks: for
+/// videos. Real programs, all on this computer; nothing touches an installed
+/// Spawn. It writes sign-in links for the controller (`link`) and the server
+/// (`server-link`), the client's `code` and the server's `number` to
+/// `target/demo`, and runs until `link` is deleted (or for an hour):
+///
+/// ```text
+/// cargo test -p spawn-orchestrator --test server_edition demo -- --ignored
+/// ```
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs until target/demo/link is deleted"]
+async fn demo() {
+    let codes = codes::code_directory().await;
+    let homes: Vec<_> = (0..=TEAM.len())
+        .map(|_| tempfile::tempdir().unwrap())
+        .collect();
+    let mut clients: Vec<_> = homes.iter().map(|dir| client(dir.path(), &codes)).collect();
+    let (window, code, _status) = clients.pop().unwrap();
+    tokio::spawn(accept_everyone(window));
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let server = Machine::named(&codes, "on", Some("OFFICE-SERVER"), "jordan");
+        let controller = Machine::named(&codes, "off", Some("ALEX-PC"), "alex");
+        let number = server.admin(&["server-number"]).1["server_number"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let boss = server.browser();
+        for (name, (window, code, _)) in TEAM.iter().zip(&clients) {
+            wait_for("the computer to join", || {
+                runtime.block_on(console::join_at(window, &number)).ok()
+            });
+            let page = boss.sees("/", code).body;
+            let node = id_after(&page, "href=\"/connect/").to_owned();
+            let connect = format!("/connect/{node}");
+            let name = name.replace(' ', "+").replace('\'', "%27");
+            let details = format!("name={name}&owner=&device_type=laptop&purpose=support");
+            assert_eq!(boss.submit(&connect, &connect, &details).status, 303);
+            let computer = format!("/computers/{node}");
+            boss.sees(&computer, "Processor");
+            for command in RAN {
+                let command: String = command.bytes().map(|b| format!("%{b:02X}")).collect();
+                let fields = format!("command={command}&shell=&limit=60");
+                let ran = boss.submit(&computer, &format!("{computer}/run"), &fields);
+                boss.sees(ran.header("location").unwrap(), "Finished");
+            }
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("code"), code).unwrap();
+        std::fs::write(dir.join("number"), number).unwrap();
+        std::fs::write(dir.join("server-link"), server.link()).unwrap();
+        let link = dir.join("link");
+        std::fs::write(&link, controller.link()).unwrap();
+        let end = Instant::now() + Duration::from_secs(3600);
+        let mut written = Instant::now();
+        while link.exists() && Instant::now() < end {
+            // A link works for a minute: keep ones that still do.
+            if written.elapsed() > Duration::from_secs(20) {
+                std::fs::write(dir.join("server-link"), server.link()).unwrap();
+                let fresh = controller.link();
+                if link.exists() {
+                    std::fs::write(&link, fresh).unwrap();
+                }
+                written = Instant::now();
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
     })
     .await
     .unwrap();
