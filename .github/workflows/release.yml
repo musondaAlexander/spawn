@@ -119,6 +119,11 @@ jobs:
               }
             done
           done
+      # Installed programs take an update only with this signature.
+      - name: Sign for installed programs
+        env:
+          SPAWN_RELEASE_KEY: ${{ secrets.SPAWN_RELEASE_KEY }}
+        run: rustup toolchain install && cargo xtask sign-release files
       - name: Checksums and release notes
         run: |
           (cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
