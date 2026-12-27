@@ -32,7 +32,7 @@ scenes:
       - Run it, and the output comes straight back to your screen.
       - Here we can see that the print and sound services are both running.
     actions:
-      - {at: 0, delay: 0.8, do: click, selector: "a.row:has-text('RECEPTION')"}
+      - {at: 0, delay: 0.8, do: click, selector: "a.tile:has-text('RECEPTION')"}
       - {at: 1, do: type, selector: "#command", value: "Get-Service Spooler, Audiosrv"}
       - {at: 2, do: click, selector: "form.run button"}
       - {at: 3, do: highlight, selector: "section.output >> nth=0"}

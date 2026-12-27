@@ -19,7 +19,7 @@ scenes:
     actions:
       - {at: 1, do: highlight, selector: "section[aria-labelledby=computers-title]"}
       - {at: 2, do: highlight, selector: "section.display"}
-      - {at: 3, do: click, selector: "a.row:has-text('GRACE')"}
+      - {at: 3, do: click, selector: "a.tile:has-text('GRACE')"}
   - type: browser
     login: support
     url: /activity
