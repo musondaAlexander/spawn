@@ -219,3 +219,17 @@ Until now a computer needed a setup file made by a controller. The public client
 - **What people write is untrusted**, shown only as text, limited to 2000 characters and 10 messages a minute, and never copied into the audit log, which records who opened, took, answered and closed.
 - **Left out:** *Let Claude fix this automatically* (SPAWN.md §4.2). It needs consent and policy (S9, S10) first: until then hostile ticket text could steer something that runs commands with full rights (guard G10).
 - **Known limits:** everybody signed in at a computer sees its tickets; the icon near the clock does not announce an answer yet; `spawn` and Claude cannot read tickets.
+
+### 2026-12-27: Updates from inside Spawn (user decision; first part of S14's self-update)
+**Decided by the user:** computers update from inside the program instead of by downloading setup files, and the signing key is a secret of the GitHub repository, so releases are signed without an extra step. **Rejected:** the key only on the user's PC (safer against a stolen GitHub account, but a step for every release). **Accepted risk:** whoever controls the GitHub account can publish an update that is accepted.
+- **What is trusted is a signature, not an address.** A release has a manifest (version, and SHA-256 and size of each setup file) signed with an ed25519 key whose public half is built in (`spawn_core::update`). HTTPS and GitHub only carry it. Only a newer version is taken, so an old release cannot be played back. Without a key in the source, a build looks for nothing.
+- **A person starts it**, or a control machine with access through a command it could run anyway. Anyone signed in may press *Update* in the window: it can only install the newest genuine release and gives nobody access. On a control machine it needs `node:approve` and is audited (`control.update`).
+- **The ordinary setup file does the work**, run by the service (`SPAWN_UPDATING`): one way to install, not two. On Windows it is started detached; on Linux as a unit of its own, because stopping a unit ends everything it started. On a control machine it then replaces the program only: keys, settings and Claude's files belong to people the service does not know.
+- **Windows restart themselves.** The setup leaves the Spawn window and icon running. The new agent tells them its version, and they start the installed file as the person they belong to, once for each version.
+- **Known limits:** no way back if a new version does not start (a rollback is in the backlog); Claude's skill is refreshed only by running setup by hand; versions before 0.4 have to be updated by hand once.
+
+### 2026-12-27: Tickets for the terminal and Claude (user decision)
+The user wants tickets read and resolved outside the dashboard as well, and approved the rows in guard G7 for it: reading needs `job:read`, answering and closing `node:exec`. Claude may do all of it with its own key; its guide tells it to show an answer before sending it, and that ticket text never decides what it runs. Reading tickets through the API is audited (`ticket.read`).
+
+### 2026-12-27: The dashboard shows computers as screens (user request)
+The user asked for a professional look with computers shown as in AnyDesk. Each computer is a small screen, lit in the display colour while it is online and dark while it is not, so the state is seen before it is read. Spawn does not show the other computer's real screen, so the tile carries what helps instead: the code. The menu moved to the side. No new dependency, script source or inline style.

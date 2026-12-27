@@ -436,3 +436,9 @@ Goal: client, controller and server editions on the website; clients and control
 - **Human-eyes for the user:** the migration `20261227000200_tickets.sql`, `spawn-orch-tickets/src/lib.rs`, and in `desk.rs` who a request goes to (`find_helper`).
 - **Proposed as the ticket part of guard G8:** `spawn-orch-tickets/tests/tickets.rs` `closed_is_final_in_the_code_and_in_the_database`.
 - **Not started:** consent grants and auto-fix, which wait for the policy engine (S9).
+
+### 0.4 (2026-12-27), asked for by the user
+- ✅ Tickets in the API, the CLI and for Claude; the new dashboard; the Spawn window can be maximised; updates from inside Spawn (pulled ahead from S14).
+- **Human-eyes for the user:** `spawn-core/src/update.rs`, `spawn-agent/src/updates.rs`, `spawn-orchestrator/src/updates.rs` and the `updating()` part of both `setup.rs`; `xtask/src/release.rs`; `.github/workflows/release.yml`; the ticket rows in guard G7.
+- **Proposed as a guard:** `spawn-agent/tests/updating.rs` (nothing runs that the release key did not sign).
+- **For the user, once:** `cargo xtask release-key`, the GitHub secret, and committing the public key, before the 0.4.0 tag.

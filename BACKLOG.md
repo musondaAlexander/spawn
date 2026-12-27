@@ -60,3 +60,9 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - A picture of the screen with a ticket, taken only when the person chooses to.
 - Kinds and urgency of tickets, as managed lists.
 - A private note for colleagues in a ticket.
+
+## Ideas raised with updates (2026-12-27)
+- Go back to the version before if the new one does not start or does not connect within a few minutes.
+- Update all computers at once from the dashboard (needs fan-out, S6), a few at a time.
+- Refresh Claude's skill and permissions after an update, the next time the person runs `spawn`.
+- `spawn-agent disconnect` for the window's *End access* on Linux.
