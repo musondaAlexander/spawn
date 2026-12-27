@@ -21,6 +21,14 @@ Computers that cannot reach each other directly meet through a relay server. By 
 
 Codes for [computers someone else set up](connect.md#a-computer-someone-else-set-up) are looked up in a public directory, also run by n0 by default. `code_directory` in `control.conf` and `agent.conf` changes that: `default`, `off`, or the `https://` address of your own.
 
+## Updates
+
+Every few hours Spawn asks GitHub whether there is a newer release. It sends nothing about you or your computers. It installs nothing by itself: a person chooses *Update*, or starts it from the dashboard.
+
+A release counts only if it is signed with Spawn's release key, whose public half is built into the program, and only if it is newer than the installed one. A download that differs from what was signed is thrown away.
+
+`updates = off` in `control.conf` or `agent.conf` stops looking. If you build Spawn yourself, `update_url` (a folder with your release's files) and `update_key` (your own public key, from `cargo xtask release-key`) name your own releases.
+
 ## Use Spawn from another computer
 
 By default the API listens on this machine only. To allow other computers:

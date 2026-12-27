@@ -66,7 +66,13 @@ gh attestation verify spawn-control-setup-linux-x86_64 --repo musondaAlexander/s
 
 ## Update
 
-Download the newer setup file and open it. It updates the program, renews your key and makes fresh setup files. Your control key, list of computers and history are kept. An older version never replaces a newer one.
+When there is a new version, Spawn says so: in the dashboard's menu, and in the Spawn window on a computer that gets help. Choose *Update*. Spawn downloads it, checks that it is a genuine release, installs it and restarts by itself. Keys, computers, names, tickets and history stay.
+
+- **A connected computer:** open its page in the dashboard and choose *Update its Spawn*. Nobody has to be there. On the computer itself, `spawn-agent update` does the same (on Windows in `C:\Program Files\Spawn Agent`).
+- **Versions before 0.4** cannot do this yet: install 0.4 or newer by hand once.
+- [Settings](settings.md#updates) turns looking for updates off.
+
+You can always update by hand as well. Download the newer setup file and open it. It updates the program, renews your key and makes fresh setup files. Your control key, list of computers and history are kept. An older version never replaces a newer one.
 
 To update a connected computer, run the newest client setup there. Who has access stays as it is.
 

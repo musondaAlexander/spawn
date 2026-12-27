@@ -31,6 +31,8 @@ For screenshots and videos, a demo dashboard shows made-up computers: `cargo tes
 
 ## Releases
 
+**Once, before the first signed release:** `cargo xtask release-key` makes the key that installed programs accept updates from. It puts the private half on your clipboard, to be pasted as the repository secret `SPAWN_RELEASE_KEY`, and says what to do. Commit the public half, `crates/shared/spawn-core/release-key.pub`. Whoever has the private half, or can change the release workflow and push a tag, can run programs on every computer that updates itself. Keep two-step sign-in on for GitHub, and keep a copy of the key in a password manager: without it, every computer has to be updated by hand once.
+
 1. Set `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and describe the version in `CHANGELOG.md`.
 2. Commit, then tag it (`git tag -s v0.2.0 -m "Spawn 0.2.0"`) and push the tag.
 3. When the release is published, push `main`, which publishes the website. Not before, if its download buttons name new files.

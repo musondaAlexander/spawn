@@ -32,4 +32,4 @@ A computer is called by words of its name, its alias or its id. Commands run wit
 
 Every command supports `--json` ([schemas](../json-schemas)). Exit codes: `0` ok, `1` failed (including a command that exited non-zero), `2` usage or validation error, unknown or ambiguous machine, `5` machine offline.
 
-On a computer with the client, `sudo spawn-agent join <number>` joins a server, `sudo spawn-agent accept` answers requests to connect, and `sudo spawn-agent status` (Linux) or double-clicking `C:\Program Files\Spawn Agent\spawn-agent.exe` (Windows) shows the service state, node id, connect code and fingerprint.
+On a computer with the client, `sudo spawn-agent update` installs the newest version, `sudo spawn-agent join <number>` joins a server, `sudo spawn-agent accept` answers requests to connect, and `sudo spawn-agent status` (Linux) or double-clicking `C:\Program Files\Spawn Agent\spawn-agent.exe` (Windows) shows the service state, node id, connect code and fingerprint.
