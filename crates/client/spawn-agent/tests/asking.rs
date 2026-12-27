@@ -91,15 +91,21 @@ fn free_udp_port() -> SocketAddr {
 impl Control {
     async fn start(codes: &CodeDirectory) -> Self {
         let identity = NodeIdentity::generate().unwrap();
-        let addr = free_udp_port();
-        // On every address, as installed: it dials the computer's own.
-        let mut config = RelayConfig::new(SocketAddr::from(([0, 0, 0, 0], addr.port())));
-        config.codes = codes.clone();
-        config.addresses = vec![addr.to_string()];
         let nodes = Arc::new(Nodes::default());
-        let relay = Relay::bind(&identity, config, Arc::clone(&nodes))
-            .await
-            .unwrap();
+        // Another program can take the free port before the relay does.
+        let mut tries = 0;
+        let (addr, relay) = loop {
+            let addr = free_udp_port();
+            // On every address, as installed: it dials the computer's own.
+            let mut config = RelayConfig::new(SocketAddr::from(([0, 0, 0, 0], addr.port())));
+            config.codes = codes.clone();
+            config.addresses = vec![addr.to_string()];
+            match Relay::bind(&identity, config, Arc::clone(&nodes)).await {
+                Ok(relay) => break (addr, relay),
+                Err(err) => assert!(tries < 5, "no free port: {err}"),
+            }
+            tries += 1;
+        };
         let (sessions, caller) = (relay.sessions(), relay.caller());
         let (stop, stopped) = oneshot::channel::<()>();
         tokio::spawn(relay.run(async {
