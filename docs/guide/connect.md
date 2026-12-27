@@ -6,7 +6,7 @@
 2. **They read you the code,** nine digits such as `813 542 116`. You type it in on the Computers page.
 3. **They accept.** Their Spawn window shows your name, your computer and a number that your screen shows too. Accepting needs an administrator of that computer.
 
-The computer is then on your list, and next time you need not ask. The person sees in their window who has access and can end it at any time.
+The computer is then on your list, under its own name. To see a name you know instead, such as *Grace's laptop*, open its page and choose *Give it a name you know*. Nothing changes on the computer itself. Next time you need not ask. The person sees in their window who has access and can end it at any time.
 
 ## With your own setup file
 

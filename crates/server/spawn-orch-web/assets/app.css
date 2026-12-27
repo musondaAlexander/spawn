@@ -129,6 +129,7 @@ a.row:hover { background: var(--ground); }
 .state.bad::before { border-radius: 0; background: currentColor; }
 
 details.inline { border: 0; padding: 0; }
+.rename { margin-top: -1rem; }
 details.inline[open] { flex-basis: 100%; }
 .row:has(details[open]) { flex-wrap: wrap; }
 

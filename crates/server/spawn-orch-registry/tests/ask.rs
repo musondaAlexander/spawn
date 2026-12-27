@@ -270,3 +270,51 @@ async fn unusable_codes_and_details_are_refused() {
     ));
     assert_eq!(world.count("nodes").await, 0);
 }
+
+#[tokio::test]
+async fn a_computer_can_be_renamed_by_those_who_may_approve() {
+    let world = World::new().await;
+    let node = world
+        .registry
+        .adopt(&world.admin, computer(7))
+        .await
+        .unwrap();
+    let id = node.node_id.as_str();
+    let renamed = world
+        .registry
+        .rename(&world.admin, id, "Grace's laptop", Some("Grace"), "known")
+        .await
+        .unwrap();
+    assert_eq!(renamed.display_name, "Grace's laptop");
+    assert_eq!(renamed.owner.as_deref(), Some("Grace"));
+    assert_ne!(renamed.alias, node.alias);
+    assert_eq!(renamed.hostname, "DESKTOP-1", "its own name stays");
+    assert_eq!(world.audit().await[0].0, "node.rename");
+
+    // Connecting again or accepting again keeps the name.
+    let again = world
+        .registry
+        .adopt(&world.admin, computer(7))
+        .await
+        .unwrap();
+    assert_eq!(again.display_name, "Grace's laptop");
+
+    let scopes = Role::Technician.default_scopes();
+    let tech = principal(&world.registry, "claude", Role::Technician, scopes).await;
+    assert!(matches!(
+        world.registry.rename(&tech, id, "X", None, "r").await,
+        Err(RegistryError::Forbidden(Scope::NodeApprove))
+    ));
+    world
+        .registry
+        .revoke(&world.admin, id, "gone")
+        .await
+        .unwrap();
+    assert!(matches!(
+        world
+            .registry
+            .rename(&world.admin, id, "X", None, "r")
+            .await,
+        Err(RegistryError::Conflict(_))
+    ));
+}

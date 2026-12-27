@@ -14,6 +14,26 @@
   {% if identity_flag %}<p class="wrong">The hardware of this computer changed since it was added. Check that it is still the same machine before you run anything on it.</p>{% endif %}
 </div>
 
+{% if can_rename %}
+<details class="inline rename"{% if unnamed %} open{% endif %}>
+  <summary>Give it a name you know</summary>
+  <form class="sheet" method="post" action="/computers/{{ id }}/rename">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    <div class="pair">
+      <p class="field">
+        <label for="new-name">Name shown in Spawn</label>
+        <input id="new-name" name="name" value="{{ name }}" maxlength="100" required autocomplete="off">
+      </p>
+      <p class="field">
+        <label for="owner">Who uses it <span>(optional)</span></label>
+        <input id="owner" name="owner" value="{{ owner }}" maxlength="100" autocomplete="off">
+      </p>
+    </div>
+    <p class="help">For example Grace’s laptop. This is only for your lists: nothing changes on the computer, which stays {{ hostname }}.</p>
+    <p class="actions"><button class="plain">Save name</button></p>
+  </form>
+</details>
+{% endif %}
 {% if can_call %}
 <form class="ask" method="post" action="/computers/{{ id }}/call">
   <input type="hidden" name="csrf" value="{{ frame.csrf }}">

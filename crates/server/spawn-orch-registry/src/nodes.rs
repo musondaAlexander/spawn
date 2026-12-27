@@ -19,6 +19,7 @@ use crate::{
 
 const NODE_APPROVE: Action = Action::requiring_reason("node.approve");
 const NODE_DENY: Action = Action::requiring_reason("node.deny");
+const NODE_RENAME: Action = Action::requiring_reason("node.rename");
 const NODE_REVOKE: Action = Action::requiring_reason("node.revoke");
 const NODE_IDENTITY_CHANGED: Action = Action::new("node.identity_changed");
 
@@ -620,6 +621,72 @@ impl Registry {
         let node = load(&mut tx, node_id).await?;
         tx.commit().await?;
         self.publish("node.approved", node_id, by.user_id(), now);
+        Ok(node)
+    }
+
+    /// Gives an active node another name, and with it another alias; `owner`
+    /// is who uses it, and blank clears that.
+    ///
+    /// # Errors
+    /// [`RegistryError::Forbidden`] without `node:approve` (naming is part of
+    /// approving), `Validation`, `NotFound`, or `Conflict` if the node is not
+    /// active.
+    pub async fn rename(
+        &self,
+        by: &Principal,
+        node_id: &str,
+        display_name: &str,
+        owner: Option<&str>,
+        reason: &str,
+    ) -> Result<Node, RegistryError> {
+        by.require(Scope::NodeApprove)?;
+        let display_name = validate::text("name", display_name)?;
+        let owner = validate::optional_text("owner", owner)?;
+        let reason = validate::text("reason", reason)?;
+        let now = self.now();
+        let mut tx = self.db.writer().begin().await?;
+        let before = load(&mut tx, node_id).await?;
+        if before.status != NodeStatus::Active {
+            return Err(RegistryError::Conflict(
+                "only a connected computer can be renamed".into(),
+            ));
+        }
+        let wanted = validate::slug(&display_name);
+        // The same name again, or only its spelling: the alias stays.
+        let alias = if validate::slug(&before.display_name) == wanted {
+            before.alias.clone()
+        } else {
+            validate::free_alias(&mut tx, &wanted).await?
+        };
+        sqlx::query("UPDATE nodes SET display_name = ?, alias = ?, owner = ? WHERE node_id = ?")
+            .bind(&display_name)
+            .bind(&alias)
+            .bind(&owner)
+            .bind(node_id)
+            .execute(&mut *tx)
+            .await?;
+        append(
+            &mut tx,
+            now,
+            &Entry {
+                action: NODE_RENAME,
+                actor: by.user_id(),
+                subject: node_id,
+                node_id: Some(node_id),
+                reason: Some(&reason),
+                detail: json!({
+                    "api_token": by.token_id(),
+                    "from": before.display_name,
+                    "display_name": display_name,
+                    "alias": alias,
+                    "owner": owner,
+                }),
+            },
+        )
+        .await?;
+        let node = load(&mut tx, node_id).await?;
+        tx.commit().await?;
+        self.publish("node.renamed", node_id, by.user_id(), now);
         Ok(node)
     }
 

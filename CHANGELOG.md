@@ -2,6 +2,10 @@
 
 What changes for people who use Spawn, newest version first. Versions follow [semantic versioning](https://semver.org); before 1.0, any version may change how things work.
 
+## 0.2.1
+
+- Give a computer a name you know, such as *Grace's laptop*, on its page. Before, a computer connected with only its code was always listed under its own name. Nothing changes on the computer itself.
+
 ## 0.2.0
 
 Spawn now comes in three editions: client, controller and server.

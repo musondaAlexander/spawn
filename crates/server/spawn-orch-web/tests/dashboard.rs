@@ -499,6 +499,7 @@ fn forms(id: &str) -> Vec<String> {
         format!("/connect/{id}/refuse"),
         format!("/computers/{id}/run"),
         format!("/computers/{id}/remove"),
+        format!("/computers/{id}/rename"),
         format!("/computers/{id}/call"),
         "/calls/c_1/cancel".into(),
         "/activity/j_1/stop".into(),
@@ -603,6 +604,7 @@ async fn permissions_are_the_tokens() {
         format!("/connect/{id}"),
         format!("/connect/{id}/refuse"),
         format!("/computers/{active}/remove"),
+        format!("/computers/{active}/rename"),
     ] {
         let answer = app.submit(&tech, &path, FIELDS).await;
         assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
@@ -619,6 +621,7 @@ async fn permissions_are_the_tokens() {
         format!("/connect/{id}"),
         format!("/computers/{active}/run"),
         format!("/computers/{active}/remove"),
+        format!("/computers/{active}/rename"),
         "/activity/j_1/stop".to_owned(),
         "/add/windows".into(),
     ] {
@@ -645,6 +648,39 @@ async fn permissions_are_the_tokens() {
     assert_eq!(app.status(&active).await, NodeStatus::Active);
     assert!(app.audited("node.exec").await.is_empty());
     assert!(app.audited("node.revoke").await.is_empty());
+}
+
+/// A computer reached by its code brings only its own name; people give it
+/// one they know.
+#[tokio::test]
+async fn a_computer_gets_the_name_people_know() {
+    let app = app().await;
+    let (id, _) = app.waiting(7, "DESKTOP-7").await;
+    let admin = owner(&app).await;
+    let details = "name=DESKTOP-7&device_type=laptop&purpose=support";
+    app.submit(&admin, &format!("/connect/{id}"), details).await;
+    let computer = format!("/computers/{id}");
+    let page = app.open(&computer, Some(&admin.cookie)).await.text;
+    assert!(
+        page.contains("rename\" open>"),
+        "a name is asked for: {page}"
+    );
+
+    let rename = format!("{computer}/rename");
+    let body = "name=Grace%27s+laptop&owner=%3Cb%3EGrace";
+    let saved = app.submit(&admin, &rename, body).await;
+    assert_eq!(saved.location(), computer);
+    let page = app.open(&computer, Some(&admin.cookie)).await.text;
+    assert!(page.contains("laptop</h1>") && !page.contains("rename\" open>"));
+    assert!(!page.contains("<b>Grace"), "names are escaped: {page}");
+    let home = app.open("/", Some(&admin.cookie)).await.text;
+    assert!(home.contains("laptop") && !home.contains("DESKTOP-7"));
+    assert_eq!(app.audited("node.rename").await.len(), 1);
+
+    // No name is no change.
+    let empty = app.submit(&admin, &rename, "name=+&owner=").await;
+    assert_eq!(empty.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(app.audited("node.rename").await.len(), 1);
 }
 
 #[tokio::test]

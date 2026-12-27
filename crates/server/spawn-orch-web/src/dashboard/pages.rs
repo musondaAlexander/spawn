@@ -765,6 +765,11 @@ struct ComputerPage {
     can_run: bool,
     can_call: bool,
     can_remove: bool,
+    can_rename: bool,
+    owner: String,
+    hostname: String,
+    /// Still called what the computer calls itself: offer a name at once.
+    unnamed: bool,
     error: Option<String>,
     command: String,
     shells: &'static [ShellChoice],
@@ -845,6 +850,10 @@ async fn computer_page(
                 && dashboard.0.calls.is_some()
                 && by.has(Scope::NodeApprove),
             can_remove: active && by.has(Scope::NodeRevoke),
+            can_rename: active && by.has(Scope::NodeApprove),
+            owner: node.owner.clone().unwrap_or_default(),
+            hostname: node.hostname.clone(),
+            unnamed: node.display_name == node.hostname,
             error: error.map(|error| error.message),
             command,
             shells: if node.os == "windows" {
@@ -915,6 +924,35 @@ pub(super) async fn run(
             computer_page(&dashboard, &signed, &id, form.command, Some(problem)).await
         }
     }
+}
+
+#[derive(Deserialize)]
+pub(super) struct NameForm {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    owner: String,
+}
+
+/// Gives a computer the name people here know it by.
+pub(super) async fn rename(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(form): Checked<NameForm>,
+) -> Result<Response, Problem> {
+    let node = dashboard
+        .0
+        .registry
+        .rename(
+            &signed.principal,
+            &id,
+            &form.name,
+            Some(&form.owner),
+            "renamed on its page in the dashboard",
+        )
+        .await?;
+    Ok(see_other(&format!("/computers/{}", node.node_id)))
 }
 
 /// Removes a computer: it is disconnected at once and cannot come back

@@ -518,6 +518,7 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
         .route("/computers/{id}/call", post(pages::call_again))
         .route("/computers/{id}/run", post(pages::run))
         .route("/computers/{id}/remove", post(pages::remove))
+        .route("/computers/{id}/rename", post(pages::rename))
         .route("/activity", get(pages::activity))
         .route("/activity/{id}", get(pages::job))
         .route("/activity/{id}/output", get(pages::output))
