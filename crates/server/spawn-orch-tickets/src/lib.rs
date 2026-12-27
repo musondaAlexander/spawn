@@ -24,6 +24,7 @@ const TICKET_OPEN: Action = Action::new("ticket.open");
 const TICKET_TAKE: Action = Action::new("ticket.take");
 const TICKET_REPLY: Action = Action::new("ticket.reply");
 const TICKET_CLOSE: Action = Action::new("ticket.close");
+const TICKET_READ: Action = Action::new("ticket.read");
 
 /// Longest message, in characters.
 pub const MAX_TEXT: usize = 2000;
@@ -326,7 +327,8 @@ impl Tickets {
             node_id,
             json!({ "by": "the person at the computer" }),
         )
-        .await
+        .await?;
+        Ok(())
     }
 
     /// A computer's latest tickets with their latest messages, newest first.
@@ -388,23 +390,52 @@ impl Tickets {
         Ok(rows.into_iter().map(Ticket::from).collect())
     }
 
-    /// One ticket with its messages, oldest first.
+    /// One ticket, by its id or its number, with its messages, oldest first.
     ///
     /// # Errors
     /// [`TicketError::Forbidden`] without `job:read`, `NotFound`, or storage.
     pub async fn get(
         &self,
         by: &Principal,
-        ticket_id: &str,
+        ticket: &str,
     ) -> Result<(Ticket, Vec<Message>), TicketError> {
         require(by, Scope::JobRead)?;
-        let row: Option<Row> = sqlx::query_as(select!("WHERE t.ticket_id = ?"))
-            .bind(ticket_id)
+        let ticket = self.one(ticket).await?;
+        let messages = self.messages(&ticket.ticket_id, MAX_MESSAGES).await?;
+        Ok((ticket, messages))
+    }
+
+    async fn one(&self, ticket: &str) -> Result<Ticket, TicketError> {
+        let row: Option<Row> = sqlx::query_as(select!("WHERE t.ticket_id = ? OR t.number = ?"))
+            .bind(ticket)
+            .bind(number(ticket))
             .fetch_optional(self.db.reader())
             .await?;
-        let ticket = Ticket::from(row.ok_or(TicketError::NotFound)?);
-        let messages = self.messages(ticket_id, MAX_MESSAGES).await?;
-        Ok((ticket, messages))
+        row.map(Ticket::from).ok_or(TicketError::NotFound)
+    }
+
+    /// Records that `by` was given what people wrote, through the API: all
+    /// tickets, or one (its id and its computer's).
+    ///
+    /// # Errors
+    /// Storage.
+    pub async fn record_read(
+        &self,
+        by: &Principal,
+        ticket: Option<(&str, &str)>,
+    ) -> Result<(), TicketError> {
+        let entry = Entry {
+            action: TICKET_READ,
+            actor: by.user_id(),
+            subject: ticket.map_or("all", |(ticket_id, _)| ticket_id),
+            node_id: ticket.map(|(_, node_id)| node_id),
+            reason: None,
+            detail: json!({ "api_token": by.token_id() }),
+        };
+        let mut tx = self.db.writer().begin().await?;
+        append(&mut tx, self.clock.now(), &entry).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// `by` works on this ticket from now on, also if somebody else did.
@@ -412,11 +443,12 @@ impl Tickets {
     /// # Errors
     /// [`TicketError::Forbidden`] without `node:exec`, `NotFound`, `Closed`,
     /// or storage.
-    pub async fn take(&self, by: &Principal, ticket_id: &str) -> Result<(), TicketError> {
+    pub async fn take(&self, by: &Principal, ticket: &str) -> Result<(), TicketError> {
         require(by, Scope::NodeExec)?;
         let now = self.clock.now();
         let mut tx = self.db.writer().begin().await?;
-        let (node_id, before) = open_ticket(&mut tx, ticket_id).await?;
+        let (ticket_id, node_id, before) = open_ticket(&mut tx, ticket).await?;
+        let ticket_id = ticket_id.as_str();
         if before.as_deref() == Some(by.user_id()) {
             return Ok(());
         }
@@ -434,14 +466,15 @@ impl Tickets {
     pub async fn reply(
         &self,
         by: &Principal,
-        ticket_id: &str,
+        ticket: &str,
         text: &str,
-    ) -> Result<(), TicketError> {
+    ) -> Result<Ticket, TicketError> {
         require(by, Scope::NodeExec)?;
         let text = clean(text)?;
         let now = self.clock.now();
         let mut tx = self.db.writer().begin().await?;
-        let (node_id, taken_by) = open_ticket(&mut tx, ticket_id).await?;
+        let (ticket_id, node_id, taken_by) = open_ticket(&mut tx, ticket).await?;
+        let ticket_id = ticket_id.as_str();
         if taken_by.is_none() {
             take(&mut tx, by, ticket_id, &node_id, None, now).await?;
         }
@@ -459,28 +492,29 @@ impl Tickets {
         .await?;
         tx.commit().await?;
         self.publish("ticket.changed", ticket_id, by.user_id(), now);
-        Ok(())
+        self.one(ticket_id).await
     }
 
     /// Closes a ticket for good.
     ///
     /// # Errors
     /// As [`Tickets::take`].
-    pub async fn close(&self, by: &Principal, ticket_id: &str) -> Result<(), TicketError> {
+    pub async fn close(&self, by: &Principal, ticket: &str) -> Result<Ticket, TicketError> {
         require(by, Scope::NodeExec)?;
         let detail = json!({ "api_token": by.token_id() });
-        self.finish(ticket_id, by.user_id(), detail).await
+        self.finish(ticket, by.user_id(), detail).await
     }
 
     async fn finish(
         &self,
-        ticket_id: &str,
+        ticket: &str,
         actor: &str,
         detail: serde_json::Value,
-    ) -> Result<(), TicketError> {
+    ) -> Result<Ticket, TicketError> {
         let now = self.clock.now();
         let mut tx = self.db.writer().begin().await?;
-        let (node_id, _) = open_ticket(&mut tx, ticket_id).await?;
+        let (ticket_id, node_id, _) = open_ticket(&mut tx, ticket).await?;
+        let ticket_id = ticket_id.as_str();
         sqlx::query(
             "UPDATE tickets SET status = 'closed', closed_at = ?, closed_by = ?, updated_at = ? \
              WHERE ticket_id = ?",
@@ -503,7 +537,7 @@ impl Tickets {
         .await?;
         tx.commit().await?;
         self.publish("ticket.changed", ticket_id, actor, now);
-        Ok(())
+        self.one(ticket_id).await
     }
 
     /// The last `limit` messages, oldest first.
@@ -521,19 +555,28 @@ impl Tickets {
     }
 }
 
-/// The node of a ticket that is not closed, and who has taken it.
+/// `12` or `#12`: a ticket's number as people write it.
+fn number(ticket: &str) -> Option<i64> {
+    ticket.strip_prefix('#').unwrap_or(ticket).parse().ok()
+}
+
+/// A ticket that is not closed, by its id or number: its id, its node, and
+/// who has taken it.
 async fn open_ticket(
     conn: &mut SqliteConnection,
-    ticket_id: &str,
-) -> Result<(String, Option<String>), TicketError> {
-    let row: Option<(String, String, Option<String>)> =
-        sqlx::query_as("SELECT status, node_id, taken_by FROM tickets WHERE ticket_id = ?")
-            .bind(ticket_id)
-            .fetch_optional(conn)
-            .await?;
-    let (status, node_id, taken_by) = row.ok_or(TicketError::NotFound)?;
+    ticket: &str,
+) -> Result<(String, String, Option<String>), TicketError> {
+    let row: Option<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT status, ticket_id, node_id, taken_by FROM tickets \
+         WHERE ticket_id = ? OR number = ?",
+    )
+    .bind(ticket)
+    .bind(number(ticket))
+    .fetch_optional(conn)
+    .await?;
+    let (status, ticket_id, node_id, taken_by) = row.ok_or(TicketError::NotFound)?;
     if Status::parse(&status).may_become(Status::Closed) {
-        Ok((node_id, taken_by))
+        Ok((ticket_id, node_id, taken_by))
     } else {
         Err(TicketError::Closed)
     }

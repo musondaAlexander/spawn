@@ -187,9 +187,9 @@ async fn closed_is_final_in_the_code_and_in_the_database() {
         .clone();
     world.tickets.close(&grace, &id).await.unwrap();
     for result in [
-        world.tickets.close(&grace, &id).await,
+        world.tickets.close(&grace, &id).await.map(drop),
         world.tickets.take(&grace, &id).await,
-        world.tickets.reply(&grace, &id, "Hello?").await,
+        world.tickets.reply(&grace, &id, "Hello?").await.map(drop),
     ] {
         assert!(matches!(result, Err(TicketError::Closed)));
     }
@@ -236,8 +236,8 @@ async fn viewers_see_nothing_and_change_nothing() {
     for by in [&viewer, &reader] {
         for result in [
             world.tickets.take(by, &id).await,
-            world.tickets.reply(by, &id, "x").await,
-            world.tickets.close(by, &id).await,
+            world.tickets.reply(by, &id, "x").await.map(drop),
+            world.tickets.close(by, &id).await.map(drop),
         ] {
             assert!(matches!(
                 result,
@@ -283,4 +283,30 @@ async fn messages_have_limits() {
     world.tickets.say(&world.nodes[1], "hello").await.unwrap();
     world.clock.advance(Duration::from_secs(61));
     world.tickets.say(node, "more").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_ticket_is_found_by_its_number_and_by_nothing_like_it() {
+    let world = World::new().await;
+    let grace = world.tech("grace").await;
+    for node in &world.nodes {
+        world.tickets.say(node, "Help").await.unwrap();
+    }
+    for name in ["2", "#2"] {
+        let (ticket, _) = world.tickets.get(&grace, name).await.unwrap();
+        assert_eq!((ticket.number, &ticket.node_id), (2, &world.nodes[1]));
+    }
+    for name in ["", "0", "3", "2x", "2 ", "-2", "k_2"] {
+        assert!(
+            matches!(
+                world.tickets.get(&grace, name).await,
+                Err(TicketError::NotFound)
+            ),
+            "{name:?}"
+        );
+    }
+    let closed = world.tickets.close(&grace, "2").await.unwrap();
+    assert_eq!((closed.number, closed.status), (2, Status::Closed));
+    let still = world.tickets.get(&grace, "1").await.unwrap().0;
+    assert_eq!(still.status, Status::Open);
 }
