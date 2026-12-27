@@ -11,8 +11,13 @@ use eframe::egui::{
     epaint::text::VariationCoords,
 };
 
-/// The window's size, in points.
+/// The window's size when it opens, in points; it can be made larger.
 pub(crate) const SIZE: Vec2 = egui::vec2(420.0, 590.0);
+/// The smallest it can be made: everything still fits.
+pub(crate) const MIN_SIZE: Vec2 = egui::vec2(380.0, 540.0);
+/// The widest a screen's content gets. In a larger window it stays in the
+/// middle, so that lines are not too long to read.
+const COLUMN: f32 = 620.0;
 /// Space at the sides.
 pub(crate) const MARGIN: i8 = 28;
 
@@ -146,6 +151,18 @@ pub(crate) fn apply(ctx: &Context) -> bool {
     set_fonts(ctx)
 }
 
+/// Lays `content` out in the middle, at most [`COLUMN`] wide.
+fn column(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    let room = ui.available_rect_before_wrap();
+    let width = room.width().min(COLUMN);
+    let left = room.left() + (room.width() - width) / 2.0;
+    let place = egui::Rect::from_min_size(
+        egui::pos2(left, room.top()),
+        egui::vec2(width, room.height()),
+    );
+    ui.scope_builder(egui::UiBuilder::new().max_rect(place), content);
+}
+
 /// The display across the top of the window.
 pub(crate) fn display(ui: &mut Ui, height: f32, content: impl FnOnce(&mut Ui)) {
     let colours = colours(ui);
@@ -161,7 +178,7 @@ pub(crate) fn display(ui: &mut Ui, height: f32, content: impl FnOnce(&mut Ui)) {
             ui.set_min_size(egui::vec2(ui.available_width(), height));
             ui.visuals_mut().override_text_color = Some(colours.lcd_ink);
             ui.spacing_mut().item_spacing.y = 6.0;
-            content(ui);
+            column(ui, content);
         });
 }
 
@@ -177,7 +194,7 @@ pub(crate) fn body(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 9.0;
-            content(ui);
+            column(ui, content);
         });
 }
 

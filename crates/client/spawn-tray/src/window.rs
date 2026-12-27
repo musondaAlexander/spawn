@@ -52,8 +52,7 @@ pub(crate) fn open(title: &str, app: impl FnOnce(&eframe::CreationContext<'_>) -
             .with_title(title)
             .with_icon(look::icon(64, false))
             .with_inner_size(look::SIZE)
-            .with_resizable(false)
-            .with_maximize_button(false),
+            .with_min_inner_size(look::MIN_SIZE),
         renderer: eframe::Renderer::Wgpu,
         centered: true,
         ..eframe::NativeOptions::default()
