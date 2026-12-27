@@ -38,6 +38,9 @@ fn main() -> std::process::ExitCode {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--background" => background = true,
+            agent::STARTED_FOR => {
+                let _ = args.next();
+            }
             // Another agent's channel, for testing.
             "--channel" => address = Address::custom(&args.next().unwrap_or_default()),
             "--elevated-request" => elevated_request = args.next().map(PathBuf::from),

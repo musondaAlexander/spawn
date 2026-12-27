@@ -9,7 +9,7 @@ use spawn_proto::{
     RequestId, Ticket, TicketProblem, TicketStatus,
     ipc::{
         AskState, ClientKind, ControlState, DeskState, Help, JoinProblem, JoinStage, LinkState,
-        WindowToAgent,
+        Update, UpdateProblem, UpdateStage, WindowToAgent,
     },
 };
 
@@ -164,8 +164,8 @@ impl eframe::App for Window {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         match self.link.view() {
             View::Replaced => ctx.send_viewport_cmd(ViewportCommand::Close),
-            View::Outdated => {
-                start_installed(&[]);
+            View::Outdated(version) => {
+                start_installed(&agent::hello_again(version.as_deref()));
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             View::State(state, _) => {
@@ -330,7 +330,7 @@ impl Window {
                 None
             }
             // For a moment only: an empty display rather than words that flash by.
-            View::Waiting | View::Replaced | View::Outdated => {
+            View::Waiting | View::Replaced | View::Outdated(_) => {
                 look::display(ui, DISPLAY, |ui| {
                     look::title(ui, "Your code");
                 });
@@ -366,6 +366,9 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool, new: usize) -> Option<
         );
     });
     look::body(ui, |ui| {
+        if let Some(message) = update(ui, state) {
+            did = Some(Did::Say(message));
+        }
         let (words, more) = summary(state);
         look::heading(ui, &words);
         if let Some(more) = more {
@@ -415,6 +418,52 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool, new: usize) -> Option<
         });
     });
     did
+}
+
+/// A new version of Spawn, and how installing it goes. Nothing while there
+/// is none: that is not worth a line.
+fn update(ui: &mut Ui, state: &DeskState) -> Option<WindowToAgent> {
+    let words = update_words(&state.update)?;
+    let mut message = None;
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width() - 124.0);
+            ui.add_space(8.0);
+            look::text(ui, &words);
+        });
+        if !matches!(
+            state.update.stage,
+            UpdateStage::Fetching | UpdateStage::Installing
+        ) {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if look::button(ui, Kind::Restore, "Update", 104.0, true).clicked() {
+                    message = Some(WindowToAgent::Update);
+                }
+            });
+        }
+    });
+    look::rule(ui);
+    ui.add_space(14.0);
+    message
+}
+
+fn update_words(update: &Update) -> Option<String> {
+    let version = update.version.as_ref()?;
+    Some(match update.stage {
+        UpdateStage::Idle => format!("Spawn {version} is ready to install."),
+        UpdateStage::Fetching => format!("Downloading Spawn {version}…"),
+        UpdateStage::Installing => {
+            format!("Installing Spawn {version}. This window opens again by itself.")
+        }
+        UpdateStage::Failed(UpdateProblem::Unreachable) => {
+            "The update could not be downloaded. Check the internet connection.".into()
+        }
+        UpdateStage::Failed(UpdateProblem::NotGenuine) => {
+            "The download was not a genuine Spawn, so it was thrown away.".into()
+        }
+        UpdateStage::Failed(UpdateProblem::Failed) => "The update did not work. Try again.".into(),
+        UpdateStage::Off => return None,
+    })
 }
 
 /// The state in a few words, and what to do about it if anything.
@@ -906,6 +955,22 @@ mod tests {
         offline.online = false;
         let (words, more) = summary(&offline);
         assert!(words.contains("No internet") && more.is_some());
+    }
+
+    #[test]
+    fn an_update_is_offered_only_when_there_is_one() {
+        let mut now = Update::default();
+        assert_eq!(update_words(&now), None);
+        now.stage = UpdateStage::Failed(UpdateProblem::Unreachable);
+        assert_eq!(update_words(&now), None, "looking in vain is no news");
+        now.version = Some("9.1.0".into());
+        now.stage = UpdateStage::Idle;
+        assert_eq!(
+            update_words(&now).unwrap(),
+            "Spawn 9.1.0 is ready to install."
+        );
+        now.stage = UpdateStage::Failed(UpdateProblem::NotGenuine);
+        assert!(update_words(&now).unwrap().contains("thrown away"));
     }
 
     #[test]

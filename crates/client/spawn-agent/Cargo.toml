@@ -18,7 +18,7 @@ path = "src/main.rs"
 [dependencies]
 getrandom.workspace = true
 sha2.workspace = true
-spawn-core = { workspace = true, features = ["install", "ipc", "transport"] }
+spawn-core = { workspace = true, features = ["install", "ipc", "transport", "update"] }
 spawn-proto.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true

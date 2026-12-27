@@ -170,8 +170,10 @@ impl ApplicationHandler<Wake> for Icon {
             Wake::Open => self.open_window(),
             Wake::Changed => match self.link.view() {
                 View::Replaced => events.exit(),
-                View::Outdated => {
-                    crate::window::start_installed(&["--background"]);
+                View::Outdated(version) => {
+                    let mut args = vec!["--background"];
+                    args.extend(crate::agent::hello_again(version.as_deref()));
+                    crate::window::start_installed(&args);
                     events.exit();
                 }
                 View::State(state, _) => {

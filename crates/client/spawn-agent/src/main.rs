@@ -109,6 +109,16 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Command::Update => match console::update() {
+            Ok(message) => {
+                println!("{message}");
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        },
         Command::AskForHelp(text) => match console::help_me(&text) {
             Ok(message) => {
                 println!("{message}");

@@ -12,10 +12,11 @@ use spawn_core::{
     ipc::Address,
     net::{self, Relays},
     paths,
+    update::Source,
 };
 use spawn_proto::{EnrollToken, NodeId, PublicKeyBytes};
 
-use crate::host;
+use crate::{host, updates::Updates};
 
 /// Usage text for `--help` and configuration errors.
 pub const USAGE: &str = "\
@@ -27,6 +28,7 @@ usage: spawn-agent                    install from a setup file (what double-cli
                                       (run as administrator or with sudo)
        spawn-agent join NUMBER        join the server with this number (run as
                                       administrator or with sudo)
+       spawn-agent update             install the newest version of Spawn, if there is one
        spawn-agent help-me TEXT       ask whoever looks after this computer for help
        spawn-agent status             show whether the agent is installed and enrolled
        spawn-agent [options]          run in this window (for testing)
@@ -82,6 +84,8 @@ pub struct AgentConfig {
     /// The local channel for the Spawn window, where people accept and end
     /// access. `None`: only the control machine above, no questions.
     pub window: Option<Address>,
+    /// How to update the installed program; `None` leaves that to people.
+    pub updates: Option<Updates>,
     /// Heartbeat interval.
     pub heartbeat: Duration,
     /// Reconnect backoff floor.
@@ -119,6 +123,7 @@ impl AgentConfig {
             enroll_token_file: None,
             codes: CodeDirectory::Off,
             window: None,
+            updates: None,
             heartbeat: Duration::from_secs(30),
             backoff_min: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),
@@ -179,6 +184,8 @@ pub enum Command {
     },
     /// Answer requests to connect in a terminal.
     Accept,
+    /// Install the newest version.
+    Update,
     /// Ask for help.
     AskForHelp(String),
     /// Join a server by its number.
@@ -216,6 +223,9 @@ pub enum ConfigError {
     /// The code directory setting is malformed.
     #[error("invalid code_directory (use default, off, or an https:// address)")]
     BadDirectory,
+    /// The settings for updates are wrong.
+    #[error("invalid {0}")]
+    BadUpdates(&'static str),
     /// The settings file is malformed or unreadable.
     #[error(transparent)]
     File(#[from] spawn_core::conf::ConfError),
@@ -273,6 +283,7 @@ fn subcommand(name: &str, args: impl Iterator<Item = String>) -> Result<Command,
         "service" => Command::Service,
         "code" => Command::Code { pause },
         "accept" => Command::Accept,
+        "update" => Command::Update,
         _ => Command::Status,
     })
 }
@@ -316,7 +327,9 @@ fn parse_with(
             }
             return Ok(Command::Join(number.join(" ")));
         }
-        Some(name @ ("install" | "uninstall" | "service" | "status" | "code" | "accept")) => {
+        Some(
+            name @ ("install" | "uninstall" | "service" | "status" | "code" | "accept" | "update"),
+        ) => {
             let name = name.to_owned();
             args.next();
             return subcommand(&name, args);
@@ -394,6 +407,9 @@ fn parse_with(
         None => CodeDirectory::for_relays(&relays),
     };
     config.relays = relays;
+    config.updates = Source::from_conf(&conf)
+        .map_err(ConfigError::BadUpdates)?
+        .and_then(Updates::of);
     config.window = window;
     config.node_id_file = Some(host::node_id_file(&config.key_file));
     config.enroll_token_file = Some(enroll_token_file(&config.key_file));

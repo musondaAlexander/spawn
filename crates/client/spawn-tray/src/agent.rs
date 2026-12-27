@@ -36,8 +36,9 @@ pub(crate) enum View {
     NotRunning,
     /// Another window or icon has taken over: this one closes.
     Replaced,
-    /// The installed program is a newer one: start that instead.
-    Outdated,
+    /// The installed program is another one: start that instead. The
+    /// agent's version, if it said so.
+    Outdated(Option<String>),
 }
 
 /// The connection. Dropping it closes it.
@@ -90,6 +91,26 @@ impl Link {
     }
 }
 
+/// Given to a window that starts because the agent has another version: the
+/// agent's version then. If the installed window is not of that version
+/// either, starting it over and over would not help.
+pub(crate) const STARTED_FOR: &str = "--started-for";
+
+fn outdated(state: &DeskState) -> bool {
+    let for_version = std::env::args().skip_while(|arg| arg != STARTED_FOR).nth(1);
+    other_version(&state.version, for_version.as_deref())
+}
+
+fn other_version(agent: &str, started_for: Option<&str>) -> bool {
+    agent != env!("CARGO_PKG_VERSION") && started_for != Some(agent)
+}
+
+/// The arguments for starting the installed program because this one is
+/// outdated.
+pub(crate) fn hello_again(version: Option<&str>) -> Vec<&str> {
+    version.map_or_else(Vec::new, |version| vec![STARTED_FOR, version])
+}
+
 fn hello(kind: ClientKind) -> WindowToAgent {
     WindowToAgent::Hello {
         ipc_ver: IPC_VER,
@@ -121,13 +142,17 @@ async fn keep_connected(
                 loop {
                     tokio::select! {
                         message = messages.recv() => match message {
+                            // The agent was updated: the installed window is new too.
+                            Some(AgentToWindow::State(state)) if outdated(&state) => {
+                                return show(View::Outdated(Some(state.version)));
+                            }
                             Some(AgentToWindow::State(state)) => {
                                 show(View::State(Box::new(state), Instant::now()));
                             }
                             // The window asks for an administrator itself.
                             Some(AgentToWindow::AdminNeeded) => {}
                             Some(AgentToWindow::Replaced) => return show(View::Replaced),
-                            Some(AgentToWindow::Outdated) => return show(View::Outdated),
+                            Some(AgentToWindow::Outdated) => return show(View::Outdated(None)),
                             None => break,
                         },
                         message = said.recv() => match message {
@@ -254,5 +279,27 @@ async fn join_server(stream: &mut impl ipc::Stream, number: String) -> Option<()
             Ok(Some(AgentToWindow::State(_))) => {}
             _ => return None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_starts_again_once_for_another_version() {
+        let own = env!("CARGO_PKG_VERSION");
+        assert!(!other_version(own, None));
+        assert!(other_version("99.0.0", None));
+        assert!(
+            !other_version("99.0.0", Some("99.0.0")),
+            "not over and over"
+        );
+        assert!(
+            other_version("99.1.0", Some("99.0.0")),
+            "but for the next one"
+        );
+        assert_eq!(hello_again(Some("9.0.0")), [STARTED_FOR, "9.0.0"]);
+        assert!(hello_again(None).is_empty());
     }
 }

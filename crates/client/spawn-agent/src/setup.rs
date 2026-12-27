@@ -97,6 +97,16 @@ fn read_trimmed(path: &Path) -> Option<String> {
 /// # Errors
 /// A message for the person running setup.
 pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String> {
+    install_over(progress).inspect_err(|_| {
+        // Nobody may be at the computer: a failed update must not leave it
+        // out of reach.
+        if spawn_core::update::updating() {
+            let _ = install::start_service(paths::AGENT_SERVICE);
+        }
+    })
+}
+
+fn install_over(progress: &mut Progress) -> Result<(), String> {
     let bundle = Bundle::read_own().map_err(|err| err.to_string())?;
     let purpose = purpose(&bundle).ok_or_else(|| {
         "this file is not a setup file, or it is damaged. Download the Spawn client \
@@ -324,7 +334,11 @@ fn add_window(program: &[u8], exe: &Path) -> Result<(), String> {
     // new one, as two icons. Whoever runs setup starts the new ones (the
     // setup window, for the person who ran it); everyone else signed in
     // gets theirs at their next sign-in.
-    install::end_program(exe);
+    // An update leaves them running: they start again by themselves when the
+    // new agent tells them its version, as the person they belong to.
+    if !spawn_core::update::updating() {
+        install::end_program(exe);
+    }
     install::install_file(program, exe, true).map_err(fail)?;
     install::add_autostart(WINDOW_NAME, exe, "--background").map_err(fail)?;
     install::add_start_menu_shortcut(

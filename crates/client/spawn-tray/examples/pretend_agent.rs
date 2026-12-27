@@ -25,6 +25,7 @@ fn state(name: &str) -> spawn_proto::ipc::DeskState {
         code: "813 542 116".into(),
         online: true,
         by_code: true,
+        version: env!("CARGO_PKG_VERSION").into(),
         may_accept: true,
         windows: u32::from(name != "unseen"),
         ..DeskState::default()
@@ -76,6 +77,10 @@ fn state(name: &str) -> spawn_proto::ipc::DeskState {
                     ],
                 }];
             }
+        }
+        "update" => {
+            state.controls = vec![control(2, "alex", "ALEX-PC", LinkState::Connected, 0)];
+            state.update.version = Some("0.5.0".into());
         }
         "removed" => state.controls = vec![control(1, "", "", LinkState::Removed, 0)],
         "asked" | "unseen" => state.ask = Some(ask),

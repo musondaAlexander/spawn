@@ -13,7 +13,7 @@ use crate::{
 
 /// Version of these messages. Agent and window are installed together; one
 /// that is still running after an update is told to restart.
-pub const IPC_VER: u16 = 3;
+pub const IPC_VER: u16 = 4;
 
 /// What kind of program is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +74,11 @@ pub enum WindowToAgent {
     /// The person looks at their tickets now, or has stopped to: they are
     /// kept fresh meanwhile.
     Reading(bool),
+    /// Look for a new version now.
+    LookForUpdate,
+    /// Install the new version that was found. Anyone at the computer may:
+    /// it can only be the newest release, checked by its signature.
+    Update,
 }
 
 /// Sent by the agent.
@@ -114,6 +119,49 @@ pub struct DeskState {
     pub joining: Joining,
     /// Asking for help.
     pub help: Help,
+    /// The version of the installed Spawn.
+    pub version: String,
+    /// A new version, or why there is none to be had.
+    pub update: Update,
+}
+
+/// Keeping Spawn up to date, as a window shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Update {
+    /// The new version there is (`0.4.0`).
+    pub version: Option<String>,
+    /// What happens now.
+    pub stage: UpdateStage,
+    /// Counts the looks since the agent started, so that somebody who asked
+    /// for one knows when it is over.
+    pub looks: u32,
+}
+
+/// How far an update is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpdateStage {
+    /// Nothing: with a version, it can be installed.
+    #[default]
+    Idle,
+    /// Fetching and checking it.
+    Fetching,
+    /// Setup runs; the agent restarts in a moment.
+    Installing,
+    /// The last try did not work.
+    Failed(UpdateProblem),
+    /// Updates are turned off here.
+    Off,
+}
+
+/// Why an update did not work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpdateProblem {
+    /// The releases cannot be reached.
+    Unreachable,
+    /// What came is not a release of Spawn's: it was thrown away.
+    NotGenuine,
+    /// It could not be saved or run.
+    Failed,
 }
 
 /// Asking for help, as a window shows it.

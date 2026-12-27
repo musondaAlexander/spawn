@@ -30,13 +30,14 @@ use spawn_core::{
     identity::{NodeIdentity, connect_code},
     ipc::Address,
     net::{self, Endpoint, Relays},
+    update::{Release, UpdateError},
 };
 use spawn_proto::{
     Arch, AskToControl, NodeId, Os, PublicKeyBytes, RequestId, Ticket, TicketProblem, ToTickets,
     close,
     ipc::{
         AgentToWindow, AskState, ClientKind, ControlState, DeskState, Help, Helper, JoinProblem,
-        JoinStage, Joining, LinkState, WindowToAgent,
+        JoinStage, Joining, LinkState, Update, UpdateProblem, UpdateStage, WindowToAgent,
     },
 };
 use tokio::{
@@ -54,6 +55,7 @@ use crate::{
     server,
     tickets::{self, Line},
     transport::{Status, Stop, link},
+    updates,
 };
 
 /// Unanswered or declined questions allowed in [`ASK_WINDOW`]; accepting one
@@ -110,6 +112,10 @@ pub(crate) enum Event {
         attempt: u32,
         answer: Result<Vec<Ticket>, TicketProblem>,
     },
+    /// A look for a new version is over.
+    Looked(Result<Option<Release>, UpdateError>),
+    /// An update runs now, or did not work.
+    Updating(Result<(), UpdateProblem>),
     /// A link's connection changed.
     Link {
         key: PublicKeyBytes,
@@ -185,6 +191,14 @@ struct Desk {
     too_old: Option<Line>,
     /// Windows whose person looks at the tickets.
     reading: HashSet<ClientId>,
+    update: Update,
+    /// The release that can be installed.
+    release: Option<Release>,
+    /// When to look for a new version next.
+    look_at: Instant,
+    looking_for_update: bool,
+    /// When setup started: by now this agent should be gone.
+    installing: Option<Instant>,
 }
 
 /// Runs the desk until `shutdown`, a new code, or (only if nobody can
@@ -251,6 +265,7 @@ pub(crate) async fn run(
         }
         desk.online = desk.is_online();
         desk.look_after_help();
+        desk.look_after_updates();
         desk.show();
     }
 }
@@ -265,6 +280,18 @@ impl Desk {
         by_code: bool,
     ) -> Self {
         let store = Store::beside(&config.key_file);
+        let update = Update {
+            stage: if config.updates.is_some() {
+                UpdateStage::Idle
+            } else {
+                UpdateStage::Off
+            },
+            ..Update::default()
+        };
+        if config.updates.is_some() {
+            // The setup file that installed this version.
+            let _ = std::fs::remove_dir_all(updates::folder(&config.key_file));
+        }
         Self {
             endpoint,
             home: if config.orchestrator_key.is_none() {
@@ -296,6 +323,11 @@ impl Desk {
             looking: false,
             too_old: None,
             reading: HashSet::new(),
+            update,
+            release: None,
+            look_at: Instant::now() + updates::FIRST_LOOK,
+            looking_for_update: false,
+            installing: None,
         }
     }
 
@@ -432,6 +464,14 @@ impl Desk {
                 attempt,
                 answer,
             } => self.heard_tickets(&from, attempt, answer),
+            Event::Looked(found) => self.looked_for_update(found),
+            Event::Updating(result) => match result {
+                Ok(()) => {
+                    self.update.stage = UpdateStage::Installing;
+                    self.installing = Some(Instant::now());
+                }
+                Err(problem) => self.update.stage = UpdateStage::Failed(problem),
+            },
             Event::Ask(ask) => self.ask(ask),
             Event::Withdrawn(id) => {
                 self.grants.remove(&id);
@@ -549,6 +589,78 @@ impl Desk {
         };
         control.node_id = node_id;
         self.let_in(control);
+    }
+
+    // ---- new versions ---------------------------------------------------
+
+    fn busy_updating(&self) -> bool {
+        matches!(
+            self.update.stage,
+            UpdateStage::Fetching | UpdateStage::Installing
+        )
+    }
+
+    fn look_after_updates(&mut self) {
+        let Some(updates) = &self.config.updates else {
+            return;
+        };
+        if self
+            .installing
+            .is_some_and(|since| since.elapsed() >= updates::SETUP_TIME)
+        {
+            tracing::error!("the update did not finish");
+            self.installing = None;
+            self.update.stage = UpdateStage::Failed(UpdateProblem::Failed);
+        }
+        if Instant::now() < self.look_at || self.looking_for_update || self.busy_updating() {
+            return;
+        }
+        self.looking_for_update = true;
+        self.look_at = Instant::now() + updates::LOOK_AGAIN;
+        let (updates, events) = (updates.clone(), self.events.clone());
+        tokio::spawn(async move {
+            let found = updates.look().await;
+            let _ = events.send(Event::Looked(found)).await;
+        });
+    }
+
+    fn looked_for_update(&mut self, found: Result<Option<Release>, UpdateError>) {
+        self.looking_for_update = false;
+        self.update.looks += 1;
+        if self.busy_updating() {
+            return;
+        }
+        match found {
+            Ok(release) => {
+                self.update.version = release.as_ref().map(|new| new.version.to_string());
+                self.update.stage = UpdateStage::Idle;
+                self.release = release;
+            }
+            // What was found before still stands.
+            Err(err) => {
+                tracing::info!(%err, "cannot look for a new version");
+                self.update.stage = UpdateStage::Failed(updates::problem(err));
+            }
+        }
+    }
+
+    fn install_update(&mut self) {
+        // One at a time: a second click changes nothing.
+        if self.busy_updating() {
+            return;
+        }
+        let (Some(updates), Some(release)) = (&self.config.updates, &self.release) else {
+            return;
+        };
+        tracing::info!(version = %release.version, "an update was asked for");
+        self.update.stage = UpdateStage::Fetching;
+        let (updates, release) = (updates.clone(), release.clone());
+        let folder = updates::folder(&self.config.key_file);
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            let result = updates.install(&release, folder).await;
+            let _ = events.send(Event::Updating(result)).await;
+        });
     }
 
     // ---- asking for help ------------------------------------------------
@@ -836,6 +948,8 @@ impl Desk {
             }
             WindowToAgent::Say { text } => self.ask_helper(ToTickets::Say { text }),
             WindowToAgent::Solved => self.ask_helper(ToTickets::Solved),
+            WindowToAgent::LookForUpdate => self.look_at = Instant::now(),
+            WindowToAgent::Update => self.install_update(),
             WindowToAgent::Reading(reading) => {
                 if reading {
                     self.reading.insert(client);
@@ -942,6 +1056,8 @@ impl Desk {
             windows: 0,
             joining: self.joining,
             help: self.help.clone(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            update: self.update.clone(),
         };
         let mut windows: HashMap<String, u32> = HashMap::new();
         for client in self.clients.values() {

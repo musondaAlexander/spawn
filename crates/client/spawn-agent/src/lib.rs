@@ -15,7 +15,9 @@ mod server;
 pub mod setup;
 mod tickets;
 pub mod transport;
+mod updates;
 
 pub use config::{AgentConfig, ConfigError};
 pub use controls::start_over;
 pub use transport::{AgentError, Status, Stop, run};
+pub use updates::Updates;

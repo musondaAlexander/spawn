@@ -9,7 +9,7 @@ use spawn_proto::{
     TicketProblem,
     ipc::{
         AgentToWindow, AskState, ClientKind, DeskState, IPC_VER, JoinProblem, JoinStage, LinkState,
-        WindowToAgent,
+        UpdateProblem, UpdateStage, WindowToAgent,
     },
     read_frame, write_frame,
 };
@@ -205,6 +205,90 @@ pub async fn help_me_at(address: &Address, text: &str) -> Result<String, String>
             }
             Some(Err(problem)) => return Err(ticket_words(problem).to_owned()),
         }
+    }
+}
+
+/// `spawn-agent update`: installs the newest version if there is one; for
+/// `main`.
+///
+/// # Errors
+/// A message for the person at the terminal.
+pub fn update() -> Result<String, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| err.to_string())?
+        .block_on(update_at(&Address::installed()))
+}
+
+/// Has the agent at `address` look for a new version and install it. Returns
+/// once setup runs, which then restarts the agent.
+///
+/// # Errors
+/// As [`update`].
+pub async fn update_at(address: &Address) -> Result<String, String> {
+    let gone = || "Spawn Agent stopped. Start it again, then try again.".to_owned();
+    let mut stream = open(address).await?;
+    let hello = WindowToAgent::Hello {
+        ipc_ver: IPC_VER,
+        kind: ClientKind::Console,
+    };
+    write_frame(&mut stream, &hello).await.map_err(|_| gone())?;
+    let mut looks = None;
+    let mut started = false;
+    loop {
+        let state = match read_frame::<_, AgentToWindow>(&mut stream).await {
+            Ok(Some(AgentToWindow::State(state))) => state,
+            Ok(Some(_)) => return Err(gone()),
+            // Setup has stopped the agent already.
+            _ if started => return Ok("Installing. Spawn restarts in a moment.".into()),
+            _ => return Err(gone()),
+        };
+        let now = &state.update;
+        let Some(before) = looks else {
+            if now.stage == UpdateStage::Off {
+                return Err("Updates are turned off on this computer (agent.conf).".into());
+            }
+            looks = Some(now.looks);
+            write_frame(&mut stream, &WindowToAgent::LookForUpdate)
+                .await
+                .map_err(|_| gone())?;
+            continue;
+        };
+        if now.looks == before {
+            continue;
+        }
+        match (now.stage, &now.version) {
+            (UpdateStage::Failed(problem), _) => return Err(update_words(problem).to_owned()),
+            (UpdateStage::Installing, Some(version)) => {
+                return Ok(format!(
+                    "Installing version {version}. Spawn restarts in a moment."
+                ));
+            }
+            (UpdateStage::Idle, None) => {
+                return Ok(format!("Version {} is the newest.", state.version));
+            }
+            (UpdateStage::Idle, Some(_)) if !started => {
+                started = true;
+                write_frame(&mut stream, &WindowToAgent::Update)
+                    .await
+                    .map_err(|_| gone())?;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Why there was no update, and what to do.
+fn update_words(problem: UpdateProblem) -> &'static str {
+    match problem {
+        UpdateProblem::Unreachable => {
+            "New versions cannot be reached. Check the internet connection and try again."
+        }
+        UpdateProblem::NotGenuine => {
+            "What was downloaded is not a genuine release of Spawn, so it was thrown away."
+        }
+        UpdateProblem::Failed => "The update could not be installed. The agent's log says why.",
     }
 }
 
