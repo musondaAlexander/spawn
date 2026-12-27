@@ -34,6 +34,7 @@ use spawn_orch_relay::{
     NodeDirectory, PublicKeyBytes, Relay, RelayConfig, Sessions,
 };
 use spawn_orch_scheduler::Scheduler;
+use spawn_orch_tickets::Tickets;
 use spawn_orch_web::{
     Dashboard, SetupFile, SetupFiles, SetupPlatform, WebConfig, WebState, dashboard_router, router,
 };
@@ -149,6 +150,7 @@ async fn app_with(calls: Option<(Caller, String)>) -> App {
         spawn_orch_audit::migrator(),
         spawn_orch_registry::migrator(),
         spawn_orch_scheduler::migrator(),
+        spawn_orch_tickets::migrator(),
     ])
     .await
     .unwrap();
@@ -159,7 +161,7 @@ async fn app_with(calls: Option<(Caller, String)>) -> App {
     let scheduler = Scheduler::new(
         db.clone(),
         Arc::new(SystemClock),
-        events,
+        events.clone(),
         registry.clone(),
         Arc::new(Sessions::default()),
         dir.path().to_path_buf(),
@@ -170,7 +172,8 @@ async fn app_with(calls: Option<(Caller, String)>) -> App {
         HOST.parse().unwrap(),
         Arc::new(Setup),
         calls,
-    );
+    )
+    .with_tickets(Tickets::new(db.clone(), Arc::new(SystemClock), events));
     let (api, _upkeep) = router(
         WebState::new(metrics_handle(), Vec::new(), registry.clone())
             .with_scheduler(scheduler)
@@ -465,6 +468,8 @@ async fn every_page_and_form_needs_a_session() {
         "/activity/j_1/output?computer=n_1".into(),
         "/activity/j_1/download?computer=n_1".into(),
         "/add".into(),
+        "/tickets".into(),
+        "/tickets/k_1".into(),
         format!("/connect/{id}"),
         format!("/computers/{id}"),
         "/calls/c_1".into(),
@@ -504,11 +509,15 @@ fn forms(id: &str) -> Vec<String> {
         "/calls/c_1/cancel".into(),
         "/activity/j_1/stop".into(),
         "/add/windows".into(),
+        "/tickets/k_1/reply".into(),
+        "/tickets/k_1/take".into(),
+        "/tickets/k_1/close".into(),
         "/logout".into(),
     ]
 }
 
-const FIELDS: &str = "name=PC&device_type=laptop&purpose=support&reason=r&command=whoami&code=1";
+const FIELDS: &str =
+    "text=hello&name=PC&device_type=laptop&purpose=support&reason=r&command=whoami&code=1";
 
 /// Another website open in the same browser cannot use the dashboard, even
 /// if the browser sent the cookie.
@@ -624,6 +633,9 @@ async fn permissions_are_the_tokens() {
         format!("/computers/{active}/rename"),
         "/activity/j_1/stop".to_owned(),
         "/add/windows".into(),
+        "/tickets/k_1/reply".into(),
+        "/tickets/k_1/take".into(),
+        "/tickets/k_1/close".into(),
     ] {
         let answer = app.submit(&viewer, &path, FIELDS).await;
         assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
@@ -634,6 +646,8 @@ async fn permissions_are_the_tokens() {
         "/activity/j_1/output?computer=n_1",
         "/activity/j_1/download?computer=n_1",
         "/add",
+        "/tickets",
+        "/tickets/k_1",
     ] {
         let answer = app.open(path, Some(&viewer.cookie)).await;
         assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
@@ -643,6 +657,7 @@ async fn permissions_are_the_tokens() {
         .await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(!page.text.contains("Run a command") && !page.text.contains("Remove this"));
+    assert!(!page.text.contains("href=\"/tickets\""), "nor tickets");
 
     assert_eq!(app.status(&id).await, NodeStatus::Pending);
     assert_eq!(app.status(&active).await, NodeStatus::Active);

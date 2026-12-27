@@ -21,6 +21,7 @@ spawn-api.workspace = true
 spawn-orch-registry.workspace = true
 spawn-orch-relay.workspace = true
 spawn-orch-scheduler.workspace = true
+spawn-orch-tickets.workspace = true
 futures-core.workspace = true
 tokio = { workspace = true, features = ["sync", "time", "rt"] }
 thiserror.workspace = true

@@ -19,6 +19,7 @@
 mod pages;
 mod server;
 mod sessions;
+mod tickets;
 mod view;
 
 use std::{
@@ -41,6 +42,7 @@ use spawn_api::{ApiError, ErrorCode, dashboard::DashboardLink};
 use spawn_orch_registry::{AuthError, Principal, Registry};
 use spawn_orch_relay::{Caller, Uplink};
 use spawn_orch_scheduler::Scheduler;
+use spawn_orch_tickets::Tickets;
 use tower::ServiceBuilder;
 use tower_http::{
     catch_panic::CatchPanicLayer,
@@ -120,6 +122,7 @@ struct Inner {
     store: Mutex<Store>,
     /// This machine's own connect code, for a server to compare.
     own_code: String,
+    tickets: Option<Tickets>,
     /// A controller's link to a server, and where that server's dashboard
     /// opens on this computer.
     uplink: Option<(Uplink, Option<SocketAddr>)>,
@@ -167,6 +170,7 @@ impl Dashboard {
             calls,
             store: Mutex::new(Store::default()),
             own_code,
+            tickets: None,
             uplink: None,
             server: None,
             tunnelled: false,
@@ -180,6 +184,12 @@ impl Dashboard {
             None => tracing::error!("a dashboard in use cannot be changed"),
         }
         self
+    }
+
+    /// Adds the pages for people asking for help.
+    #[must_use]
+    pub fn with_tickets(self, tickets: Tickets) -> Self {
+        self.set(|inner| inner.tickets = Some(tickets))
     }
 
     /// Lets this controller join a server. `address` is where that server's
@@ -256,6 +266,8 @@ struct Signed {
     place: Option<String>,
     /// This controller can join a server.
     can_join: bool,
+    /// Tickets that are not closed, for those who may read them.
+    tickets: Option<i64>,
 }
 
 fn cookie(headers: &HeaderMap) -> Option<&str> {
@@ -351,11 +363,19 @@ async fn signed_in(
     };
     match dashboard.0.registry.renew(&session.principal).await {
         Ok(principal) => {
+            let tickets = match &dashboard.0.tickets {
+                Some(tickets) => tickets.open_count(&principal).await.unwrap_or_else(|err| {
+                    tracing::error!(%err, "cannot count the tickets");
+                    None
+                }),
+                None => None,
+            };
             request.extensions_mut().insert(Signed {
                 principal,
                 csrf: session.csrf,
                 place: dashboard.0.server.as_ref().map(|(_, name)| name.clone()),
                 can_join: dashboard.0.uplink.is_some(),
+                tickets,
             });
             next.run(request).await
         }
@@ -526,6 +546,11 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
         .route("/activity/{id}/stop", post(pages::stop))
         .route("/add", get(pages::add))
         .route("/add/{platform}", post(pages::setup_file))
+        .route("/tickets", get(tickets::tickets))
+        .route("/tickets/{id}", get(tickets::ticket))
+        .route("/tickets/{id}/reply", post(tickets::reply))
+        .route("/tickets/{id}/take", post(tickets::take))
+        .route("/tickets/{id}/close", post(tickets::close))
         .route("/server", get(server::server))
         .route("/server/join", post(server::join))
         .route("/server/leave", post(server::leave))

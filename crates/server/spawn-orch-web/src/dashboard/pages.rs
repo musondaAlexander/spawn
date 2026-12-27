@@ -300,6 +300,8 @@ pub(super) struct Frame {
     /// Offer the pages of the server edition.
     pub(super) can_join: bool,
     pub(super) controllers: bool,
+    /// Tickets that are not closed; `None` hides the page.
+    pub(super) tickets: Option<i64>,
 }
 
 impl Frame {
@@ -313,6 +315,7 @@ impl Frame {
             place: signed.place.clone(),
             can_join: person && signed.can_join,
             controllers: person && signed.place.is_some(),
+            tickets: signed.tickets,
         }
     }
 }
@@ -766,6 +769,8 @@ struct ComputerPage {
     can_call: bool,
     can_remove: bool,
     can_rename: bool,
+    /// The person there asks for help: the ticket, and what it is about.
+    asks: Option<(String, String)>,
     owner: String,
     hostname: String,
     /// Still called what the computer calls itself: offer a name at once.
@@ -851,6 +856,7 @@ async fn computer_page(
                 && by.has(Scope::NodeApprove),
             can_remove: active && by.has(Scope::NodeRevoke),
             can_rename: active && by.has(Scope::NodeApprove),
+            asks: super::tickets::asked_by(dashboard, by, &node.node_id).await?,
             owner: node.owner.clone().unwrap_or_default(),
             hostname: node.hostname.clone(),
             unnamed: node.display_name == node.hostname,

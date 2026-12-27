@@ -46,6 +46,7 @@ use crate::{
     exec::{self, JobSlots},
     health::HealthProbe,
     host,
+    tickets::Line,
 };
 
 /// Time allowed for the orchestrator to answer `Hello` or `Enroll`.
@@ -69,6 +70,8 @@ pub struct Status {
     pub waiting: bool,
     /// Commands the control machine is running here now.
     pub running: u32,
+    /// The connection itself, for requests from this side.
+    pub(crate) line: Option<Line>,
 }
 
 /// Why [`run`] returned.
@@ -511,6 +514,7 @@ async fn control(
         connected: true,
         display_name: Some(display_name),
         route,
+        line: Some(Line(connection.clone())),
         ..Status::default()
     });
 

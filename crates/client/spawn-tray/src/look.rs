@@ -248,9 +248,51 @@ pub(crate) fn text(ui: &mut Ui, words: &str) {
     ui.label(RichText::new(words).size(15.0));
 }
 
-pub(crate) fn small(ui: &mut Ui, words: &str) {
+pub(crate) fn small(ui: &mut Ui, words: &str) -> Response {
     let colour = colours(ui).soft;
-    ui.label(RichText::new(words).size(13.5).color(colour));
+    ui.label(RichText::new(words).size(13.5).color(colour))
+}
+
+/// One message in a conversation; `theirs` came from the other side.
+pub(crate) fn said(ui: &mut Ui, words: &str, theirs: bool) {
+    let colours = colours(ui);
+    let (fill, ink) = if theirs {
+        (colours.lcd, colours.lcd_ink)
+    } else {
+        (Color32::TRANSPARENT, colours.ink)
+    };
+    Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, if theirs { fill } else { colours.rule }))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(words).size(15.0).color(ink));
+        });
+}
+
+/// Where a message is written.
+pub(crate) fn message_field(ui: &mut Ui, label: &Response, typed: &mut String, enabled: bool) {
+    let colours = colours(ui);
+    let width = ui.available_width();
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        visuals.extreme_bg_color = colours.ground;
+        visuals.selection.stroke = Stroke::new(2.0, colours.live);
+        visuals.text_cursor.stroke = Stroke::new(2.0, colours.ink);
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, colours.soft);
+        ui.add_enabled(
+            enabled,
+            egui::TextEdit::multiline(typed)
+                .font(FontId::proportional(15.0))
+                .margin(Margin::symmetric(10, 8))
+                .desired_width(width)
+                .desired_rows(3)
+                .char_limit(spawn_proto::MAX_MESSAGE),
+        )
+        .labelled_by(label.id);
+    });
 }
 
 /// What a button is for decides how it looks.

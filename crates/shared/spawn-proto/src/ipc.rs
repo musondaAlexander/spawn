@@ -5,11 +5,15 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{bytes::PublicKeyBytes, ids::RequestId};
+use crate::{
+    bytes::PublicKeyBytes,
+    ids::RequestId,
+    tickets::{Ticket, TicketProblem},
+};
 
 /// Version of these messages. Agent and window are installed together; one
 /// that is still running after an update is told to restart.
-pub const IPC_VER: u16 = 2;
+pub const IPC_VER: u16 = 3;
 
 /// What kind of program is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,10 +64,24 @@ pub enum WindowToAgent {
         /// The server's number, as typed.
         number: String,
     },
+    /// Ask for help, or add to what was asked. Anyone at the computer may.
+    Say {
+        /// What the person wrote.
+        text: String,
+    },
+    /// What they asked for help with is solved. Anyone at the computer may.
+    Solved,
+    /// The person looks at their tickets now, or has stopped to: they are
+    /// kept fresh meanwhile.
+    Reading(bool),
 }
 
 /// Sent by the agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "sent one at a time, never kept in numbers"
+)]
 pub enum AgentToWindow {
     /// The state now; sent after `Hello` and on every change.
     State(DeskState),
@@ -94,6 +112,32 @@ pub struct DeskState {
     pub windows: u32,
     /// The latest try to join a server.
     pub joining: Joining,
+    /// Asking for help.
+    pub help: Help,
+}
+
+/// Asking for help, as a window shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Help {
+    /// Who would get it: the server this computer joined, else whoever has
+    /// access. `None` if there is nobody.
+    pub to: Option<Helper>,
+    /// This computer's latest tickets there, newest first.
+    pub tickets: Vec<Ticket>,
+    /// Counts what was sent, so that a window knows its own message from an
+    /// earlier one.
+    pub attempt: u32,
+    /// How the last one went; `None` while it is on its way.
+    pub sent: Option<Result<(), TicketProblem>>,
+}
+
+/// Who gets a request for help.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Helper {
+    /// Their name; empty for the control machine of the setup file.
+    pub name: String,
+    /// Whether they can be reached now.
+    pub connected: bool,
 }
 
 /// A try to join a server.

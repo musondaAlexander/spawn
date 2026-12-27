@@ -398,6 +398,19 @@ impl Registry {
         Ok(rows.into_iter().collect())
     }
 
+    /// The name of a user, for the person at a computer that this user
+    /// helps. An approved controller's user is called after who runs it.
+    ///
+    /// # Errors
+    /// [`RegistryError::Store`].
+    pub async fn helper_name(&self, user_id: &str) -> Result<Option<String>, RegistryError> {
+        let name: Option<String> = sqlx::query_scalar("SELECT name FROM users WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_optional(self.db.reader())
+            .await?;
+        Ok(name.map(|name| crate::short_name(&name).to_owned()))
+    }
+
     /// A stored token's principal, if the token is still good.
     fn principal(&self, row: TokenRow) -> Result<Principal, AuthError> {
         if row.revoked_at.is_some() {

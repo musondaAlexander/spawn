@@ -171,6 +171,21 @@ main > details + details { margin-top: -1rem; }
 .output[data-empty] pre { background: none; color: var(--soft); padding: 0; font-family: var(--text); }
 .output.stderr:not([data-empty]) pre { border-left: 4px solid #f0917f; }
 
+/* Tickets */
+span[data-live] { display: inline; }
+.count { display: inline-block; min-width: 1.5em; padding: .125rem .375rem; border-radius: 1em; background: var(--lcd); color: var(--lcd-ink); font: 600 .875rem/1.25 var(--digits); text-align: center; }
+main > .asks { margin: 0; max-width: none; padding-inline: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.talk { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.25rem; max-width: 44rem; }
+.talk li { justify-self: start; max-width: 85%; display: grid; gap: .25rem; }
+.talk .ours { justify-self: end; }
+.talk p { max-width: none; }
+.talk .by { color: var(--soft); font-size: .9375rem; }
+.talk .ours .by { text-align: right; }
+.talk .said { background: var(--paper); border: 1px solid var(--rule); border-radius: .125rem .75rem .75rem; padding: .625rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk .ours .said { background: var(--lcd); color: var(--lcd-ink); border-color: transparent; border-radius: .75rem .125rem .75rem .75rem; }
+.run textarea.words { font-family: var(--text); }
+.run:has(.words) { max-width: 44rem; }
+
 /* Adding one */
 .steps { display: grid; gap: 2rem; margin: 0; padding: 0; list-style: none; counter-reset: step; }
 .steps li { counter-increment: step; display: grid; gap: .625rem; padding-left: 3.5rem; position: relative; }

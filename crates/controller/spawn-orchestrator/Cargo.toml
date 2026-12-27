@@ -31,6 +31,7 @@ spawn-orch-kernel.workspace = true
 spawn-orch-registry.workspace = true
 spawn-orch-relay.workspace = true
 spawn-orch-scheduler.workspace = true
+spawn-orch-tickets.workspace = true
 spawn-orch-web.workspace = true
 tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 thiserror.workspace = true

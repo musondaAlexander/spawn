@@ -26,6 +26,7 @@ mod ask;
 mod jobs;
 mod joins;
 mod sessions;
+mod tickets;
 mod uplink;
 
 use std::{
@@ -66,8 +67,9 @@ pub use spawn_core::{
 };
 /// Protocol types that appear in the relay's interfaces.
 pub use spawn_proto::{
-    Arch, Digest, EnrollToken, HealthSummary, NodeId, Os, OutputStream, PublicKeyBytes, Shell,
-    SignInCode,
+    Arch, Digest, EnrollToken, FromTickets, HealthSummary, NodeId, Os, OutputStream,
+    PublicKeyBytes, Shell, SignInCode, Ticket, TicketMessage, TicketProblem, TicketStatus,
+    ToTickets,
 };
 pub use uplink::{Uplink, UplinkError, UplinkStage, UplinkView};
 
@@ -169,6 +171,11 @@ pub trait NodeDirectory: Send + Sync + 'static {
         _node: JoiningNode,
     ) -> impl Future<Output = Result<NodeId, EnrollDenied>> + Send {
         std::future::ready(Err(EnrollDenied::Refused))
+    }
+
+    /// A connected node asks about its tickets.
+    fn ticket(&self, _node: NodeId, _asked: ToTickets) -> impl Future<Output = FromTickets> + Send {
+        std::future::ready(FromTickets::Refused(TicketProblem::Unavailable))
     }
 
     /// What is thought of the controller with this key.
@@ -639,6 +646,12 @@ async fn serve<D: NodeDirectory>(connection: Connection, context: Context<D>) {
         connection.clone(),
     );
     tracing::info!(node = %node_id, %remote, "node connected");
+    // Ends with the connection.
+    tokio::spawn(tickets::serve(
+        connection.clone(),
+        node_id.clone(),
+        Arc::clone(&context.directory),
+    ));
 
     loop {
         match read_frame::<_, NodeToServer>(&mut recv).await {

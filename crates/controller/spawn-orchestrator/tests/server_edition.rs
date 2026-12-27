@@ -265,6 +265,45 @@ fn id_after<'a>(html: &'a str, prefix: &str) -> &'a str {
     &rest[..rest.find(['"', '/']).unwrap()]
 }
 
+/// The server's name, as its own dashboard shows it.
+fn name_of(boss: &Browser) -> String {
+    let home = boss.get("/").unwrap().body;
+    let rest = home.split("Spawn <span>on ").nth(1).unwrap();
+    rest[..rest.find('<').unwrap()].to_owned()
+}
+
+/// What a person at the computer sees in their window once it `fits`, while
+/// they look at their tickets.
+async fn window_state(
+    window: &Address,
+    fits: impl Fn(&spawn_proto::ipc::DeskState) -> bool,
+) -> spawn_proto::ipc::DeskState {
+    use spawn_proto::{
+        ipc::{AgentToWindow, ClientKind, IPC_VER, WindowToAgent},
+        read_frame, write_frame,
+    };
+    let mut stream = spawn_core::ipc::connect(window).await.unwrap();
+    let hello = WindowToAgent::Hello {
+        ipc_ver: IPC_VER,
+        kind: ClientKind::Console,
+    };
+    write_frame(&mut stream, &hello).await.unwrap();
+    write_frame(&mut stream, &WindowToAgent::Reading(true))
+        .await
+        .unwrap();
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            match read_frame::<_, AgentToWindow>(&mut stream).await {
+                Ok(Some(AgentToWindow::State(state))) if fits(&state) => return state,
+                Ok(Some(_)) => {}
+                other => panic!("the window lost the agent: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the window never showed it")
+}
+
 /// A computer with the public client setup: nobody has access to it.
 fn client(dir: &Path, codes: &CodeDirectory) -> (Address, String, watch::Receiver<Status>) {
     let mut config = AgentConfig::by_code(dir.join("node.key"));
@@ -412,6 +451,40 @@ async fn a_controller_and_a_computer_work_through_a_server_until_removed() {
         // On record under the controller's own name, for the server's people.
         assert!(boss.get(&job).unwrap().body.contains("alex on "));
 
+        // The person there asks for help: it goes to the server, where the
+        // whole team sees it.
+        let asked = runtime.block_on(console::help_me_at(&window, "Nothing <b>prints</b>"));
+        assert_eq!(asked.unwrap(), "Sent. This is ticket 1.");
+        let list = through.sees("/tickets", "FRONT DESK").body;
+        assert!(
+            !list.contains("<b>prints"),
+            "what people write is text: {list}"
+        );
+        let ticket = format!("/tickets/{}", id_after(&list, "href=\"/tickets/"));
+        assert!(through.get(&computer).unwrap().body.contains(&ticket));
+        let answer = format!("{ticket}/reply");
+        let sent = through.submit(&ticket, &answer, "text=Is+the+printer+on%3F");
+        assert_eq!(sent.status, 303, "{}", sent.body);
+        // They read the answer in their window, by a name they know.
+        let seen = runtime.block_on(window_state(&window, |state| {
+            state
+                .help
+                .tickets
+                .first()
+                .is_some_and(|t| t.messages.len() == 2)
+        }));
+        assert_eq!(seen.help.to.unwrap().name, name_of(&boss));
+        let shown = &seen.help.tickets[0];
+        assert_eq!(shown.messages[1].text, "Is the printer on?");
+        assert_eq!(shown.messages[1].from.as_deref(), Some("alex"));
+        assert_eq!(shown.taken_by.as_deref(), Some("alex"));
+        let more = runtime.block_on(console::help_me_at(&window, "Now it prints"));
+        assert_eq!(more.unwrap(), "Sent. This is ticket 1.", "one conversation");
+        through.sees(&ticket, "Now it prints");
+        let close = format!("{ticket}/close");
+        assert_eq!(through.submit(&ticket, &close, "").status, 303);
+        assert!(boss.sees(&ticket, "This ticket is closed").status == 200);
+
         // Nobody is removed without a reason.
         assert!(!server.admin(&["remove-controller", &id]).0);
         // Removed: its open pages stop working at once, and so does the link.
@@ -532,6 +605,19 @@ async fn demo() {
                 let ran = boss.submit(&computer, &format!("{computer}/run"), &fields);
                 boss.sees(ran.header("location").unwrap(), "Finished");
             }
+        }
+        for (at, words) in [
+            (1, "Nothing prints since this morning. The printer is on."),
+            (
+                3,
+                "The scanner app asks for an update every time I open it.",
+            ),
+        ] {
+            wait_for("a ticket", || {
+                runtime
+                    .block_on(console::help_me_at(&clients[at].0, words))
+                    .ok()
+            });
         }
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/demo");
         std::fs::create_dir_all(&dir).unwrap();

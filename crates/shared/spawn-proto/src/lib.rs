@@ -21,6 +21,7 @@ mod ids;
 pub mod ipc;
 mod join;
 mod messages;
+mod tickets;
 mod token;
 mod types;
 mod version;
@@ -31,6 +32,9 @@ pub use framing::{FrameError, MAX_FRAME_LEN, decode, encode, read_frame, write_f
 pub use ids::{JobId, NodeId, RequestId};
 pub use join::{FromServer, SignInCode, ToServer};
 pub use messages::{NodeToServer, ServerToNode};
+pub use tickets::{
+    FromTickets, MAX_MESSAGE, Ticket, TicketMessage, TicketProblem, TicketStatus, ToTickets,
+};
 pub use token::EnrollToken;
 pub use types::{Arch, HealthSummary, Os, OutputStream, Shell};
 pub use version::{MIN_PROTO_VER, PROTO_VER, UnsupportedVersion, negotiate};

@@ -209,3 +209,13 @@ Until now a computer needed a setup file made by a controller. The public client
 - **Joining, leaving and opening a server need `node:approve`** and are audited on the controller, so Claude's key cannot. On the server, joining, approving and removing are audited.
 - **`spawn admin` manages controllers** on a server without a screen, so there are no new API routes and G7 is unchanged. It is on the list of commands Claude may not run.
 - **Known limits:** `spawn` and Claude Code on a controller reach only that controller's own computers, not the server's; an approved controller reaches every computer of its server; macOS has no 127.0.0.2 by default, so opening a server from a Mac would need another way.
+
+### 2026-12-27: Tickets (S11, first part)
+**Decided by the user:** anyone signed in at a computer may ask for help, without being an administrator; the ticket goes to the server the computer joined, or to the controller if there is none.
+- **One conversation at a time for each computer.** What the person writes goes to the open ticket, or starts one. They do not have to choose between a new ticket and an answer, and an index in the database guarantees it. Closed is terminal: the next message is a new ticket.
+- **One helper.** The agent chooses it (a joined server, then the setup file's control machine, then an accepted one, connected ones first) and shows its name. Sending to everyone with access would show private words to people who need not see them, and leave each of them thinking another one answers.
+- **A stream for each request**, opened by the node on the connection it has (`spawn_proto::ToTickets`), not the control stream's `Ticket` message, which has no answer. `PROTO_VER` and G9's vectors are unchanged. An older control machine never takes such a stream; the agent notices after 12 seconds and says so.
+- **No new scopes.** Reading needs `job:read` and answering `node:exec`: whoever may see output and run commands there. Viewers get neither. New scopes would have changed the roles' defaults, which guard G7 pins.
+- **What people write is untrusted**, shown only as text, limited to 2000 characters and 10 messages a minute, and never copied into the audit log, which records who opened, took, answered and closed.
+- **Left out:** *Let Claude fix this automatically* (SPAWN.md §4.2). It needs consent and policy (S9, S10) first: until then hostile ticket text could steer something that runs commands with full rights (guard G10).
+- **Known limits:** everybody signed in at a computer sees its tickets; the icon near the clock does not announce an answer yet; `spawn` and Claude cannot read tickets.

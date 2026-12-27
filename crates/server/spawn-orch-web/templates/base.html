@@ -15,6 +15,7 @@
   <a class="brand" href="/">Spawn{% if let Some(place) = frame.place %} <span>on {{ place }}</span>{% endif %}</a>
   <nav aria-label="Main">
     <a href="/"{% if frame.section == "computers" %} aria-current="page"{% endif %}>Computers</a>
+    {% if let Some(open) = frame.tickets %}<a href="/tickets"{% if frame.section == "tickets" %} aria-current="page"{% endif %}>Tickets <span data-live id="live-count">{% if *open > 0 %}<b class="count" aria-label="{{ open }} open">{{ open }}</b>{% endif %}</span></a>{% endif %}
     <a href="/activity"{% if frame.section == "activity" %} aria-current="page"{% endif %}>Activity</a>
     <a href="/add"{% if frame.section == "add" %} aria-current="page"{% endif %}>Add a computer</a>
     {% if frame.controllers %}<a href="/controllers"{% if frame.section == "controllers" %} aria-current="page"{% endif %}>Controllers</a>{% endif %}

@@ -6,6 +6,7 @@ use std::io::{self, IsTerminal, Write};
 
 use spawn_core::ipc::{self as channel, Address};
 use spawn_proto::{
+    TicketProblem,
     ipc::{
         AgentToWindow, AskState, ClientKind, DeskState, IPC_VER, JoinProblem, JoinStage, LinkState,
         WindowToAgent,
@@ -149,6 +150,73 @@ pub async fn join_at(address: &Address, number: &str) -> Result<String, String> 
                 return Err("Spawn Agent was updated. Run this command again.".into());
             }
             _ => return Err(gone()),
+        }
+    }
+}
+
+/// `spawn-agent help-me`: sends `text` to whoever looks after this computer;
+/// for `main`.
+///
+/// # Errors
+/// A message for the person at the terminal.
+pub fn help_me(text: &str) -> Result<String, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| err.to_string())?
+        .block_on(help_me_at(&Address::installed(), text))
+}
+
+/// Sends `text` through the agent at `address`, and waits until it arrived.
+///
+/// # Errors
+/// As [`help_me`].
+pub async fn help_me_at(address: &Address, text: &str) -> Result<String, String> {
+    let gone = || "Spawn Agent stopped. Start it again, then try again.".to_owned();
+    let mut stream = open(address).await?;
+    let hello = WindowToAgent::Hello {
+        ipc_ver: IPC_VER,
+        kind: ClientKind::Console,
+    };
+    write_frame(&mut stream, &hello).await.map_err(|_| gone())?;
+    let mut before = None;
+    loop {
+        let Ok(Some(AgentToWindow::State(state))) =
+            read_frame::<_, AgentToWindow>(&mut stream).await
+        else {
+            return Err(gone());
+        };
+        let Some(before) = before else {
+            before = Some(state.help.attempt);
+            let text = text.to_owned();
+            write_frame(&mut stream, &WindowToAgent::Say { text })
+                .await
+                .map_err(|_| gone())?;
+            continue;
+        };
+        if state.help.attempt == before {
+            continue;
+        }
+        match state.help.sent {
+            None => {}
+            Some(Ok(())) => {
+                let number = state.help.tickets.first().map_or(0, |ticket| ticket.number);
+                return Ok(format!("Sent. This is ticket {number}."));
+            }
+            Some(Err(problem)) => return Err(ticket_words(problem).to_owned()),
+        }
+    }
+}
+
+/// Why nothing was sent, and what to do.
+fn ticket_words(problem: TicketProblem) -> &'static str {
+    match problem {
+        TicketProblem::Text => "Write between 1 and 2000 characters.",
+        TicketProblem::TooMany => "That is a lot of messages. Wait a minute, then try again.",
+        TicketProblem::Unavailable => "That did not work. Try again in a moment.",
+        TicketProblem::TooOld => "Their Spawn is an older version that cannot receive this yet.",
+        TicketProblem::NotConnected => {
+            "Nobody who could help is connected. Read them your code: `spawn-agent code`."
         }
     }
 }

@@ -27,6 +27,7 @@ usage: spawn-agent                    install from a setup file (what double-cli
                                       (run as administrator or with sudo)
        spawn-agent join NUMBER        join the server with this number (run as
                                       administrator or with sudo)
+       spawn-agent help-me TEXT       ask whoever looks after this computer for help
        spawn-agent status             show whether the agent is installed and enrolled
        spawn-agent [options]          run in this window (for testing)
 
@@ -178,6 +179,8 @@ pub enum Command {
     },
     /// Answer requests to connect in a terminal.
     Accept,
+    /// Ask for help.
+    AskForHelp(String),
     /// Join a server by its number.
     Join(String),
     /// Show the installation status.
@@ -296,6 +299,15 @@ fn parse_with(
     let mut args = args.into_iter().peekable();
     match args.peek().map(String::as_str) {
         None => return Ok(Command::DoubleClick),
+        Some("help-me") => {
+            let text: Vec<String> = args.skip(1).collect();
+            if text.is_empty() {
+                return Err(ConfigError::BadArgument(
+                    "help-me needs a few words about the problem".into(),
+                ));
+            }
+            return Ok(Command::AskForHelp(text.join(" ")));
+        }
         // The number may be typed in its groups, as it is shown.
         Some("join") => {
             let number: Vec<String> = args.skip(1).collect();

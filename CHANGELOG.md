@@ -2,6 +2,12 @@
 
 What changes for people who use Spawn, newest version first. Versions follow [semantic versioning](https://semver.org); before 1.0, any version may change how things work.
 
+## 0.3.0
+
+- **Tickets:** people ask for help from the Spawn window on their computer (*Ask for help*), or with `spawn-agent help-me` on Linux. It goes to the server the computer joined, or else to the controller that has access.
+- *Tickets* in the dashboard: who is waiting, the conversation with them, who is working on it, and closing it. On a server, every approved controller sees them.
+- Update the computers too: a client from before this version has no *Ask for help*. Run the newest client setup there; who has access stays as it is.
+
 ## 0.2.1
 
 - Give a computer a name you know, such as *Grace's laptop*, on its page. Before, a computer connected with only its code was always listed under its own name. Nothing changes on the computer itself.

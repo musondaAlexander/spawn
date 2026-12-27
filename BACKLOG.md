@@ -53,3 +53,10 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - A second server at the same time.
 - The Windows control setup shows a console window; the client's shows a real one.
 - Joining a server from the client's setup window, or a client setup file that carries the server's number.
+
+## Ideas raised with tickets (2026-12-27)
+- The icon near the clock announces an answer, and the dashboard a new ticket (a sound or a browser notification).
+- `spawn ticket ls | show | reply` and Claude reading tickets (new API routes, so rows in G7).
+- A picture of the screen with a ticket, taken only when the person chooses to.
+- Kinds and urgency of tickets, as managed lists.
+- A private note for colleagues in a ticket.

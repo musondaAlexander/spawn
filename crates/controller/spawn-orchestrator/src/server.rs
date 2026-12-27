@@ -19,6 +19,7 @@ use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::Registry;
 use spawn_orch_relay::{CodeDirectory, Relay, RelayConfig, Relays, server_number};
 use spawn_orch_scheduler::{OUTPUT_RETENTION, Scheduler};
+use spawn_orch_tickets::Tickets;
 use spawn_orch_web::{Dashboard, ReadinessCheck, WebConfig, WebState};
 use tokio::sync::watch;
 
@@ -347,7 +348,9 @@ pub async fn serve(
 
     let events = EventBus::new();
     let registry = Registry::new(db.clone(), Arc::new(SystemClock), events.clone());
-    let directory = Arc::new(RegistryDirectory::new(registry.clone()));
+    let tickets = Tickets::new(db.clone(), Arc::new(SystemClock), events.clone());
+    let directory =
+        Arc::new(RegistryDirectory::new(registry.clone()).with_tickets(tickets.clone()));
     let advertise = if config.advertise.is_empty() {
         detect_advertise(config.quic_listen)
     } else {
@@ -442,6 +445,7 @@ pub async fn serve(
                     setup.clone(),
                     calls,
                 )
+                .with_tickets(tickets.clone())
             };
             let mut dashboard = new(Some((relay.caller(), machine_name().unwrap_or_default())));
             if config.server {

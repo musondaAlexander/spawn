@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<p class="back"><a href="/tickets">All tickets</a></p>
+<div class="heading" data-live id="live-ticket" aria-live="polite">
+  <h1>{{ computer }}</h1>
+  <p class="state {{ state.class }}">{{ state.words }}</p>
+  <p class="help">Ticket {{ number }}{% if let Some(id) = computer_id %}. <a href="/computers/{{ id }}">Open this computer</a> to see how it is doing or run a command.{% endif %}</p>
+</div>
+
+<ol class="talk" data-live id="live-talk" aria-label="Conversation">
+  {% for message in said %}
+  <li{% if !message.person %} class="ours"{% endif %}>
+    <p class="by">{{ message.who }}, <time data-unix="{{ message.at }}">{{ message.when }}</time></p>
+    <p class="said">{{ message.text }}</p>
+  </li>
+  {% endfor %}
+</ol>
+
+{% if can_answer %}
+<form class="run" method="post" action="/tickets/{{ id }}/reply">
+  <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+  <h2><label for="text">Answer</label></h2>
+  <textarea class="words" id="text" name="text" rows="3" maxlength="2000" required autofocus data-enter-sends aria-describedby="text-help"></textarea>
+  <div class="options">
+    <p class="help" id="text-help">They see it in the Spawn window on their computer.</p>
+    <button>Send</button>
+  </div>
+</form>
+<div class="actions">
+  {% if can_take %}
+  <form method="post" action="/tickets/{{ id }}/take"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><button class="plain">I am working on this</button></form>
+  {% endif %}
+  <form method="post" action="/tickets/{{ id }}/close"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><button class="plain">Close ticket</button></form>
+</div>
+{% else if !is_open %}
+<p class="empty">This ticket is closed. If they write again, that is a new ticket.</p>
+{% endif %}
+{% endblock %}

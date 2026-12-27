@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Tickets</h1>
+<div data-live id="live-tickets">
+{% if open.is_empty() %}
+<p class="empty">Nobody is waiting for help. People ask with <strong>Ask for help</strong> in the Spawn window on their computer, and it shows up here.</p>
+{% else %}
+<ul class="rows">
+  {% for ticket in open %}
+  <li><a class="row" href="/tickets/{{ ticket.id }}">
+    <span class="what"><strong>{{ ticket.about }}</strong> <span>{{ ticket.computer }}, ticket {{ ticket.number }}, <time data-unix="{{ ticket.at }}">{{ ticket.when }}</time></span></span>
+    <span class="state {{ ticket.state.class }}">{{ ticket.state.words }}</span>
+  </a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if !closed.is_empty() %}
+<section aria-labelledby="closed-title">
+  <h2 id="closed-title">Closed</h2>
+  <ul class="rows">
+    {% for ticket in closed %}
+    <li><a class="row" href="/tickets/{{ ticket.id }}">
+      <span class="what"><strong>{{ ticket.about }}</strong> <span>{{ ticket.computer }}, ticket {{ ticket.number }}, <time data-unix="{{ ticket.at }}">{{ ticket.when }}</time></span></span>
+    </a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+</div>
+{% endblock %}

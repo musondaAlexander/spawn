@@ -32,10 +32,11 @@ use spawn_core::{
     net::{self, Endpoint, Relays},
 };
 use spawn_proto::{
-    Arch, AskToControl, NodeId, Os, PublicKeyBytes, RequestId, close,
+    Arch, AskToControl, NodeId, Os, PublicKeyBytes, RequestId, Ticket, TicketProblem, ToTickets,
+    close,
     ipc::{
-        AgentToWindow, AskState, ClientKind, ControlState, DeskState, JoinProblem, JoinStage,
-        Joining, LinkState, WindowToAgent,
+        AgentToWindow, AskState, ClientKind, ControlState, DeskState, Help, Helper, JoinProblem,
+        JoinStage, Joining, LinkState, WindowToAgent,
     },
 };
 use tokio::{
@@ -51,6 +52,7 @@ use crate::{
     host,
     ipc::{self, Caller},
     server,
+    tickets::{self, Line},
     transport::{Status, Stop, link},
 };
 
@@ -60,6 +62,10 @@ const MAX_ASKS: usize = 6;
 const ASK_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// How often the internet connection is looked at (no traffic).
 const ONLINE_CHECK: Duration = Duration::from_secs(3);
+/// How often tickets are looked at while someone reads them, and while a
+/// window or the icon is only there.
+const LOOK_OFTEN: Duration = Duration::from_secs(4);
+const LOOK_SELDOM: Duration = Duration::from_secs(60);
 /// Time the connections have to close at shutdown.
 const CLOSING: Duration = Duration::from_secs(2);
 
@@ -95,6 +101,14 @@ pub(crate) enum Event {
     Server {
         attempt: u32,
         joined: Result<Control, JoinProblem>,
+    },
+    /// An answer about this computer's tickets.
+    Tickets {
+        /// Who gave it.
+        from: PublicKeyBytes,
+        /// The message it answers; 0 only looked.
+        attempt: u32,
+        answer: Result<Vec<Ticket>, TicketProblem>,
     },
     /// A link's connection changed.
     Link {
@@ -161,6 +175,16 @@ struct Desk {
     grants: HashMap<RequestId, Control>,
     clients: HashMap<ClientId, Client>,
     joining: Joining,
+    help: Help,
+    /// Who the tickets shown belong to.
+    helper: Option<PublicKeyBytes>,
+    /// When they were last asked for; a request is on its way until then.
+    looked: Option<Instant>,
+    looking: bool,
+    /// A connection that does not know tickets is not asked again.
+    too_old: Option<Line>,
+    /// Windows whose person looks at the tickets.
+    reading: HashSet<ClientId>,
 }
 
 /// Runs the desk until `shutdown`, a new code, or (only if nobody can
@@ -226,6 +250,7 @@ pub(crate) async fn run(
             return stop;
         }
         desk.online = desk.is_online();
+        desk.look_after_help();
         desk.show();
     }
 }
@@ -265,6 +290,12 @@ impl Desk {
             grants: HashMap::new(),
             clients: HashMap::new(),
             joining: Joining::default(),
+            help: Help::default(),
+            helper: None,
+            looked: None,
+            looking: false,
+            too_old: None,
+            reading: HashSet::new(),
         }
     }
 
@@ -394,7 +425,13 @@ impl Desk {
             Event::Said(client, message) => return self.said(client, message),
             Event::Closed(client) => {
                 self.clients.remove(&client);
+                self.reading.remove(&client);
             }
+            Event::Tickets {
+                from,
+                attempt,
+                answer,
+            } => self.heard_tickets(&from, attempt, answer),
             Event::Ask(ask) => self.ask(ask),
             Event::Withdrawn(id) => {
                 self.grants.remove(&id);
@@ -512,6 +549,133 @@ impl Desk {
         };
         control.node_id = node_id;
         self.let_in(control);
+    }
+
+    // ---- asking for help ------------------------------------------------
+
+    /// Who a request for help goes to: one, so that nobody waits for an
+    /// answer from the wrong people. A server this computer joined comes
+    /// first, then the setup file's control machine, then someone who was
+    /// accepted; of several, one that is connected.
+    fn find_helper(&self) -> Option<(PublicKeyBytes, Helper)> {
+        let connected = |key: &PublicKeyBytes| {
+            self.links
+                .get(key)
+                .is_some_and(|link| link.status.connected)
+        };
+        let of = |server: bool| {
+            let mut these: Vec<&Control> = self
+                .accepted
+                .iter()
+                .filter(|control| control.server == server)
+                .collect();
+            these.sort_by_key(|control| !connected(&control.key));
+            these.first().map(|control| {
+                let helper = Helper {
+                    name: control.who.clone(),
+                    connected: connected(&control.key),
+                };
+                (control.key, helper)
+            })
+        };
+        let home = || {
+            let key = self
+                .config
+                .orchestrator_key
+                .filter(|_| self.home == Home::On)?;
+            let helper = Helper {
+                name: String::new(),
+                connected: connected(&key),
+            };
+            Some((key, helper))
+        };
+        of(true).or_else(home).or_else(|| of(false))
+    }
+
+    /// Keeps who helps up to date, and their answers while someone reads.
+    fn look_after_help(&mut self) {
+        let found = self.find_helper();
+        let key = found.as_ref().map(|(key, _)| *key);
+        if key != self.helper {
+            // Somebody else's tickets are not shown to the next one.
+            self.helper = key;
+            self.help.tickets.clear();
+            self.looked = None;
+        }
+        self.help.to = found.map(|(_, helper)| helper);
+        let every = if self.reading.is_empty() {
+            LOOK_SELDOM
+        } else {
+            LOOK_OFTEN
+        };
+        let due = self.looked.is_none_or(|at| at.elapsed() >= every);
+        if due
+            && !self.looking
+            && !self.clients.is_empty()
+            && let Some(line) = self
+                .line()
+                .filter(|line| self.too_old.as_ref() != Some(line))
+        {
+            self.looking = true;
+            self.request(line, ToTickets::List, 0);
+        }
+    }
+
+    fn line(&self) -> Option<Line> {
+        self.links.get(&self.helper?)?.status.line.clone()
+    }
+
+    fn request(&self, line: Line, request: ToTickets, attempt: u32) {
+        let (Some(from), events) = (self.helper, self.events.clone()) else {
+            return;
+        };
+        tokio::spawn(async move {
+            let answer = tickets::ask(&line, &request).await;
+            let event = Event::Tickets {
+                from,
+                attempt,
+                answer,
+            };
+            let _ = events.send(event).await;
+        });
+    }
+
+    fn ask_helper(&mut self, request: ToTickets) {
+        // One at a time: a second click sends nothing twice.
+        if self.help.attempt > 0 && self.help.sent.is_none() {
+            return;
+        }
+        self.help.attempt += 1;
+        self.help.sent = None;
+        let line = self.line();
+        if let Some(line) = line {
+            self.request(line, request, self.help.attempt);
+        } else {
+            self.help.sent = Some(Err(TicketProblem::NotConnected));
+        }
+    }
+
+    fn heard_tickets(
+        &mut self,
+        from: &PublicKeyBytes,
+        attempt: u32,
+        answer: Result<Vec<Ticket>, TicketProblem>,
+    ) {
+        if attempt == 0 {
+            self.looking = false;
+        }
+        self.looked = Some(Instant::now());
+        if answer == Err(TicketProblem::TooOld) {
+            self.too_old = self.line();
+        }
+        if attempt > 0 && attempt == self.help.attempt {
+            self.help.sent = Some(answer.as_ref().map(|_| ()).map_err(|problem| *problem));
+        }
+        if self.helper.as_ref() == Some(from)
+            && let Ok(tickets) = answer
+        {
+            self.help.tickets = tickets;
+        }
     }
 
     fn join_server(&mut self, number: String) {
@@ -670,6 +834,16 @@ impl Desk {
                 tracing::info!("joining a server was asked for at this computer");
                 self.join_server(number);
             }
+            WindowToAgent::Say { text } => self.ask_helper(ToTickets::Say { text }),
+            WindowToAgent::Solved => self.ask_helper(ToTickets::Solved),
+            WindowToAgent::Reading(reading) => {
+                if reading {
+                    self.reading.insert(client);
+                    self.looked = None;
+                } else {
+                    self.reading.remove(&client);
+                }
+            }
         }
         None
     }
@@ -767,6 +941,7 @@ impl Desk {
             may_accept: false,
             windows: 0,
             joining: self.joining,
+            help: self.help.clone(),
         };
         let mut windows: HashMap<String, u32> = HashMap::new();
         for client in self.clients.values() {

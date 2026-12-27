@@ -47,6 +47,36 @@ fn state(name: &str) -> spawn_proto::ipc::DeskState {
             ];
         }
         "helped" => state.controls = vec![control(2, "alex", "ALEX-PC", LinkState::Connected, 1)],
+        "help" | "answered" => {
+            state.controls = vec![control(2, "OFFICE-SERVER", "", LinkState::Connected, 0)];
+            state.help.to = Some(spawn_proto::ipc::Helper {
+                name: "OFFICE-SERVER".into(),
+                connected: true,
+            });
+            if name == "answered" {
+                let message = |from: Option<&str>, text: &str| spawn_proto::TicketMessage {
+                    from: from.map(str::to_owned),
+                    text: text.into(),
+                    at: 0,
+                };
+                state.help.tickets = vec![spawn_proto::Ticket {
+                    number: 12,
+                    status: spawn_proto::TicketStatus::InProgress,
+                    taken_by: Some("jordan".into()),
+                    messages: vec![
+                        message(
+                            None,
+                            "Nothing prints since this morning. The printer is on.",
+                        ),
+                        message(
+                            Some("jordan"),
+                            "Thanks, I can see that the print service has stopped. I am starting it again now.",
+                        ),
+                        message(None, "It works again, thank you!"),
+                    ],
+                }];
+            }
+        }
         "removed" => state.controls = vec![control(1, "", "", LinkState::Removed, 0)],
         "asked" | "unseen" => state.ask = Some(ask),
         "asked-user" => {

@@ -430,3 +430,9 @@ Goal: client, controller and server editions on the website; clients and control
 - **Proposed as guards:** `spawn-orchestrator/tests/server_edition.rs` (nobody works through a server without approval, and removal works at once) and `spawn-agent/tests/asking.rs` `a_client_that_belongs_to_nobody_is_reached_by_its_code`.
 - **Order at release:** the website's new buttons point at files that exist only once 0.2.0 is released. Push the tag first, wait for the release, then push `main` (which publishes the site).
 - **Next:** S11 tickets: raised in the client's window, kept on the server, read by its controllers. The seam is there: `NodeToServer::Ticket` and the crate `spawn-orch-tickets`.
+
+### S11 Tickets, first part (2026-12-27), asked for by the user
+- ✅ `spawn-orch-tickets` (states, messages, limits, audit), the node's requests in `spawn-orch-relay` `tickets.rs` and `spawn-agent` `tickets.rs` and `desk.rs`, *Tickets* in the dashboard, *Ask for help* in the Spawn window, `spawn-agent help-me`, guide page.
+- **Human-eyes for the user:** the migration `20261227000200_tickets.sql`, `spawn-orch-tickets/src/lib.rs`, and in `desk.rs` who a request goes to (`find_helper`).
+- **Proposed as the ticket part of guard G8:** `spawn-orch-tickets/tests/tickets.rs` `closed_is_final_in_the_code_and_in_the_database`.
+- **Not started:** consent grants and auto-fix, which wait for the policy engine (S9).

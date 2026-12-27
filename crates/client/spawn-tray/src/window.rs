@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align, Layout, Ui, ViewportBuilder, ViewportCommand};
 use spawn_core::{ipc::Address, paths};
 use spawn_proto::{
-    RequestId,
+    RequestId, Ticket, TicketProblem, TicketStatus,
     ipc::{
-        AskState, ClientKind, ControlState, DeskState, JoinProblem, JoinStage, LinkState,
+        AskState, ClientKind, ControlState, DeskState, Help, JoinProblem, JoinStage, LinkState,
         WindowToAgent,
     },
 };
@@ -124,6 +124,10 @@ enum Did {
     AskForServer,
     Join(String),
     NoServer,
+    AskForHelp,
+    NoHelp,
+    Send(String),
+    Solved,
 }
 
 struct Window {
@@ -135,6 +139,18 @@ struct Window {
     confirming: bool,
     /// Typing a server's number.
     server: Option<Typing>,
+    /// Asking for help, or reading the answers.
+    help: Option<Writing>,
+    /// Answers the person has seen: how many messages were there.
+    read: usize,
+}
+
+/// The screen for asking for help.
+#[derive(Debug, Default)]
+struct Writing {
+    text: String,
+    /// The last try before this one's, once something was sent.
+    after: Option<u32>,
 }
 
 /// The screen for joining a server.
@@ -194,6 +210,8 @@ impl Window {
             question: None,
             confirming: false,
             server: None,
+            help: None,
+            read: 0,
         }
     }
 
@@ -248,6 +266,16 @@ impl Window {
             Did::KeepCode => self.confirming = false,
             Did::AskForServer => self.server = Some(Typing::default()),
             Did::NoServer => self.server = None,
+            Did::AskForHelp => {
+                self.help = Some(Writing::default());
+                self.link.say(WindowToAgent::Reading(true));
+            }
+            Did::NoHelp => {
+                self.help = None;
+                self.link.say(WindowToAgent::Reading(false));
+            }
+            Did::Send(text) => self.send(WindowToAgent::Say { text }),
+            Did::Solved => self.send(WindowToAgent::Solved),
             Did::Join(number) => {
                 if let (View::State(state, _), Some(typing)) = (self.link.view(), &mut self.server)
                 {
@@ -262,6 +290,13 @@ impl Window {
         }
     }
 
+    fn send(&mut self, message: WindowToAgent) {
+        if let (View::State(state, _), Some(writing)) = (self.link.view(), &mut self.help) {
+            writing.after = Some(state.help.attempt);
+            self.link.say(message);
+        }
+    }
+
     fn screen(&mut self, ui: &mut Ui, view: &View) -> Option<Did> {
         match view {
             View::State(state, at) => {
@@ -271,9 +306,13 @@ impl Window {
                     new_code(ui, state)
                 } else if let Some(typing) = &mut self.server {
                     join_server(ui, state, typing)
+                } else if let Some(writing) = &mut self.help {
+                    self.read = answers(&state.help);
+                    help(ui, state, writing)
                 } else {
+                    let new = answers(&state.help).saturating_sub(self.read);
                     let copied = self.copied.is_some_and(|at| at.elapsed() < COPIED_FOR);
-                    everyday(ui, state, copied)
+                    everyday(ui, state, copied, new)
                 }
             }
             View::NotRunning => {
@@ -305,7 +344,7 @@ impl Window {
 /// Height of the display, the same on every screen so nothing jumps.
 const DISPLAY: f32 = 150.0;
 
-fn everyday(ui: &mut Ui, state: &DeskState, copied: bool) -> Option<Did> {
+fn everyday(ui: &mut Ui, state: &DeskState, copied: bool, new: usize) -> Option<Did> {
     let mut did = None;
     look::display(ui, DISPLAY, |ui| {
         ui.horizontal(|ui| {
@@ -337,7 +376,9 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool) -> Option<Did> {
             ui.add_space(6.0);
             look::rule(ui);
             egui::ScrollArea::vertical()
-                .max_height(ui.available_height() - 58.0)
+                .max_height(
+                    ui.available_height() - if state.help.to.is_some() { 114.0 } else { 58.0 },
+                )
                 .show(ui, |ui| {
                     for control in &state.controls {
                         if let Some(message) = access(ui, control) {
@@ -347,6 +388,7 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool) -> Option<Did> {
                     }
                 });
         }
+        let width = ui.available_width();
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.horizontal(|ui| {
                 // Lines its words up with the text above.
@@ -360,6 +402,17 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool) -> Option<Did> {
                     did = Some(Did::AskForServer);
                 }
             });
+            if state.help.to.is_some() {
+                ui.add_space(8.0);
+                let (kind, words) = help_button(&state.help, new);
+                // Against the right edge: the row below reaches past the left.
+                let row = egui::vec2(ui.available_width(), 42.0);
+                ui.allocate_ui_with_layout(row, Layout::top_down(Align::Max), |ui| {
+                    if look::button(ui, kind, &words, width, true).clicked() {
+                        did = Some(Did::AskForHelp);
+                    }
+                });
+            }
         });
     });
     did
@@ -517,6 +570,153 @@ fn caller(who: &str, machine: &str) -> String {
         format!("They say they are {who}.")
     } else {
         format!("They say they are {who}, on {machine}.")
+    }
+}
+
+/// What the helpers have written, in all of this computer's tickets.
+fn answers(help: &Help) -> usize {
+    help.tickets
+        .iter()
+        .flat_map(|ticket| &ticket.messages)
+        .filter(|message| message.from.is_some())
+        .count()
+}
+
+/// The ticket that is not closed, if there is one: at most one is.
+fn open_ticket(help: &Help) -> Option<&Ticket> {
+    help.tickets
+        .iter()
+        .find(|ticket| ticket.status != TicketStatus::Closed)
+}
+
+fn help_button(help: &Help, new: usize) -> (Kind, String) {
+    match (new, open_ticket(help)) {
+        (1, _) => (Kind::Main, "Read the answer".into()),
+        (2.., _) => (Kind::Main, format!("Read {new} new answers")),
+        (_, Some(ticket)) => (
+            Kind::Plain,
+            format!("Your request, ticket {}", ticket.number),
+        ),
+        _ => (Kind::Plain, "Ask for help".into()),
+    }
+}
+
+/// Asking for help, and the conversation about it.
+fn help(ui: &mut Ui, state: &DeskState, writing: &mut Writing) -> Option<Did> {
+    let mut did = None;
+    let help = &state.help;
+    let sent = writing
+        .after
+        .filter(|after| help.attempt > *after)
+        .map(|_| help.sent);
+    if sent == Some(Some(Ok(()))) {
+        // It arrived: the field is for the next message.
+        *writing = Writing::default();
+    }
+    let sending = writing.after.is_some() && !matches!(sent, Some(Some(Err(_))));
+    let (who, connected) = match &help.to {
+        Some(to) if to.name.is_empty() => ("your support team".to_owned(), to.connected),
+        Some(to) => (to.name.clone(), to.connected),
+        None => ("someone".to_owned(), false),
+    };
+    // The newest ticket: also a closed one, so that its answer can be read.
+    let ticket = help.tickets.first();
+    let open = open_ticket(help).is_some();
+    look::display(ui, HELP_DISPLAY, |ui| {
+        look::title(ui, &format!("Help from {who}"));
+        look::text(ui, &ticket_state(ticket, connected));
+    });
+    look::body(ui, |ui| {
+        let below = 196.0;
+        egui::ScrollArea::vertical()
+            .max_height((ui.available_height() - below).max(60.0))
+            .min_scrolled_height((ui.available_height() - below).max(60.0))
+            .auto_shrink([false, false])
+            .stick_to_bottom(true)
+            .show(ui, |ui| match ticket {
+                Some(ticket) => {
+                    for message in &ticket.messages {
+                        look::small(ui, message.from.as_deref().unwrap_or("You"));
+                        look::said(ui, &message.text, message.from.is_some());
+                        ui.add_space(4.0);
+                    }
+                }
+                None => {
+                    look::heading(ui, "What is the problem?");
+                    look::text(
+                        ui,
+                        "Write what happens and what you were doing. They see this and the name of \
+                         this computer. Do not write passwords.",
+                    );
+                }
+            });
+        let label = look::small(
+            ui,
+            match (&sent, open) {
+                (Some(Some(Err(problem))), _) => help_words(*problem),
+                (_, true) => "Your message",
+                (_, false) if ticket.is_some() => "Something else? This starts a new request.",
+                (_, false) => "Your message",
+            },
+        );
+        look::message_field(ui, &label, &mut writing.text, !sending);
+        let gap = ui.spacing().item_spacing.x;
+        let third = (ui.available_width() - 2.0 * gap) / 3.0;
+        let ready = !sending && connected && !writing.text.trim().is_empty();
+        ui.horizontal(|ui| {
+            if look::button(ui, Kind::Plain, "Back", third, true).clicked() {
+                did = Some(Did::NoHelp);
+            }
+            if open {
+                if look::button(ui, Kind::Plain, "Solved", third, connected && !sending).clicked() {
+                    did = Some(Did::Solved);
+                }
+            } else {
+                ui.add_space(third + gap);
+            }
+            let words = if sending { "Sending…" } else { "Send" };
+            if look::button(ui, Kind::Main, words, third, ready).clicked() {
+                did = Some(Did::Send(writing.text.clone()));
+            }
+        });
+    });
+    did
+}
+
+/// Height of the display on the help screen: the conversation needs room.
+const HELP_DISPLAY: f32 = 62.0;
+
+fn ticket_state(ticket: Option<&Ticket>, connected: bool) -> String {
+    if !connected {
+        return "They cannot be reached now. Check this computer’s internet connection.".into();
+    }
+    match ticket {
+        None => "They answer here.".into(),
+        Some(ticket) => match (ticket.status, &ticket.taken_by) {
+            (TicketStatus::Open, _) => {
+                format!(
+                    "Ticket {}. It has arrived, they answer here.",
+                    ticket.number
+                )
+            }
+            (TicketStatus::InProgress, Some(who)) => {
+                format!("Ticket {}. {who} is working on it.", ticket.number)
+            }
+            (TicketStatus::InProgress, None) => {
+                format!("Ticket {}. Someone is working on it.", ticket.number)
+            }
+            (TicketStatus::Closed, _) => format!("Ticket {} is closed.", ticket.number),
+        },
+    }
+}
+
+fn help_words(problem: TicketProblem) -> &'static str {
+    match problem {
+        TicketProblem::Text => "Not sent: that is too long. Write at most 2000 characters.",
+        TicketProblem::TooMany => "Not sent: that is a lot of messages. Wait a minute.",
+        TicketProblem::Unavailable => "Not sent. Try again in a moment.",
+        TicketProblem::TooOld => "Not sent: their Spawn is too old for this. Call them instead.",
+        TicketProblem::NotConnected => "Not sent: they cannot be reached now.",
     }
 }
 
@@ -707,6 +907,34 @@ mod tests {
         offline.online = false;
         let (words, more) = summary(&offline);
         assert!(words.contains("No internet") && more.is_some());
+    }
+
+    #[test]
+    fn the_help_button_says_what_there_is() {
+        use spawn_proto::TicketMessage;
+        let message = |from: Option<&str>| TicketMessage {
+            from: from.map(str::to_owned),
+            text: "x".into(),
+            at: 0,
+        };
+        let mut help = Help::default();
+        assert_eq!(help_button(&help, 0).1, "Ask for help");
+        help.tickets = vec![Ticket {
+            number: 4,
+            status: TicketStatus::InProgress,
+            taken_by: Some("jordan".into()),
+            messages: vec![message(None), message(Some("jordan"))],
+        }];
+        assert_eq!(answers(&help), 1);
+        assert_eq!(
+            help_button(&help, 1),
+            (Kind::Main, "Read the answer".into())
+        );
+        assert_eq!(help_button(&help, 0).1, "Your request, ticket 4");
+        assert!(ticket_state(help.tickets.first(), true).contains("jordan is working"));
+        assert!(ticket_state(help.tickets.first(), false).contains("internet"));
+        help.tickets[0].status = TicketStatus::Closed;
+        assert_eq!(help_button(&help, 0).1, "Ask for help");
     }
 
     #[test]

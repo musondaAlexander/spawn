@@ -22,9 +22,11 @@ use spawn_orch_registry::{
     Refusal, Registry, Secret,
 };
 use spawn_orch_relay::{
-    Admission, Denied, EnrollDenied, EnrollInfo, EnrolledNode, HelloInfo, JoiningNode,
-    NodeDirectory, NodeId, PublicKeyBytes, Sessions, SignInCode, Standing,
+    Admission, Denied, EnrollDenied, EnrollInfo, EnrolledNode, FromTickets, HelloInfo, JoiningNode,
+    NodeDirectory, NodeId, PublicKeyBytes, Sessions, SignInCode, Standing, Ticket, TicketMessage,
+    TicketProblem, TicketStatus, ToTickets,
 };
+use spawn_orch_tickets::{Status, TicketError, Tickets};
 use spawn_orch_web::Dashboard;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -38,6 +40,7 @@ pub fn migrations() -> Vec<Migrator> {
         spawn_orch_audit::migrator(),
         spawn_orch_registry::migrator(),
         spawn_orch_scheduler::migrator(),
+        spawn_orch_tickets::migrator(),
     ]
 }
 
@@ -47,6 +50,7 @@ pub struct RegistryDirectory {
     /// The dashboard approved controllers sign in to (server edition); set
     /// once it exists, which is after the relay.
     dashboard: OnceLock<Dashboard>,
+    tickets: Option<Tickets>,
 }
 
 impl RegistryDirectory {
@@ -56,7 +60,52 @@ impl RegistryDirectory {
         Self {
             registry,
             dashboard: OnceLock::new(),
+            tickets: None,
         }
+    }
+
+    /// Takes requests for help from connected computers.
+    #[must_use]
+    pub fn with_tickets(mut self, tickets: Tickets) -> Self {
+        self.tickets = Some(tickets);
+        self
+    }
+
+    /// A computer's tickets as its person sees them.
+    async fn tickets_of(&self, tickets: &Tickets, node: &str) -> Result<Vec<Ticket>, TicketError> {
+        let mut out = Vec::new();
+        for (ticket, written) in tickets.of_node(node).await? {
+            let mut messages = Vec::new();
+            for message in written {
+                messages.push(TicketMessage {
+                    from: match &message.user_id {
+                        Some(user) => Some(self.helper(user).await),
+                        None => None,
+                    },
+                    text: message.text,
+                    at: message.at.0,
+                });
+            }
+            out.push(Ticket {
+                number: u32::try_from(ticket.number).unwrap_or(0),
+                status: match ticket.status {
+                    Status::Open => TicketStatus::Open,
+                    Status::InProgress => TicketStatus::InProgress,
+                    Status::Closed => TicketStatus::Closed,
+                },
+                taken_by: match &ticket.taken_by {
+                    Some(user) => Some(self.helper(user).await),
+                    None => None,
+                },
+                messages,
+            });
+        }
+        Ok(out)
+    }
+
+    async fn helper(&self, user_id: &str) -> String {
+        let name = self.registry.helper_name(user_id).await;
+        name.ok().flatten().unwrap_or_else(|| "Support".to_owned())
     }
 
     /// Lets approved controllers sign in to `dashboard`.
@@ -136,6 +185,34 @@ impl NodeDirectory for RegistryDirectory {
             Ok(node_id) => Ok(NodeId::from(node_id)),
             Err(JoinRefused::Refused) => Err(EnrollDenied::Refused),
             Err(JoinRefused::Unavailable) => Err(EnrollDenied::Unavailable),
+        }
+    }
+
+    async fn ticket(&self, node: NodeId, asked: ToTickets) -> FromTickets {
+        let Some(tickets) = &self.tickets else {
+            return FromTickets::Refused(TicketProblem::Unavailable);
+        };
+        let done = match asked {
+            ToTickets::List => Ok(()),
+            ToTickets::Say { text } => tickets.say(&node.0, &text).await,
+            // Closed in the meantime: it is solved either way.
+            ToTickets::Solved => match tickets.solved(&node.0).await {
+                Err(TicketError::Closed) => Ok(()),
+                done => done,
+            },
+        };
+        let now = match done {
+            Ok(()) => self.tickets_of(tickets, &node.0).await,
+            Err(err) => Err(err),
+        };
+        match now {
+            Ok(now) => FromTickets::Tickets(now),
+            Err(TicketError::Text) => FromTickets::Refused(TicketProblem::Text),
+            Err(TicketError::TooMany) => FromTickets::Refused(TicketProblem::TooMany),
+            Err(err) => {
+                tracing::error!(%node, %err, "a request for help was not taken");
+                FromTickets::Refused(TicketProblem::Unavailable)
+            }
         }
     }
 

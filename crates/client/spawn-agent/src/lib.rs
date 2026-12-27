@@ -13,6 +13,7 @@ pub mod host;
 mod ipc;
 mod server;
 pub mod setup;
+mod tickets;
 pub mod transport;
 
 pub use config::{AgentConfig, ConfigError};

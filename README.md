@@ -43,6 +43,7 @@ spawn exec "GRACE'S LAPTOP" "Get-Service Spooler"
 - **Keeps what commands print,** live and for 30 days (up to 10 MB per stream), with who ran them and when.
 - **Works with Claude Code out of the box,** with a separate, limited key: Claude can run commands but never approve, add or remove a computer.
 - **Leaves the person in charge.** On Windows, a window shows who has access and ends it with one button.
+- **Takes requests for help.** People ask from the Spawn window on their computer, and you or your team answer from the dashboard.
 - **Runs on your own computer.** There is no Spawn account or cloud, and no usage reporting.
 
 Spawn does not show or control the other computer's screen.
@@ -60,13 +61,12 @@ flowchart LR
 
 ## Guide
 
-[Install, update and remove](docs/guide/install.md) | [Connect a computer](docs/guide/connect.md) | [Set up a server](docs/guide/server.md) | [Commands](docs/guide/commands.md) | [Claude Code](docs/guide/claude-code.md) | [Settings and files](docs/guide/settings.md) | [Troubleshooting](docs/guide/troubleshooting.md)
+[Install, update and remove](docs/guide/install.md) | [Connect a computer](docs/guide/connect.md) | [Set up a server](docs/guide/server.md) | [Tickets](docs/guide/tickets.md) | [Commands](docs/guide/commands.md) | [Claude Code](docs/guide/claude-code.md) | [Settings and files](docs/guide/settings.md) | [Troubleshooting](docs/guide/troubleshooting.md)
 
 For developers: [building and testing](docs/development.md), the [HTTPS API](docs/api.md), the [agent protocol](docs/protocol.md) and the [audit log](docs/audit.md).
 
 ## What comes next
 
-- Tickets: ask for help from the client, and see your team's requests on the server
 - One command on many computers at once
 - Rules for which commands may run where, with approval for risky ones
 - Signed setup files and automatic updates

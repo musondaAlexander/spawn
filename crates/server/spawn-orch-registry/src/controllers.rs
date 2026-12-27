@@ -133,6 +133,16 @@ impl From<Row> for Controller {
 const COLUMNS: &str = "SELECT controller_id, pubkey, who, machine, status, created_at \
                        FROM controllers ORDER BY status = 'removed', created_at";
 
+/// A user's name without the machine and id that an approved controller's
+/// user carries (`alex on ALEX-PC (c_1a2b3c4d)` is `alex`).
+#[must_use]
+pub fn short_name(name: &str) -> &str {
+    name.rsplit_once(" (c_")
+        .filter(|(_, id)| id.ends_with(')'))
+        .and_then(|(name, _)| name.split_once(" on "))
+        .map_or(name, |(who, _)| who)
+}
+
 /// Who decides about a controller.
 #[derive(Debug, Clone, Copy)]
 pub enum Decider<'a> {

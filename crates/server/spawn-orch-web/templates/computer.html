@@ -14,6 +14,9 @@
   {% if identity_flag %}<p class="wrong">The hardware of this computer changed since it was added. Check that it is still the same machine before you run anything on it.</p>{% endif %}
 </div>
 
+{% if let Some((ticket, about)) = asks %}
+<p class="notice asks">Asks for help: <a href="/tickets/{{ ticket }}">{{ about }}</a></p>
+{% endif %}
 {% if can_rename %}
 <details class="inline rename"{% if unnamed %} open{% endif %}>
   <summary>Give it a name you know</summary>
