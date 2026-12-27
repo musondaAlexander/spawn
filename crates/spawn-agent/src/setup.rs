@@ -1,9 +1,15 @@
-//! A node setup file installs the agent: run it (double-click on Windows,
-//! `sudo` on Linux) and it does everything below. HUMAN-EYES PATH: it
-//! changes system settings and handles an enrolment token.
+//! A setup file installs the agent: run it (double-click on Windows, `sudo`
+//! on Linux) and it does everything below. HUMAN-EYES PATH: it changes
+//! system settings and handles an enrolment token.
+//!
+//! There are two kinds. A **node setup file**, made by a control machine,
+//! carries a join code and joins that machine. The public **client setup
+//! file** carries none: the computer only gets a code, and nobody has access
+//! until a person here accepts them. Run on a computer that is already set
+//! up, the client file updates the program and changes no access.
 //!
 //! 1. Reads the join code appended to this file (the control machine's key,
-//!    relay and address hints, enrolment token).
+//!    relay and address hints, enrolment token), if there is one.
 //! 2. Copies the agent *without* the join code to Program Files
 //!    (`/usr/local/bin`), so the token never stays in the installed program.
 //! 3. Writes `agent.conf`, and the token to `enroll.token` in the data
@@ -53,13 +59,29 @@ const ENROL_WAIT: Duration = Duration::from_secs(40);
 /// …and for its code, once it has enrolled.
 const CODE_WAIT: Duration = Duration::from_secs(10);
 
-/// The join code appended to this program, if it is a node setup file.
+/// What a setup file sets the computer up for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Purpose {
+    /// Join the control machine that made the file.
+    Join(JoinCode),
+    /// Be reachable by code (the public client setup file).
+    Client,
+}
+
+/// Whether this program is a setup file.
 #[must_use]
-pub fn own_join_code() -> Option<(Bundle, JoinCode)> {
-    let bundle = Bundle::read_own().ok()?;
-    let text = std::str::from_utf8(bundle.get(join::BUNDLE_ENTRY)?).ok()?;
-    let code = JoinCode::decode(text).ok()?;
-    Some((bundle, code))
+pub fn is_setup_file() -> bool {
+    Bundle::read_own().is_ok_and(|bundle| purpose(&bundle).is_some())
+}
+
+/// A join code wins; one that cannot be read never turns the file into a
+/// client setup file.
+fn purpose(bundle: &Bundle) -> Option<Purpose> {
+    if let Some(code) = bundle.get(join::BUNDLE_ENTRY) {
+        let code = JoinCode::decode(std::str::from_utf8(code).ok()?).ok()?;
+        return Some(Purpose::Join(code));
+    }
+    bundle.get(join::CLIENT_ENTRY).map(|_| Purpose::Client)
 }
 
 fn read_trimmed(path: &Path) -> Option<String> {
@@ -75,9 +97,10 @@ fn read_trimmed(path: &Path) -> Option<String> {
 /// # Errors
 /// A message for the person running setup.
 pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String> {
-    let (bundle, code) = own_join_code().ok_or_else(|| {
-        "this file is not a node setup file. On the control machine, run \
-         `spawn node-installer` and use the file it makes."
+    let bundle = Bundle::read_own().map_err(|err| err.to_string())?;
+    let purpose = purpose(&bundle).ok_or_else(|| {
+        "this file is not a setup file, or it is damaged. Download the Spawn client \
+         again, or ask your support person for a new setup file."
             .to_owned()
     })?;
     progress.say(format!(
@@ -99,55 +122,22 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
     }
     let key_file = config::default_key_file();
     let node_id_file = host::node_id_file(&key_file);
-
-    // Joining a different control machine starts a fresh enrolment.
-    let previous = Conf::load(&config_file)
-        .ok()
-        .flatten()
-        .and_then(|conf| conf.get("orchestrator_key").map(str::to_owned));
-    let control_key = code.key.to_hex();
-    if previous.as_deref() != Some(control_key.as_str()) {
-        let _ = fs::remove_file(&node_id_file);
-    }
-    fs::write(
-        &config_file,
-        Conf::render(
-            "Spawn Agent settings, written by the node setup.\n\
-             orchestrator_key: the control machine's public key (what is dialled and pinned).\n\
-             relay: default (public relays), disabled, or a relay URL.\n\
-             orchestrator: optional direct address hints.",
-            &[
-                ("orchestrator_key", &control_key),
-                ("relay", code.relay.as_deref().unwrap_or("default")),
-                ("orchestrator", &code.addresses.join(", ")),
-            ],
-        ),
-    )
-    .map_err(|err| format!("writing {}: {err}", config_file.display()))?;
-
-    let token_file = config::enroll_token_file(&key_file);
-    let already = read_trimmed(&node_id_file);
-    if already.is_none() {
-        fs::write(&token_file, &code.token)
-            .map_err(|err| format!("writing the enrolment token: {err}"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&token_file, fs::Permissions::from_mode(0o600));
+    let already = match &purpose {
+        Purpose::Join(code) => {
+            let already = join_control(code, &config_file, &key_file)?;
+            progress.say(format!("  settings       {}", config_file.display()));
+            progress.say(format!("  control        {}", code.fingerprint()));
+            already
         }
-    } else {
-        let _ = fs::remove_file(&token_file);
-    }
+        Purpose::Client => {
+            keep_or_write_client_settings(&config_file)?;
+            progress.say(format!("  settings       {}", config_file.display()));
+            None
+        }
+    };
     // Written afresh by the agent, so a code shown below is this key's.
     let code_file = paths::connect_code_file();
     let _ = fs::remove_file(&code_file);
-    progress.say(format!("  settings       {}", config_file.display()));
-    progress.say(format!("  control        {}", code.fingerprint()));
-    // Running this control machine's setup file lets it in again, also if
-    // the person had ended its access.
-    controls::Store::beside(&key_file)
-        .set_home_off(false)
-        .map_err(|err| format!("writing the access settings: {err}"))?;
 
     install::install_service(&ServiceSpec {
         name: paths::AGENT_SERVICE.to_owned(),
@@ -180,6 +170,13 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
 
     let window = install_window(&bundle, progress);
 
+    if purpose == Purpose::Client {
+        progress.say("\nGetting this computer's code…");
+        let code = wait_for_code(&code_file)?;
+        progress.say("\nSpawn is installed.");
+        progress.say(client_message(code.as_deref(), window));
+        return Ok(());
+    }
     progress.say("\nConnecting to your support team…");
     let started = Instant::now();
     let (id, code) = loop {
@@ -212,6 +209,80 @@ pub fn install(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String
     ));
     progress.say(closing_message(outcome, code.as_deref(), window));
     Ok(())
+}
+
+/// Writes the settings for joining `code`'s control machine; returns this
+/// computer's id there if it has one already.
+fn join_control(
+    code: &JoinCode,
+    config_file: &Path,
+    key_file: &Path,
+) -> Result<Option<String>, String> {
+    let node_id_file = host::node_id_file(key_file);
+    // Joining a different control machine starts a fresh enrolment.
+    let previous = Conf::load(config_file)
+        .ok()
+        .flatten()
+        .and_then(|conf| conf.get("orchestrator_key").map(str::to_owned));
+    let control_key = code.key.to_hex();
+    if previous.as_deref() != Some(control_key.as_str()) {
+        let _ = fs::remove_file(&node_id_file);
+    }
+    fs::write(
+        config_file,
+        Conf::render(
+            "Spawn Agent settings, written by the node setup.\n\
+             orchestrator_key: the control machine's public key (what is dialled and pinned).\n\
+             relay: default (public relays), disabled, or a relay URL.\n\
+             orchestrator: optional direct address hints.",
+            &[
+                ("orchestrator_key", &control_key),
+                ("relay", code.relay.as_deref().unwrap_or("default")),
+                ("orchestrator", &code.addresses.join(", ")),
+            ],
+        ),
+    )
+    .map_err(|err| format!("writing {}: {err}", config_file.display()))?;
+
+    let token_file = config::enroll_token_file(key_file);
+    let already = read_trimmed(&node_id_file);
+    if already.is_none() {
+        fs::write(&token_file, &code.token)
+            .map_err(|err| format!("writing the enrolment token: {err}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&token_file, fs::Permissions::from_mode(0o600));
+        }
+    } else {
+        let _ = fs::remove_file(&token_file);
+    }
+    // Running this control machine's setup file lets it in again, also if
+    // the person had ended its access.
+    controls::Store::beside(key_file)
+        .set_home_off(false)
+        .map_err(|err| format!("writing the access settings: {err}"))?;
+    Ok(already)
+}
+
+/// The settings of a computer that joins nobody. Ones that are there stay:
+/// the public file is also how a computer is updated, and must not cut off
+/// the control machine it was set up for.
+fn keep_or_write_client_settings(config_file: &Path) -> Result<(), String> {
+    match Conf::load(config_file) {
+        Ok(Some(_)) => return Ok(()),
+        Ok(None) => {}
+        Err(err) => return Err(err.to_string()),
+    }
+    fs::write(
+        config_file,
+        Conf::render(
+            "Spawn Agent settings, written by the client setup.\n\
+             relay: default (public relays), disabled, or a relay URL.",
+            &[("relay", "default")],
+        ),
+    )
+    .map_err(|err| format!("writing {}: {err}", config_file.display()))
 }
 
 /// Installs the Spawn window if this setup file carries it; returns whether
@@ -357,6 +428,47 @@ fn closing_message(outcome: Outcome, code: Option<&str>, window: bool) -> String
     )
 }
 
+/// The code of a computer that joins nobody, once the service has made it.
+fn wait_for_code(code_file: &Path) -> Result<Option<String>, String> {
+    let started = Instant::now();
+    loop {
+        let code = read_code(code_file);
+        if code.is_some() || started.elapsed() >= CODE_WAIT {
+            return Ok(code);
+        }
+        if install::service_state(paths::AGENT_SERVICE) == ServiceState::Stopped {
+            return Err("Spawn could not start on this computer. Restart it and try again.".into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// The last thing the client setup says. Without a window, someone has to
+/// be able to accept in a terminal.
+fn client_message(code: Option<&str>, window: bool) -> String {
+    let Some(code) = code else {
+        return format!(
+            "\nYour code is not ready yet. In a minute, {}.",
+            see_code_again(window)
+        );
+    };
+    let accept = if window {
+        "Read this code to the person who will help you. Spawn asks you before\n\
+         they get in."
+    } else if cfg!(windows) {
+        "To let someone in, open a terminal as administrator, run\n\
+         `spawn-agent accept`, and read them this code."
+    } else {
+        "To let someone in, run `sudo spawn-agent accept` and read them this code.\n\
+         It asks you before they get in."
+    };
+    format!(
+        "\n{}\n\n{accept}\n\nTo see the code again, {}.",
+        code_box(code),
+        see_code_again(window)
+    )
+}
+
 fn see_code_again(window: bool) -> String {
     if window {
         format!("open {WINDOW_NAME} from the Start menu")
@@ -410,8 +522,8 @@ pub fn code_text() -> (String, bool) {
 fn describe_code(code: Option<&str>, service: ServiceState) -> (String, bool) {
     match (code, service) {
         (_, ServiceState::Missing) => (
-            "This computer has no code yet. Run the setup file your support person\n\
-             gave you, and it will show you the code."
+            "This computer has no code yet. Run the Spawn setup file, and it will show\n\
+             you the code."
                 .to_owned(),
             false,
         ),
@@ -546,6 +658,55 @@ mod tests {
             "{windowed}"
         );
         assert!(!windowed.contains(CODE_SHORTCUT));
+    }
+
+    #[test]
+    fn a_setup_file_is_for_a_control_machine_or_for_everyone() {
+        let join = JoinCode {
+            key: spawn_proto::PublicKeyBytes::from([7; 32]),
+            relay: None,
+            addresses: Vec::new(),
+            token: "se_test".into(),
+        };
+        let text = join.encode();
+        let bundle = |entries: &[(&str, &[u8])]| {
+            purpose(&Bundle::parse(&Bundle::assemble(b"agent", entries)).unwrap())
+        };
+        let (code, client) = (
+            (join::BUNDLE_ENTRY, text.as_bytes()),
+            (join::CLIENT_ENTRY, &b""[..]),
+        );
+        assert_eq!(bundle(&[client]), Some(Purpose::Client));
+        assert_eq!(bundle(&[code]), Some(Purpose::Join(join.clone())));
+        assert_eq!(bundle(&[client, code]), Some(Purpose::Join(join)));
+        assert_eq!(bundle(&[client, (join::BUNDLE_ENTRY, b"damaged")]), None);
+        assert_eq!(bundle(&[(join::WINDOW_ENTRY, b"window")]), None);
+    }
+
+    /// Updating with the public file must not cut off a control machine.
+    #[test]
+    fn the_client_setup_keeps_settings_that_are_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("agent.conf");
+        keep_or_write_client_settings(&file).unwrap();
+        let fresh = Conf::load(&file).unwrap().unwrap();
+        assert_eq!(fresh.get("relay"), Some("default"));
+        assert_eq!(fresh.get("orchestrator_key"), None);
+
+        let theirs = "orchestrator_key = ab\nrelay = disabled\n";
+        fs::write(&file, theirs).unwrap();
+        keep_or_write_client_settings(&file).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+    }
+
+    #[test]
+    fn the_client_setup_ends_with_the_code_and_who_decides() {
+        for window in [true, false] {
+            let text = client_message(Some(CODE), window);
+            assert!(text.contains(CODE) && text.contains(&see_code_again(window)));
+            assert_eq!(text.contains("spawn-agent accept"), !window, "{text}");
+        }
+        assert!(client_message(None, true).contains("not ready yet"));
     }
 
     #[test]

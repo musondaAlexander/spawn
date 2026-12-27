@@ -1,5 +1,6 @@
-//! A node setup file, as the person who was sent it sees it: this program
-//! with the agent and a join code appended. HUMAN-EYES PATH: it installs a
+//! A setup file, as the person who opens it sees it: this program with the
+//! agent appended, and either a join code (a node setup file, made by a
+//! control machine) or the client mark (the public download). HUMAN-EYES PATH: it installs a
 //! service with administrator rights.
 //!
 //! The window explains what setup does and starts it. Windows then asks for
@@ -32,16 +33,29 @@ use crate::{
 const FAILED: &str = "Setup did not finish: ";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Whether this program is a node setup file.
+/// Whether this program is a setup file.
 pub(crate) fn is_setup_file() -> bool {
-    Bundle::read_own().is_ok_and(|own| {
-        own.get(join::AGENT_ENTRY).is_some() && own.get(join::BUNDLE_ENTRY).is_some()
-    })
+    Bundle::read_own()
+        .is_ok_and(|own| own.get(join::AGENT_ENTRY).is_some() && purpose(&own).is_some())
+}
+
+/// The entry that says what the computer is set up for, passed on to the
+/// agent's setup as it is.
+fn purpose(own: &Bundle) -> Option<(&'static str, &[u8])> {
+    [join::BUNDLE_ENTRY, join::CLIENT_ENTRY]
+        .into_iter()
+        .find_map(|entry| Some((entry, own.get(entry)?)))
 }
 
 /// Shows the setup window; returns the exit code.
 pub(crate) fn run() -> i32 {
-    let opened = window::open("Spawn setup", |_| Ok(Box::new(Setup::default())));
+    let client = Bundle::read_own()
+        .is_ok_and(|own| purpose(&own).is_some_and(|(entry, _)| entry == join::CLIENT_ENTRY));
+    let setup = Setup {
+        client,
+        ..Setup::default()
+    };
+    let opened = window::open("Spawn setup", |_| Ok(Box::new(setup)));
     i32::from(!opened)
 }
 
@@ -57,14 +71,10 @@ pub(crate) fn install(request: Option<&Path>) -> i32 {
 
 fn unpack(_invoker: &Invoker, progress: &mut Progress) -> Result<(), String> {
     let own = Bundle::read_own().map_err(|err| err.to_string())?;
-    let (Some(agent), Some(code)) = (own.get(join::AGENT_ENTRY), own.get(join::BUNDLE_ENTRY))
-    else {
+    let (Some(agent), Some(purpose)) = (own.get(join::AGENT_ENTRY), purpose(&own)) else {
         return Err("this file is not a setup file".into());
     };
-    let setup = Bundle::assemble(
-        agent,
-        &[(join::BUNDLE_ENTRY, code), (join::WINDOW_ENTRY, &own.exe)],
-    );
+    let setup = Bundle::assemble(agent, &[purpose, (join::WINDOW_ENTRY, &own.exe)]);
     let program = paths::agent_install_dir().join("spawn-agent-setup.exe");
     install::install_file(&setup, &program, true).map_err(|err| err.to_string())?;
     let result = run_agent_setup(&program, progress);
@@ -120,6 +130,8 @@ enum Stage {
 #[derive(Default)]
 struct Setup {
     stage: Arc<Mutex<Stage>>,
+    /// The public download: no support team is behind this file.
+    client: bool,
 }
 
 /// Runs the installation; blocks until it is over.
@@ -176,7 +188,7 @@ impl eframe::App for Setup {
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 ui.spacing_mut().item_spacing.y = 0.0;
-                screen(ui, &self.stage())
+                screen(ui, &self.stage(), self.client)
             })
             .inner;
         if start {
@@ -205,26 +217,26 @@ impl Setup {
 }
 
 /// Returns whether the person pressed the button.
-fn screen(ui: &mut Ui, stage: &Stage) -> bool {
+fn screen(ui: &mut Ui, stage: &Stage, client: bool) -> bool {
     let mut start = false;
     look::display(ui, 150.0, |ui| {
         look::title(ui, "Spawn setup");
         look::number(ui, "Get help");
-        look::text(ui, "from your support team, wherever they are.");
+        look::text(
+            ui,
+            if client {
+                "from someone you trust, wherever they are."
+            } else {
+                "from your support team, wherever they are."
+            },
+        );
     });
     look::body(ui, |ui| match stage {
         Stage::Start => {
             look::heading(ui, "Set up this computer");
-            look::text(
-                ui,
-                "The support team that sent you this file will be able to work on this \
-                 computer: open files, run programs and change settings, also while you are \
-                 away.",
-            );
-            look::text(
-                ui,
-                "You will see when they are connected, and you can end their access at any time.",
-            );
+            for words in explanation(client) {
+                look::text(ui, words);
+            }
             ui.add_space(10.0);
             let width = ui.available_width();
             start = look::button(ui, Kind::Main, "Set up", width, true).clicked();
@@ -251,9 +263,41 @@ fn screen(ui: &mut Ui, stage: &Stage) -> bool {
     start
 }
 
+/// What the person agrees to.
+fn explanation(client: bool) -> [&'static str; 2] {
+    if client {
+        [
+            "This computer gets a code. When you need help, read it to the person who helps \
+             you. Nobody can connect until you accept them.",
+            "Someone you accept can open files, run programs and change settings, also while \
+             you are away. You can end their access at any time.",
+        ]
+    } else {
+        [
+            "The support team that sent you this file will be able to work on this computer: \
+             open files, run programs and change settings, also while you are away.",
+            "You will see when they are connected, and you can end their access at any time.",
+        ]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_file_says_what_it_sets_the_computer_up_for() {
+        let bundle = |entries: &[(&str, &[u8])]| {
+            Bundle::parse(&Bundle::assemble(b"window", entries)).unwrap()
+        };
+        let client = bundle(&[(join::AGENT_ENTRY, b"agent"), (join::CLIENT_ENTRY, b"")]);
+        assert_eq!(purpose(&client), Some((join::CLIENT_ENTRY, &b""[..])));
+        // A join code wins, so a support team's file never loses its purpose.
+        let both = bundle(&[(join::CLIENT_ENTRY, b""), (join::BUNDLE_ENTRY, b"code")]);
+        assert_eq!(purpose(&both), Some((join::BUNDLE_ENTRY, &b"code"[..])));
+        assert_eq!(purpose(&bundle(&[(join::AGENT_ENTRY, b"agent")])), None);
+        assert!(explanation(true)[0].contains("until you accept"));
+    }
 
     #[test]
     fn failures_are_told_in_a_sentence() {

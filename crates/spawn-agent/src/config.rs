@@ -19,7 +19,7 @@ use crate::host;
 
 /// Usage text for `--help` and configuration errors.
 pub const USAGE: &str = "\
-usage: spawn-agent                    install from a node setup file (what double-click does)
+usage: spawn-agent                    install from a setup file (what double-click does)
        spawn-agent install            the same, explicitly (Linux: run with sudo)
        spawn-agent uninstall [--purge] remove the agent (--purge also deletes its key)
        spawn-agent code               show this computer's connect code
@@ -50,9 +50,11 @@ exit codes: 0 stopped, 1 error, 2 bad configuration, 3 revoked,
 /// Agent settings.
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
-    /// The control machine's public key: what the agent dials, and the only
-    /// key it accepts on the other end.
-    pub orchestrator_key: PublicKeyBytes,
+    /// The public key of the control machine this computer was set up for:
+    /// what the agent dials, and the only key it accepts on the other end.
+    /// `None` on a computer set up with the public client setup file, where
+    /// only people who asked by code and were accepted have access.
+    pub orchestrator_key: Option<PublicKeyBytes>,
     /// Direct address hints (`host:port`, comma-separated; may be empty),
     /// resolved on every connection attempt. iroh also finds the control
     /// machine through its relay.
@@ -93,8 +95,19 @@ impl AgentConfig {
     #[must_use]
     pub fn new(orchestrator_key: PublicKeyBytes, orchestrator: String, key_file: PathBuf) -> Self {
         Self {
-            orchestrator_key,
+            orchestrator_key: Some(orchestrator_key),
             orchestrator,
+            ..Self::by_code(key_file)
+        }
+    }
+
+    /// The same settings for a computer that belongs to no control machine:
+    /// it can only be reached by its code.
+    #[must_use]
+    pub fn by_code(key_file: PathBuf) -> Self {
+        Self {
+            orchestrator_key: None,
+            orchestrator: String::new(),
             relays: Relays::Public,
             key_file,
             node_id: NodeId::from(""),
@@ -267,6 +280,15 @@ pub fn parse(
     env: impl Fn(&str) -> Option<String>,
     defaults: &Defaults,
 ) -> Result<Command, ConfigError> {
+    parse_with(args, env, defaults, None)
+}
+
+fn parse_with(
+    args: impl IntoIterator<Item = String>,
+    env: impl Fn(&str) -> Option<String>,
+    defaults: &Defaults,
+    mut window: Option<Address>,
+) -> Result<Command, ConfigError> {
     let mut args = args.into_iter().peekable();
     match args.peek().map(String::as_str) {
         None => return Ok(Command::DoubleClick),
@@ -284,7 +306,6 @@ pub fn parse(
     let mut key_file = env("SPAWN_KEY_FILE").map(PathBuf::from);
     let mut enroll_token = env("SPAWN_ENROLL_TOKEN");
     let mut config_file = env("SPAWN_AGENT_CONFIG").map(PathBuf::from);
-    let mut window = None;
     let mut print_fingerprint = false;
 
     while let Some(arg) = args.next() {
@@ -323,11 +344,17 @@ pub fn parse(
     if print_fingerprint {
         return Ok(Command::PrintFingerprint(key_file));
     }
-    let control_key = control_key.ok_or(ConfigError::Missing {
-        flag: "--orchestrator-key",
-        env: "SPAWN_ORCHESTRATOR_KEY",
-    })?;
-    let control_key = net::parse_key(&control_key).map_err(|_| ConfigError::BadKey)?;
+    // Without a control machine, only a window (or `spawn-agent accept`) can
+    // let anybody in.
+    if control_key.is_none() && window.is_none() {
+        return Err(ConfigError::Missing {
+            flag: "--orchestrator-key",
+            env: "SPAWN_ORCHESTRATOR_KEY",
+        });
+    }
+    let control_key = control_key
+        .map(|key| net::parse_key(&key).map_err(|_| ConfigError::BadKey))
+        .transpose()?;
     let relays = relay
         .as_deref()
         .map(str::parse::<Relays>)
@@ -335,7 +362,9 @@ pub fn parse(
         .map_err(|_| ConfigError::BadRelay)?
         .unwrap_or_default();
 
-    let mut config = AgentConfig::new(control_key, orchestrator.unwrap_or_default(), key_file);
+    let mut config = AgentConfig::by_code(key_file);
+    config.orchestrator_key = control_key;
+    config.orchestrator = orchestrator.unwrap_or_default();
     config.codes = match conf.get("code_directory") {
         Some(codes) => codes.parse().map_err(|_| ConfigError::BadDirectory)?,
         None => CodeDirectory::for_relays(&relays),
@@ -357,11 +386,9 @@ pub fn parse(
 /// [`ConfigError`] if the settings file is missing or incomplete.
 pub fn installed(defaults: &Defaults) -> Result<AgentConfig, ConfigError> {
     let config = defaults.config_file.display().to_string();
-    match parse(["--config".to_owned(), config], |_| None, defaults)? {
-        Command::Run(mut config) => {
-            config.window = Some(Address::installed());
-            Ok(*config)
-        }
+    let window = Some(Address::installed());
+    match parse_with(["--config".to_owned(), config], |_| None, defaults, window)? {
+        Command::Run(config) => Ok(*config),
         _ => Err(ConfigError::BadArgument("unexpected settings".into())),
     }
 }
@@ -423,7 +450,8 @@ mod tests {
         .unwrap();
         let config = installed(&defaults).unwrap();
         assert_eq!(config.orchestrator, "10.0.0.5:4433, ctl:4433");
-        assert_eq!(config.orchestrator_key.to_hex(), KEY);
+        assert_eq!(config.orchestrator_key.unwrap().to_hex(), KEY);
+        assert!(config.window.is_some());
         assert_eq!(config.relays, Relays::Disabled);
         assert_eq!(config.key_file, defaults.key_file);
 
@@ -445,6 +473,22 @@ mod tests {
             config.relays,
             Relays::Custom(vec!["https://relay.example.com/".into()])
         );
+    }
+
+    /// The public client setup file: no control machine, only the code.
+    #[test]
+    fn an_installed_client_needs_no_control_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        let defaults = defaults(dir.path());
+        std::fs::write(&defaults.config_file, "relay = default\n").unwrap();
+        let config = installed(&defaults).unwrap();
+        assert_eq!(config.orchestrator_key, None);
+        assert!(config.window.is_some(), "someone has to be able to accept");
+        assert_eq!(config.codes, CodeDirectory::for_relays(&Relays::Public));
+
+        // A damaged key is an error, never "no control machine".
+        std::fs::write(&defaults.config_file, "orchestrator_key = 12\n").unwrap();
+        assert!(matches!(installed(&defaults), Err(ConfigError::BadKey)));
     }
 
     #[test]

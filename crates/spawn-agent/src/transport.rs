@@ -31,8 +31,8 @@ use spawn_core::{
     },
 };
 use spawn_proto::{
-    Arch, Digest, EnrollToken, FrameError, NodeId, NodeToServer, Os, PROTO_VER, ServerToNode,
-    close, read_frame, write_frame,
+    Arch, Digest, EnrollToken, FrameError, NodeId, NodeToServer, Os, PROTO_VER, PublicKeyBytes,
+    ServerToNode, close, read_frame, write_frame,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -92,6 +92,9 @@ pub enum AgentError {
     /// The network endpoint could not start.
     #[error(transparent)]
     Net(#[from] NetError),
+    /// No control machine is set, and no window that could accept one.
+    #[error("no control machine is set, and connecting by code needs a window")]
+    Nobody,
 }
 
 /// How one connection attempt ended.
@@ -172,18 +175,22 @@ pub async fn run(
             shutdown.await;
             close::NORMAL
         };
-        link(endpoint.clone(), config, identity, status, shutdown).await
+        let Some(key) = config.orchestrator_key else {
+            return Err(AgentError::Nobody);
+        };
+        link(endpoint.clone(), key, config, identity, status, shutdown).await
     };
     endpoint.close().await;
     Ok(stop)
 }
 
-/// Keeps this node connected to one control machine (`orchestrator_key` and
-/// how to reach it in `config`) until `shutdown` resolves with the code to
+/// Keeps this node connected to one control machine (`control`, and how to
+/// reach it in `config`) until `shutdown` resolves with the code to
 /// close the connection with, or the control machine refuses the node for
 /// good.
 pub(crate) async fn link(
     endpoint: Endpoint,
+    control: PublicKeyBytes,
     mut config: AgentConfig,
     identity: Arc<NodeIdentity>,
     status: watch::Sender<Status>,
@@ -231,7 +238,7 @@ pub(crate) async fn link(
             None => Opening::Hello(&config.node_id),
         };
         let attempt = session(
-            &endpoint, &config, &facts, opening, &mut probe, &status, &end_code,
+            &endpoint, &control, &config, &facts, opening, &mut probe, &status, &end_code,
         );
         let end = tokio::select! {
             () = &mut shutdown => return Stop::Shutdown,
@@ -383,8 +390,13 @@ async fn read_loop(
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one call site; a struct would only repeat the names"
+)]
 async fn session(
     endpoint: &Endpoint,
+    control_key: &PublicKeyBytes,
     config: &AgentConfig,
     facts: &Facts,
     opening: Opening<'_>,
@@ -400,7 +412,7 @@ async fn session(
     if direct.is_empty() && config.relays == Relays::Disabled {
         return SessionEnd::Failed("no reachable address for the control machine".into());
     }
-    let addr = match net::control_addr(&config.orchestrator_key, relay, &direct) {
+    let addr = match net::control_addr(control_key, relay, &direct) {
         Ok(addr) => addr,
         Err(err) => return SessionEnd::Failed(err.to_string()),
     };

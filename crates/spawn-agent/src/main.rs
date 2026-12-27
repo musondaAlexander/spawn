@@ -51,7 +51,7 @@ fn main() -> ExitCode {
             }
         },
         Command::DoubleClick => {
-            let code = if setup::own_join_code().is_some() {
+            let code = if setup::is_setup_file() {
                 install::with_admin_rights(&["install"], None, setup::install)
             } else {
                 println!("{}", setup::status());

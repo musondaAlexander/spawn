@@ -7,7 +7,9 @@
 //!
 //! The rules:
 //! - A control machine gets access only by the setup file an administrator
-//!   ran, or by a person here accepting its question.
+//!   ran, or by a person here accepting its question. The public client
+//!   setup file names no control machine, so there only the second way is
+//!   left.
 //! - **Accepting, and getting a new code, need an administrator**: access
 //!   means commands with full rights. Declining and ending access are open
 //!   to anyone signed in at the computer.
@@ -115,6 +117,8 @@ struct Asking {
 /// The control machine of the setup file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Home {
+    /// The setup file named none (the public client setup).
+    None,
     On,
     /// A person here ended its access.
     Off,
@@ -226,7 +230,9 @@ impl Desk {
         let store = Store::beside(&config.key_file);
         Self {
             endpoint,
-            home: if store.home_is_off() {
+            home: if config.orchestrator_key.is_none() {
+                Home::None
+            } else if store.home_is_off() {
                 Home::Off
             } else {
                 Home::On
@@ -249,8 +255,8 @@ impl Desk {
         }
     }
 
-    fn home_key(&self) -> PublicKeyBytes {
-        self.config.orchestrator_key
+    fn is_home(&self, key: &PublicKeyBytes) -> bool {
+        self.config.orchestrator_key.as_ref() == Some(key)
     }
 
     fn is_online(&self) -> bool {
@@ -262,12 +268,13 @@ impl Desk {
     // ---- links ----------------------------------------------------------
 
     fn start_home(&mut self) {
-        self.start_link(self.config.clone());
+        if let Some(key) = self.config.orchestrator_key {
+            self.start_link(key, self.config.clone());
+        }
     }
 
     fn start(&mut self, control: &Control) {
         let mut config = self.config.clone();
-        config.orchestrator_key = control.key;
         config.orchestrator = control.addresses.join(",");
         config.node_id = control.node_id.clone();
         config.node_id_file = None;
@@ -279,11 +286,10 @@ impl Desk {
             (None, Relays::Disabled) => Relays::Disabled,
             (None, _) => Relays::Public,
         };
-        self.start_link(config);
+        self.start_link(control.key, config);
     }
 
-    fn start_link(&mut self, config: AgentConfig) {
-        let key = config.orchestrator_key;
+    fn start_link(&mut self, key: PublicKeyBytes, config: AgentConfig) {
         self.stop_link(&key, close::NORMAL);
         self.runs += 1;
         let run = self.runs;
@@ -301,7 +307,7 @@ impl Desk {
         let (endpoint, identity) = (self.endpoint.clone(), Arc::clone(&self.identity));
         self.tasks.spawn(async move {
             let stopped = async { stopped.await.unwrap_or(close::NORMAL) };
-            let stop = link(endpoint, config, identity, status, stopped).await;
+            let stop = link(endpoint, key, config, identity, status, stopped).await;
             (key, run, stop)
         });
         self.links.insert(
@@ -317,7 +323,7 @@ impl Desk {
     fn stop_link(&mut self, key: &PublicKeyBytes, code: u32) {
         if let Some(link) = self.links.remove(key) {
             let _ = link.stop.send(code);
-            if *key == self.home_key() {
+            if self.is_home(key) {
                 self.home_status.send_replace(Status::default());
             }
         }
@@ -330,7 +336,7 @@ impl Desk {
             return None;
         }
         self.links.remove(key);
-        if *key == self.home_key() {
+        if self.is_home(key) {
             self.home = Home::Removed(stop);
             self.home_status.send_replace(Status::default());
         } else {
@@ -392,11 +398,12 @@ impl Desk {
                 let _ = saved.send(());
             }
             Event::Link { key, run, status } => {
+                let home = self.is_home(&key);
                 if let Some(link) = self.links.get_mut(&key)
                     && link.run == run
                 {
                     link.status = status.clone();
-                    if key == self.home_key() {
+                    if home {
                         self.home_status.send_replace(status);
                     }
                 }
@@ -407,7 +414,7 @@ impl Desk {
 
     /// Whether this control machine has access already.
     fn allowed(&self, key: &PublicKeyBytes) -> bool {
-        if *key == self.home_key() {
+        if self.is_home(key) {
             self.home == Home::On
         } else {
             self.accepted.iter().any(|control| control.key == *key)
@@ -435,7 +442,7 @@ impl Desk {
         {
             self.answer(AskToControl::Busy);
         }
-        let home = ask.from.key == self.home_key();
+        let home = self.is_home(&ask.from.key);
         let refusal = if self.clients.is_empty() {
             Some(AskToControl::NobodyThere)
         } else if self.asking.is_some()
@@ -496,7 +503,7 @@ impl Desk {
             node = %control.node_id,
             "access given"
         );
-        if control.key == self.home_key() {
+        if self.is_home(&control.key) {
             if let Some(path) = &self.config.node_id_file
                 && let Err(err) = host::save_node_id(path, &control.node_id)
             {
@@ -590,7 +597,7 @@ impl Desk {
             }
             WindowToAgent::Disconnect { control } => self.disconnect(&control),
             WindowToAgent::Reconnect { control } => {
-                if control == self.home_key() && self.home == Home::Off && self.home_known() {
+                if self.is_home(&control) && self.home == Home::Off && self.home_known() {
                     tracing::info!("access turned on again at this computer");
                     self.home_on();
                 }
@@ -605,7 +612,7 @@ impl Desk {
 
     fn disconnect(&mut self, key: &PublicKeyBytes) {
         self.grants.retain(|_, control| control.key != *key);
-        if *key == self.home_key() {
+        if self.is_home(key) {
             if self.home == Home::On {
                 self.home = Home::Off;
                 if let Err(err) = self.store.set_home_off(true) {
@@ -642,14 +649,16 @@ impl Desk {
             (link, status.map_or(0, |status| status.running))
         };
         let mut controls = Vec::new();
-        if self.home == Home::On || self.home_known() {
+        if let Some(key) = self.config.orchestrator_key
+            && (self.home == Home::On || self.home_known())
+        {
             let (link, running) = match self.home {
-                Home::On => state(&self.home_key()),
-                Home::Off => (LinkState::Off, 0),
+                Home::On => state(&key),
+                Home::None | Home::Off => (LinkState::Off, 0),
                 Home::Removed(_) => (LinkState::Removed, 0),
             };
             controls.push(ControlState {
-                key: self.home_key(),
+                key,
                 who: String::new(),
                 machine: String::new(),
                 home: true,
@@ -837,6 +846,35 @@ mod tests {
         desk.said(admin.id, WindowToAgent::Disconnect { control });
         desk.joined(&RequestId::from("r_1"), NodeId::from("n_1"));
         assert!(desk.store.load().is_empty() && desk.links.is_empty());
+    }
+
+    /// The public client setup names no control machine: nobody has access,
+    /// nobody is shown, and whoever asks is a stranger until accepted.
+    #[tokio::test]
+    async fn without_a_home_nobody_has_access_until_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = desk(dir.path()).await;
+        desk.config.orchestrator_key = None;
+        desk.home = Home::None;
+        desk.start_home();
+        assert!(desk.links.is_empty() && desk.controls().is_empty());
+
+        let admin = sit_down(&mut desk, 1, true);
+        // Not even the all-zero key counts as "home".
+        for key in [0, 7] {
+            let control = PublicKeyBytes::from([key; 32]);
+            assert!(!desk.allowed(&control));
+            desk.said(admin.id, WindowToAgent::Reconnect { control });
+            assert!(!desk.allowed(&control) && desk.links.is_empty());
+        }
+        let mut ringing = call(&mut desk, "r_1", 7);
+        assert_eq!(ringing.try_recv().unwrap(), AskToControl::Ringing);
+        assert!(ringing.try_recv().is_err() && desk.grants.is_empty());
+        desk.said(admin.id, answer("r_1", true));
+        desk.joined(&RequestId::from("r_1"), NodeId::from("n_1"));
+        assert!(desk.allowed(&PublicKeyBytes::from([7; 32])));
+        let shown = desk.controls();
+        assert!(shown.len() == 1 && !shown[0].home);
     }
 
     #[tokio::test]

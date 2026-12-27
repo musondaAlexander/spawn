@@ -322,6 +322,44 @@ async fn wait_until_found(control: &Control, computer: &Computer) {
 
 // ---- the tests ------------------------------------------------------------
 
+/// The public client download: no control machine at all, only the code.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_belongs_to_nobody_is_reached_by_its_code() {
+    let codes = code_directory().await;
+    let alex = Control::start(&codes).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = settings(dir.path(), &alex, &codes);
+    config.orchestrator_key = None;
+    config.orchestrator = String::new();
+    let computer = Computer::start(config.clone());
+    let key = computer.key();
+    wait_until_found(&alex, &computer).await;
+
+    let mut window = computer.window(ClientKind::Window).await;
+    assert!(window.state.controls.is_empty(), "nobody has access");
+    let call = alex.call("alex", &computer.code(), "n_alex");
+    window.asked().await;
+    assert!(!alex.connected(&key));
+    window.answer(false).await;
+    assert!(call.await.unwrap().is_err());
+    assert!(!alex.connected(&key));
+
+    let call = alex.call("alex", &computer.code(), "n_alex");
+    window
+        .until("the first question to go", |state| state.ask.is_none())
+        .await;
+    window.answer(true).await;
+    call.await.unwrap().unwrap();
+    eventually("connected", || alex.connected(&key)).await;
+
+    // It lasts over a restart, like any other access.
+    drop(window);
+    assert_eq!(computer.shutdown().await, Stop::Shutdown);
+    let computer = Computer::start(config);
+    eventually("reconnected", || alex.connected(&key)).await;
+    computer.shutdown().await;
+}
+
 /// The whole story: a control machine this computer has never heard of, the
 /// code, one click, and access that lasts until the person ends it.
 #[tokio::test(flavor = "multi_thread")]

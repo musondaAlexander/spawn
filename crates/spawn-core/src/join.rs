@@ -21,6 +21,10 @@ pub const BUNDLE_ENTRY: &str = "join";
 pub const AGENT_ENTRY: &str = "agent";
 /// The Spawn window's program, in the agent's own setup file.
 pub const WINDOW_ENTRY: &str = "window";
+/// Marks the public client setup file, which joins nobody: the computer
+/// gets a code, and people who ask by it have to be accepted there. Its
+/// content is not read.
+pub const CLIENT_ENTRY: &str = "client";
 /// Version 2: the control machine's key instead of only its fingerprint
 /// (the iroh transport dials by key).
 const VERSION: &str = "2";
