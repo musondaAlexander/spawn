@@ -40,8 +40,8 @@ use spawn_orch_web::{SetupFile, SetupFiles, SetupPlatform};
 use crate::{
     claude, dashboard, migrations,
     server::{
-        CONTROL_CONF, DEFAULT_DASHBOARD_PORT, DEFAULT_LISTEN, DEFAULT_QUIC_LISTEN, ServeConfig,
-        load_identity,
+        CONTROL_CONF, DEFAULT_DASHBOARD_PORT, DEFAULT_LISTEN, DEFAULT_QUIC_LISTEN, SERVER_MODE,
+        ServeConfig, load_identity,
     },
 };
 
@@ -68,6 +68,51 @@ const CLIENT_CONF: &str = "client.conf";
 /// The bundle entry `cargo xtask dist` stamps each setup file with: when it
 /// was built (`unix`, seconds since 1970 UTC) and from which `commit`.
 pub const BUILD_ENTRY: &str = "build";
+/// The bundle entry that makes a setup file install the server edition; its
+/// content is not read.
+pub const SERVER_ENTRY: &str = "server-edition";
+
+/// Whether `program` is a setup file of the server edition.
+fn is_server_setup(program: &[u8]) -> bool {
+    Bundle::parse(program).is_ok_and(|bundle| bundle.get(SERVER_ENTRY).is_some())
+}
+
+/// Whether the settings in `data_dir` make this machine a server.
+fn is_server(data_dir: &Path) -> bool {
+    Conf::load(&data_dir.join(CONTROL_CONF))
+        .ok()
+        .flatten()
+        .is_some_and(|conf| conf.get(SERVER_MODE) == Some("on"))
+}
+
+/// Turns the settings `text` into a server's, keeping everything else.
+fn with_server_mode(text: &str) -> String {
+    let mut out: String = text
+        .lines()
+        .filter(|line| {
+            line.split_once('=')
+                .is_none_or(|(name, _)| name.trim() != SERVER_MODE)
+        })
+        .fold(String::new(), |out, line| out + line + "\n");
+    out.push_str(SERVER_MODE);
+    out.push_str(" = on\n");
+    out
+}
+
+/// This server's number, from the key in `data_dir`.
+///
+/// # Errors
+/// If this machine is not a server, or its key cannot be read.
+pub fn server_number(data_dir: &Path) -> anyhow::Result<String> {
+    if !is_server(data_dir) {
+        return Err(anyhow!(
+            "this Spawn Control is not a server: set `server_mode = on` in control.conf and \
+             restart the Spawn service, or run the Spawn Server setup"
+        ));
+    }
+    let (identity, _) = load_identity(data_dir)?;
+    Ok(spawn_orch_relay::server_number(&identity.public_key()))
+}
 
 /// Which build a program is, from its [`BUILD_ENTRY`] stamp.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,10 +203,20 @@ pub fn double_click() -> anyhow::Result<DoubleClick> {
     let source = std::env::current_exe().context("finding this program")?;
     let this = fs::read(&source).context("reading this program")?;
     let installed = fs::read(paths::control_exe()).ok();
-    let action = if is_installed() {
-        setup_action(installed.as_deref(), &this)
-    } else {
+    let action = if !is_installed() {
         SetupAction::Install
+    } else {
+        match setup_action(installed.as_deref(), &this) {
+            // The server setup of the same build still has something to do
+            // on a controller. The installed program says which it came from,
+            // because the settings are only readable as administrator.
+            SetupAction::Current
+                if is_server_setup(&this) && !installed.as_deref().is_some_and(is_server_setup) =>
+            {
+                SetupAction::Update
+            }
+            action => action,
+        }
     };
     Ok(DoubleClick {
         action,
@@ -523,16 +578,23 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
              advertise: direct address hints given to nodes, e.g. 192.168.1.10:4433\n\
              (empty: detected automatically). Make new node setup files after changes.\n\
              dashboard_port: the dashboard's port. It only ever opens on this machine;\n\
-             0 turns it off.",
+             0 turns it off.\n\
+             server_mode: on makes this a server that other computers and controllers can\n\
+             join by its number.",
             &[
                 ("listen", DEFAULT_LISTEN),
                 ("quic_listen", DEFAULT_QUIC_LISTEN),
                 ("relay", "default"),
                 ("advertise", ""),
                 ("dashboard_port", &DEFAULT_DASHBOARD_PORT.to_string()),
+                (SERVER_MODE, "off"),
             ],
         );
         fs::write(&conf_path, text).context("writing control.conf")?;
+    }
+    if is_server_setup(&bytes) && !is_server(&data_dir) {
+        let text = fs::read_to_string(&conf_path).context("reading control.conf")?;
+        fs::write(&conf_path, with_server_mode(&text)).context("writing control.conf")?;
     }
     let config = ServeConfig::resolve(Some(data_dir.clone()), None, None, Vec::new(), None)?;
     let (identity, _) = load_identity(&data_dir)?;
@@ -675,6 +737,15 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
             ));
         }
     }
+    if config.server {
+        progress.say(format!(
+            "\nThis computer is a Spawn server. Its number is\n\n    {}\n\n\
+             Type it into Spawn on the computers and controllers that should join, under\n\
+             Server. Approve them in the dashboard here, or with `spawn admin controllers`\n\
+             and `spawn node pending`.",
+            spawn_orch_relay::server_number(&identity.public_key())
+        ));
+    }
     progress.say("\nSpawn Control is installed and running.");
     Ok(())
 }
@@ -798,6 +869,29 @@ pub fn is_installed() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_server_setup_turns_a_controller_into_a_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let conf = dir.path().join(CONTROL_CONF);
+        let before = "# Mine\nlisten = 0.0.0.0:9443\nserver_mode = off\nadvertise = a:1, b:2\n";
+        fs::write(&conf, before).unwrap();
+        assert!(!is_server(dir.path()));
+        assert!(server_number(dir.path()).is_err());
+        fs::write(&conf, with_server_mode(before)).unwrap();
+        assert!(is_server(dir.path()));
+        assert_eq!(server_number(dir.path()).unwrap().len(), 24);
+        let after = Conf::load(&conf).unwrap().unwrap();
+        assert_eq!(after.get("listen"), Some("0.0.0.0:9443"));
+        assert_eq!(after.list("advertise"), ["a:1", "b:2"]);
+
+        let server = Bundle::assemble(b"spawn", &[(SERVER_ENTRY, b"")]);
+        assert!(is_server_setup(&server));
+        assert!(!is_server_setup(&Bundle::assemble(
+            b"spawn",
+            &[(BUILD_ENTRY, b"")]
+        )));
+    }
 
     #[tokio::test]
     async fn setup_gives_claude_its_own_limited_key_and_renews_both() {

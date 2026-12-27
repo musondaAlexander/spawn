@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="display" aria-labelledby="display-title">
+  <h1 id="display-title">This server’s number</h1>
+  <p class="readout long">{{ number }}</p>
+  <p>Controllers type it in under Server, computers under Join a server in their Spawn window. Nobody gets in until you say so: controllers wait here, computers on the Computers page.</p>
+</section>
+
+<div data-live id="live-controllers">
+{% if !waiting.is_empty() %}
+<section aria-labelledby="waiting-title">
+  <h2 id="waiting-title">Waiting for approval</h2>
+  <ul class="rows">
+    {% for one in waiting %}
+    <li class="row">
+      <span class="code">{{ one.code }}</span>
+      <span class="what"><strong>{{ one.who }}</strong> <span>on {{ one.machine }}, asked {{ one.since }}</span></span>
+      <form method="post" action="/controllers/{{ one.id }}/approve"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><button aria-label="Approve {{ one.who }} on {{ one.machine }}">Approve</button></form>
+      <form method="post" action="/controllers/{{ one.id }}/remove"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><input type="hidden" name="reason" value="refused on the Controllers page"><button class="danger" aria-label="Refuse {{ one.who }} on {{ one.machine }}">Refuse</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="help">Anyone can type in any name. Approve only if the code is the one on their Server page. They can then run any command on every computer of this server.</p>
+</section>
+{% endif %}
+
+<section aria-labelledby="approved-title">
+  <h2 id="approved-title">Controllers</h2>
+  {% if approved.is_empty() %}
+  <p class="empty">None yet. On a controller, open the dashboard, choose Server, and type in the number above.</p>
+  {% else %}
+  <ul class="rows">
+    {% for one in approved %}
+    <li class="row">
+      <span class="what"><strong>{{ one.who }}</strong> <span>on {{ one.machine }}, code {{ one.code }}</span></span>
+      <details class="inline">
+        <summary>Remove</summary>
+        <form class="sheet" method="post" action="/controllers/{{ one.id }}/remove">
+          <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+          <p>It loses access to every computer of this server at once.</p>
+          <p class="field">
+            <label for="why-{{ one.id }}">Why are you removing it?</label>
+            <input id="why-{{ one.id }}" name="reason" maxlength="200" required>
+          </p>
+          <p class="actions"><button class="danger">Remove {{ one.who }} on {{ one.machine }}</button></p>
+        </form>
+      </details>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+{% if !removed.is_empty() %}
+<section aria-labelledby="removed-title">
+  <h2 id="removed-title">Removed</h2>
+  <ul class="rows">
+    {% for one in removed %}
+    <li class="row">
+      <span class="what"><strong>{{ one.who }}</strong> <span>on {{ one.machine }}, code {{ one.code }}</span></span>
+      <form method="post" action="/controllers/{{ one.id }}/approve"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><button class="plain" aria-label="Approve {{ one.who }} on {{ one.machine }} again">Approve again</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+</div>
+{% endblock %}

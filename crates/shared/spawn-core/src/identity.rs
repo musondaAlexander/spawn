@@ -143,6 +143,40 @@ pub fn connect_code(public_key: &PublicKeyBytes) -> String {
     [&digits[..3], &digits[3..6], &digits[6..]].join(" ")
 }
 
+/// What [`server_number`] hashes before the key.
+const SERVER_NUMBER_DOMAIN: &[u8] = b"spawn server number v1";
+
+/// The number people type to join a server: twenty digits in five groups,
+/// e.g. `4821 0937 5516 2240 7713`.
+///
+/// Like [`connect_code`] it is derived from the public key and not a secret:
+/// it only lets somebody ask to join. It is longer because here **nobody
+/// answers a question on the server's behalf**: whoever joins gives the
+/// computer behind the number full access, so the number itself has to prove
+/// which server it is. Twenty digits (66 bits) are out of reach for someone
+/// trying keys until one has the same number; nine are not.
+#[must_use]
+pub fn server_number(public_key: &PublicKeyBytes) -> String {
+    let digest = Sha256::new()
+        .chain_update(SERVER_NUMBER_DOMAIN)
+        .chain_update(public_key.as_ref())
+        .finalize();
+    let number = digest
+        .iter()
+        .take(16)
+        .fold(0_u128, |number, byte| (number << 8) | u128::from(*byte))
+        % 100_000_000_000_000_000_000;
+    let digits = format!("{number:020}");
+    [
+        &digits[..4],
+        &digits[4..8],
+        &digits[8..12],
+        &digits[12..16],
+        &digits[16..],
+    ]
+    .join(" ")
+}
+
 /// A fingerprint string could not be parsed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid fingerprint: expected `SHA256:` followed by 64 hex characters")]
@@ -484,6 +518,20 @@ mod tests {
             *byte = value;
         }
         assert_eq!(connect_code(&PublicKeyBytes::from(key)), "747 336 624");
+    }
+
+    #[test]
+    fn server_numbers_are_twenty_digits_of_the_key() {
+        let number = server_number(&PublicKeyBytes::from([7; 32]));
+        assert_eq!(number, server_number(&PublicKeyBytes::from([7; 32])));
+        assert_ne!(number, server_number(&PublicKeyBytes::from([8; 32])));
+        let groups: Vec<&str> = number.split(' ').collect();
+        assert_eq!(groups.len(), 5);
+        assert!(
+            groups
+                .iter()
+                .all(|group| group.len() == 4 && group.bytes().all(|b| b.is_ascii_digit()))
+        );
     }
 
     #[test]

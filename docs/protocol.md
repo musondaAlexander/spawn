@@ -81,3 +81,15 @@ How a control machine that only has a computer's connect code gets access, once 
 - Each node has an ed25519 keypair. The fingerprint is `SHA256:<hex of SHA-256(public key)>`, and its short form is `7f3a-9c21-0b4e-55d2`.
 - The key file is the magic `SPAWNKEY1` followed by the 32-byte seed. Permissions are restricted before the secret is written (Unix `0600`; on Windows, no inherited permissions and access only for SYSTEM and OWNER RIGHTS). An existing key file is never overwritten.
 - Guard G3 (`crates/shared/spawn-core/tests/g3_key_file.rs`) enforces this, and also checks that the secret never appears in `Debug` output, fingerprints or errors.
+
+## Joining a server (`spawn-join/1`)
+
+Offered only in server mode. A computer or a controller finds the server by its number (`server_number`: 20 digits of a hash of its public key; the record is kept like a connect code's), dials it, and opens one bidirectional stream with one `ToServer` message. Both ends are authenticated by key. The messages are in `spawn-proto` `join.rs`; they are append-only and do not affect `PROTO_VER`.
+
+| `ToServer` | Answer (`FromServer`) |
+|---|---|
+| `Client` (what `Enroll` reports, without a token) | `Client` with the node id, then it hangs up and connects with `Hello`, which is refused with `NOT_ENROLLED` until somebody approves it |
+| `Controller` (who, machine) | `Waiting` or `Approved`, and again when that changes; the connection stays open |
+| `SignIn`, from an approved controller | `SignIn` with a one-time code for the dashboard |
+
+`Refused` and `Unavailable` end the connection. Every further stream an approved controller opens is one HTTP/1.1 connection to the server's dashboard. The server looks the controller up again before every sign-in and every stream, and every 3 seconds; one that was removed is disconnected.

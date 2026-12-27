@@ -6,7 +6,10 @@ use std::io::{self, IsTerminal, Write};
 
 use spawn_core::ipc::{self as channel, Address};
 use spawn_proto::{
-    ipc::{AgentToWindow, AskState, ClientKind, DeskState, IPC_VER, LinkState, WindowToAgent},
+    ipc::{
+        AgentToWindow, AskState, ClientKind, DeskState, IPC_VER, JoinProblem, JoinStage, LinkState,
+        WindowToAgent,
+    },
     read_frame, write_frame,
 };
 use tokio::sync::mpsc;
@@ -17,17 +20,7 @@ use tokio::sync::mpsc;
 /// A message for the person at the terminal.
 pub async fn accept(address: &Address) -> Result<(), String> {
     let gone = "Spawn Agent stopped. Start it again, then run this command again.";
-    let stream = channel::connect(address).await.map_err(|err| {
-        if err.kind() == io::ErrorKind::PermissionDenied {
-            if cfg!(windows) {
-                "Open a terminal as administrator and run this again.".to_owned()
-            } else {
-                "Run this with sudo.".to_owned()
-            }
-        } else {
-            "Spawn Agent is not running on this computer.".to_owned()
-        }
-    })?;
+    let stream = open(address).await?;
     let (mut read, mut write) = tokio::io::split(stream);
     let hello = WindowToAgent::Hello {
         ipc_ver: IPC_VER,
@@ -98,6 +91,101 @@ pub async fn accept(address: &Address) -> Result<(), String> {
             }
         }
     }
+}
+
+/// `spawn-agent join`: joins the server with `number`; for `main`.
+///
+/// # Errors
+/// A message for the person at the terminal.
+pub fn join(number: &str) -> Result<String, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| err.to_string())?
+        .block_on(join_at(&Address::installed(), number))
+}
+
+/// Asks the agent at `address` to join the server with `number`, and waits
+/// for the outcome.
+///
+/// # Errors
+/// As [`join`].
+pub async fn join_at(address: &Address, number: &str) -> Result<String, String> {
+    let gone = || "Spawn Agent stopped. Start it again, then try again.".to_owned();
+    let mut stream = open(address).await?;
+    let hello = WindowToAgent::Hello {
+        ipc_ver: IPC_VER,
+        kind: ClientKind::Console,
+    };
+    write_frame(&mut stream, &hello).await.map_err(|_| gone())?;
+    let mut before = None;
+    loop {
+        match read_frame::<_, AgentToWindow>(&mut stream).await {
+            Ok(Some(AgentToWindow::State(state))) => match (before, state.joining) {
+                (None, now) => {
+                    before = Some(now.attempt);
+                    let number = number.to_owned();
+                    write_frame(&mut stream, &WindowToAgent::JoinServer { number })
+                        .await
+                        .map_err(|_| gone())?;
+                }
+                (Some(before), now) if now.attempt > before => match now.stage {
+                    JoinStage::Working => {}
+                    JoinStage::Joined => {
+                        return Ok(format!(
+                            "Joined. Someone on the server now has to approve this computer. \
+                             They\nsee its code, {}.",
+                            state.code
+                        ));
+                    }
+                    JoinStage::Failed(problem) => return Err(problem_words(problem).to_owned()),
+                },
+                _ => {}
+            },
+            Ok(Some(AgentToWindow::AdminNeeded)) => {
+                return Err("Only an administrator of this computer can join a server.".into());
+            }
+            Ok(Some(AgentToWindow::Outdated)) => {
+                return Err("Spawn Agent was updated. Run this command again.".into());
+            }
+            _ => return Err(gone()),
+        }
+    }
+}
+
+/// Why no server was joined, and what to do.
+fn problem_words(problem: JoinProblem) -> &'static str {
+    match problem {
+        JoinProblem::NotANumber => "A server's number has 20 digits.",
+        JoinProblem::Unknown => {
+            "No server has that number. Check the digits, and that the server is on."
+        }
+        JoinProblem::NoDirectory => {
+            "The directory that finds servers does not answer. Check the internet connection."
+        }
+        JoinProblem::Off => {
+            "Finding servers is turned off on this computer (code_directory in agent.conf)."
+        }
+        JoinProblem::Unreachable => "The server does not answer. Try again in a moment.",
+        JoinProblem::Refused => {
+            "The server removed this computer before. Get a new code in the Spawn window first."
+        }
+        JoinProblem::TooMany => "Too many people have access to this computer already.",
+    }
+}
+
+async fn open(address: &Address) -> Result<impl channel::Stream + use<>, String> {
+    channel::connect(address).await.map_err(|err| {
+        if err.kind() == io::ErrorKind::PermissionDenied {
+            if cfg!(windows) {
+                "Open a terminal as administrator and run this again.".to_owned()
+            } else {
+                "Run this with sudo.".to_owned()
+            }
+        } else {
+            "Spawn Agent is not running on this computer.".to_owned()
+        }
+    })
 }
 
 /// Runs [`accept`] on its own small runtime; for `main`.

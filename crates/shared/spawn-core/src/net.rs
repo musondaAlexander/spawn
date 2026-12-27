@@ -36,6 +36,8 @@ pub const ALPN: &[u8] = b"spawn/1";
 /// ALPN for connecting by code: a control machine asks the person at a node
 /// (`spawn_proto::AskToNode`).
 pub const ASK_ALPN: &[u8] = b"spawn-ask/1";
+/// ALPN for joining a server by its number (`spawn_proto::ToServer`).
+pub const JOIN_ALPN: &[u8] = b"spawn-join/1";
 /// Keep-alive, so NAT bindings stay open between heartbeats.
 pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// A connection with no traffic for this long is considered dead.
@@ -127,6 +129,8 @@ pub enum Accepts {
     Nothing,
     /// Nodes (the control service).
     Nodes,
+    /// Nodes, and whoever joins by the server's number (server edition).
+    NodesAndJoins,
     /// Control machines asking the person at this node for access.
     Asks,
 }
@@ -167,6 +171,7 @@ pub async fn endpoint(identity: &NodeIdentity, config: &NetConfig) -> Result<End
     match config.accept {
         Accepts::Nothing => {}
         Accepts::Nodes => builder = builder.alpns(vec![ALPN.to_vec()]),
+        Accepts::NodesAndJoins => builder = builder.alpns(vec![ALPN.to_vec(), JOIN_ALPN.to_vec()]),
         Accepts::Asks => builder = builder.alpns(vec![ASK_ALPN.to_vec()]),
     }
     if let Some(addr) = config.bind {

@@ -25,6 +25,8 @@ usage: spawn-agent                    install from a setup file (what double-cli
        spawn-agent code               show this computer's connect code
        spawn-agent accept             answer requests to connect in this terminal
                                       (run as administrator or with sudo)
+       spawn-agent join NUMBER        join the server with this number (run as
+                                      administrator or with sudo)
        spawn-agent status             show whether the agent is installed and enrolled
        spawn-agent [options]          run in this window (for testing)
 
@@ -176,6 +178,8 @@ pub enum Command {
     },
     /// Answer requests to connect in a terminal.
     Accept,
+    /// Join a server by its number.
+    Join(String),
     /// Show the installation status.
     Status,
     /// Print the node key fingerprint.
@@ -292,6 +296,14 @@ fn parse_with(
     let mut args = args.into_iter().peekable();
     match args.peek().map(String::as_str) {
         None => return Ok(Command::DoubleClick),
+        // The number may be typed in its groups, as it is shown.
+        Some("join") => {
+            let number: Vec<String> = args.skip(1).collect();
+            if number.is_empty() {
+                return Err(ConfigError::BadArgument("join needs a number".into()));
+            }
+            return Ok(Command::Join(number.join(" ")));
+        }
         Some(name @ ("install" | "uninstall" | "service" | "status" | "code" | "accept")) => {
             let name = name.to_owned();
             args.next();

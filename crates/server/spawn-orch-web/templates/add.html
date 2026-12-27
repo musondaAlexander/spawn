@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Add a computer</h1>
+{% if frame.place.is_some() %}
+<p class="intro">A computer that has Spawn already can join with this server’s number: in its Spawn window, they choose Join a server. An administrator of the server then connects it. For a computer without Spawn, make a setup file here.</p>
+{% else %}
+<p class="intro">The person you are helping can <a href="https://musondaalexander.github.io/spawn/#download" target="_blank" rel="noopener">download the Spawn client</a> themselves and read you its code. Or make a setup file here: a computer set up with it is yours from the start, without asking them again.</p>
+{% endif %}
 {% if windows || linux %}
 <ol class="steps">
   <li>

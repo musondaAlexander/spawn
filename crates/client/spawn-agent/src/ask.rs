@@ -60,7 +60,7 @@ fn new_id() -> Option<RequestId> {
 
 /// An id a control machine gave this computer: it is stored in a settings
 /// file, so nothing but a plain word will do.
-fn clean_node_id(id: NodeId) -> Option<NodeId> {
+pub(crate) fn clean_node_id(id: NodeId) -> Option<NodeId> {
     let plain = (1..=64).contains(&id.0.len())
         && id
             .0
@@ -115,6 +115,7 @@ async fn converse(incoming: Incoming, events: &mpsc::Sender<Event>) -> Option<()
             relay: clean_relay(relay),
             addresses: clean_addresses(addresses),
             node_id: NodeId::from(""),
+            server: false,
         },
         answer,
     };

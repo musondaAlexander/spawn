@@ -42,6 +42,9 @@ pub(crate) struct Control {
     pub addresses: Vec<String>,
     /// This computer's id there.
     pub node_id: NodeId,
+    /// A server a person here joined by its number, not one that asked;
+    /// `who` is then the server's name.
+    pub server: bool,
 }
 
 /// A name someone sent, made safe to show and store: no control or
@@ -96,6 +99,7 @@ impl Control {
                 ("relay", self.relay.as_deref().unwrap_or_default()),
                 ("addresses", &self.addresses.join(", ")),
                 ("node_id", &self.node_id.0),
+                ("joined_by_number", if self.server { "yes" } else { "no" }),
             ],
         )
     }
@@ -108,6 +112,7 @@ impl Control {
             relay: conf.get("relay").map(str::to_owned),
             addresses: conf.list("addresses"),
             node_id: NodeId::from(conf.get("node_id")?),
+            server: conf.get("joined_by_number") == Some("yes"),
         })
     }
 }
@@ -236,6 +241,7 @@ mod tests {
             relay: None,
             addresses: vec!["10.0.0.5:4433".into()],
             node_id: NodeId::from("n_1a2b3c4d"),
+            server: key.is_multiple_of(2),
         }
     }
 

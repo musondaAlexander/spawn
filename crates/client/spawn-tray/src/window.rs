@@ -7,7 +7,10 @@ use eframe::egui::{self, Align, Layout, Ui, ViewportBuilder, ViewportCommand};
 use spawn_core::{ipc::Address, paths};
 use spawn_proto::{
     RequestId,
-    ipc::{AskState, ClientKind, ControlState, DeskState, LinkState, WindowToAgent},
+    ipc::{
+        AskState, ClientKind, ControlState, DeskState, JoinProblem, JoinStage, LinkState,
+        WindowToAgent,
+    },
 };
 
 use crate::{
@@ -118,6 +121,9 @@ enum Did {
     AsAdministrator(Act),
     AskForNewCode,
     KeepCode,
+    AskForServer,
+    Join(String),
+    NoServer,
 }
 
 struct Window {
@@ -127,6 +133,16 @@ struct Window {
     question: Option<(RequestId, Instant)>,
     /// Asked whether they really want a new code.
     confirming: bool,
+    /// Typing a server's number.
+    server: Option<Typing>,
+}
+
+/// The screen for joining a server.
+#[derive(Debug, Default)]
+struct Typing {
+    number: String,
+    /// The last try before this one's, once *Join server* was pressed.
+    after: Option<u32>,
 }
 
 impl eframe::App for Window {
@@ -137,7 +153,18 @@ impl eframe::App for Window {
                 start_installed(&[]);
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
-            View::State(state, _) => self.follow_question(ctx, state.ask.as_ref()),
+            View::State(state, _) => {
+                self.follow_question(ctx, state.ask.as_ref());
+                // Joined: the server is on the list of the everyday screen.
+                if state.joining.stage == JoinStage::Joined
+                    && let Some(Typing {
+                        after: Some(after), ..
+                    }) = self.server
+                    && state.joining.attempt > after
+                {
+                    self.server = None;
+                }
+            }
             View::Waiting | View::NotRunning => self.follow_question(ctx, None),
         }
     }
@@ -166,6 +193,7 @@ impl Window {
             copied: None,
             question: None,
             confirming: false,
+            server: None,
         }
     }
 
@@ -218,16 +246,31 @@ impl Window {
             }
             Did::AskForNewCode => self.confirming = true,
             Did::KeepCode => self.confirming = false,
+            Did::AskForServer => self.server = Some(Typing::default()),
+            Did::NoServer => self.server = None,
+            Did::Join(number) => {
+                if let (View::State(state, _), Some(typing)) = (self.link.view(), &mut self.server)
+                {
+                    typing.after = Some(state.joining.attempt);
+                    if state.may_accept {
+                        self.link.say(WindowToAgent::JoinServer { number });
+                    } else {
+                        agent::ask_administrator(Act::JoinServer(number));
+                    }
+                }
+            }
         }
     }
 
-    fn screen(&self, ui: &mut Ui, view: &View) -> Option<Did> {
+    fn screen(&mut self, ui: &mut Ui, view: &View) -> Option<Did> {
         match view {
             View::State(state, at) => {
                 if let (Some(ask), Some((_, since))) = (&state.ask, &self.question) {
                     question(ui, state, ask, *at, *since)
                 } else if self.confirming {
                     new_code(ui, state)
+                } else if let Some(typing) = &mut self.server {
+                    join_server(ui, state, typing)
                 } else {
                     let copied = self.copied.is_some_and(|at| at.elapsed() < COPIED_FOR);
                     everyday(ui, state, copied)
@@ -250,7 +293,9 @@ impl Window {
             }
             // For a moment only: an empty display rather than words that flash by.
             View::Waiting | View::Replaced | View::Outdated => {
-                look::display(ui, DISPLAY, |ui| look::title(ui, "Your code"));
+                look::display(ui, DISPLAY, |ui| {
+                    look::title(ui, "Your code");
+                });
                 None
             }
         }
@@ -308,6 +353,11 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool) -> Option<Did> {
                 ui.add_space(-18.0);
                 if look::button(ui, Kind::Quiet, "Get a new code", 0.0, true).clicked() {
                     did = Some(Did::AskForNewCode);
+                }
+                if state.by_code
+                    && look::button(ui, Kind::Quiet, "Join a server", 0.0, true).clicked()
+                {
+                    did = Some(Did::AskForServer);
                 }
             });
         });
@@ -380,6 +430,7 @@ fn access_words(control: &ControlState) -> String {
         (LinkState::Connected, 0) => "Connected",
         (LinkState::Connected, _) => "Working on this computer now",
         (LinkState::Connecting, _) => "Has access, not connected now",
+        (LinkState::Waiting, _) if control.server => "Waiting for approval on the server",
         (LinkState::Waiting, _) => "Waiting for them to add this computer",
         (LinkState::Off, _) => "You ended their access",
         (LinkState::Removed, _) => "Setup file no longer valid. Read them your code.",
@@ -469,6 +520,105 @@ fn caller(who: &str, machine: &str) -> String {
     }
 }
 
+/// Typing a server's number, and what joining means.
+fn join_server(ui: &mut Ui, state: &DeskState, typing: &mut Typing) -> Option<Did> {
+    let mut did = None;
+    // Only this try's outcome, not that of an earlier one.
+    let stage = typing
+        .after
+        .filter(|after| state.joining.attempt > *after)
+        .map(|_| state.joining.stage);
+    let working = stage == Some(JoinStage::Working);
+    let mut entered = false;
+    look::display(ui, DISPLAY, |ui| {
+        let label = look::title(ui, "The server’s number");
+        if working {
+            look::long_number(ui, &typing.number);
+        } else {
+            let field = look::number_field(ui, &label, &mut typing.number, grouped);
+            entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if typing.number.is_empty() && !field.has_focus() {
+                field.request_focus();
+            }
+        }
+        look::text(ui, "Twenty digits. Whoever runs the server has them.");
+    });
+    look::body(ui, |ui| {
+        if working {
+            look::heading(ui, "Joining…");
+            look::text(ui, "This takes a few seconds.");
+            return;
+        }
+        if let Some(JoinStage::Failed(problem)) = stage {
+            look::heading(ui, "That did not work");
+            look::text(ui, problem_words(problem));
+        } else {
+            look::heading(ui, "Join a server?");
+            look::text(
+                ui,
+                "Everyone who works through that server will be able to open files and change \
+                 anything on this computer, also while you are away.",
+            );
+            look::text(
+                ui,
+                "It starts once someone on the server approves this computer. You can end it \
+                 here at any time.",
+            );
+        }
+        if !state.may_accept {
+            look::small(ui, "Windows will ask for an administrator.");
+        }
+        ui.add_space(8.0);
+        let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+        let complete = typing.number.chars().filter(char::is_ascii_digit).count() == 20;
+        ui.horizontal(|ui| {
+            if look::button(ui, Kind::Plain, "Cancel", half, true).clicked() {
+                did = Some(Did::NoServer);
+            }
+            if look::button(ui, Kind::Main, "Join server", half, complete).clicked()
+                || (entered && complete)
+            {
+                did = Some(Did::Join(typing.number.clone()));
+            }
+        });
+    });
+    did
+}
+
+/// The digits in groups of four, as the server shows them.
+fn grouped(typed: &str) -> String {
+    let digits: Vec<char> = typed
+        .chars()
+        .filter(char::is_ascii_digit)
+        .take(20)
+        .collect();
+    let groups: Vec<String> = digits
+        .chunks(4)
+        .map(|group| group.iter().collect())
+        .collect();
+    groups.join(" ")
+}
+
+fn problem_words(problem: JoinProblem) -> &'static str {
+    match problem {
+        JoinProblem::NotANumber => "A server’s number has 20 digits.",
+        JoinProblem::Unknown => {
+            "No server has that number. Check the digits, and that the server is switched on."
+        }
+        JoinProblem::NoDirectory => {
+            "Spawn could not look the number up. Check the internet connection and try again."
+        }
+        JoinProblem::Off => "Finding servers is turned off on this computer.",
+        JoinProblem::Unreachable => "The server does not answer. Try again in a moment.",
+        JoinProblem::Refused => {
+            "The server removed this computer before. Get a new code first, then join again."
+        }
+        JoinProblem::TooMany => {
+            "Too many people have access to this computer. End someone’s access first."
+        }
+    }
+}
+
 /// Do they really want a new code?
 fn new_code(ui: &mut Ui, state: &DeskState) -> Option<Did> {
     let mut did = None;
@@ -515,6 +665,7 @@ mod tests {
             who: if home { "" } else { "alex" }.into(),
             machine: if home { "" } else { "ALEX-PC" }.into(),
             home,
+            server: false,
             link,
             running: 0,
         }
@@ -556,6 +707,49 @@ mod tests {
         offline.online = false;
         let (words, more) = summary(&offline);
         assert!(words.contains("No internet") && more.is_some());
+    }
+
+    #[test]
+    fn a_servers_number_is_grouped_as_it_is_typed() {
+        assert_eq!(grouped("48210"), "4821 0");
+        let whole = "4821 0937 5516 2240 7713";
+        assert_eq!(grouped("4821-0937-5516-2240-7713-99"), whole);
+        assert_eq!(grouped(whole), whole);
+        let mut server = control(false, LinkState::Waiting);
+        server.server = true;
+        server.who = "OFFICE".into();
+        assert_eq!(name(&server), "OFFICE");
+        assert!(access_words(&server).starts_with("Waiting for approval on the server"));
+    }
+
+    /// Digit by digit, as a person types: the spaces that appear in between
+    /// must not put a digit in the wrong place.
+    #[test]
+    fn a_number_typed_digit_by_digit_arrives_in_order() {
+        let ctx = egui::Context::default();
+        assert!(look::apply(&ctx));
+        let mut typing = Typing::default();
+        let state = state(Vec::new());
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                focused: true,
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, look::SIZE)),
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let _ = join_server(ui, &state, &mut typing);
+            });
+            // Nothing is drawn here.
+            output.textures_delta.clear();
+            typing.number.clone()
+        };
+        frame(Vec::new());
+        frame(Vec::new());
+        for digit in "48210937551622407713".chars() {
+            frame(vec![egui::Event::Text(digit.to_string())]);
+        }
+        assert_eq!(frame(Vec::new()), "4821 0937 5516 2240 7713");
     }
 
     #[test]

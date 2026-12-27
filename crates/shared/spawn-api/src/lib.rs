@@ -4,6 +4,7 @@
 //! JSON shape that leaves the orchestrator or the CLI is defined here, and its
 //! JSON Schema is published under `docs/json-schemas/`.
 
+pub mod controller;
 pub mod dashboard;
 pub mod error;
 pub mod exit;
@@ -60,6 +61,18 @@ pub fn json_schemas() -> Vec<(&'static str, schemars::Schema)> {
         (
             "site-added.schema.json",
             schemars::schema_for!(node::SiteAdded),
+        ),
+        (
+            "controller-changed.schema.json",
+            schemars::schema_for!(controller::ControllerChanged),
+        ),
+        (
+            "controller-list.schema.json",
+            schemars::schema_for!(controller::ControllerList),
+        ),
+        (
+            "server-number.schema.json",
+            schemars::schema_for!(controller::ServerNumber),
         ),
         (
             "node-list.schema.json",

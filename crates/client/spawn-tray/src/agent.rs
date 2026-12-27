@@ -163,6 +163,8 @@ pub(crate) enum Act {
     Accept(RequestId),
     /// Get a new code.
     NewCode,
+    /// Join the server with this number.
+    JoinServer(String),
 }
 
 /// Does `act` through Windows' administrator prompt, for a person who is not
@@ -175,6 +177,10 @@ pub(crate) fn ask_administrator(act: Act) {
         }
         Act::Accept(_) => return,
         Act::NewCode => vec!["new-code".to_owned()],
+        Act::JoinServer(number) => match codes_digits(&number) {
+            Some(digits) => vec!["join-server".to_owned(), digits],
+            None => return,
+        },
     };
     std::thread::spawn(move || {
         let Ok(invoker) = install::current_invoker() else {
@@ -184,6 +190,13 @@ pub(crate) fn ask_administrator(act: Act) {
         // Refusing the prompt changes nothing: the question stays.
         let _ = install::run_elevated(&args, &invoker, &mut |_| {});
     });
+}
+
+/// The digits of a server's number, and nothing else: they go on a command
+/// line.
+fn codes_digits(number: &str) -> Option<String> {
+    let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+    (digits.len() == 20).then_some(digits)
 }
 
 /// The copy of this program that runs as administrator: tells the agent and
@@ -206,6 +219,9 @@ pub(crate) fn act_as_administrator(address: &Address, act: Act) -> i32 {
                 accept: true,
             },
             Act::NewCode => WindowToAgent::NewCode,
+            Act::JoinServer(number) => {
+                return join_server(&mut stream, number).await;
+            }
         };
         write_frame(&mut stream, &message).await.ok()?;
         // Until the agent has acted on it: the state changes, or it leaves.
@@ -219,4 +235,24 @@ pub(crate) fn act_as_administrator(address: &Address, act: Act) -> i32 {
         }
     }));
     i32::from(!matches!(done, Ok(Some(()))))
+}
+
+/// Asks the agent to join, and waits until it has started to: the window
+/// shows how it goes.
+async fn join_server(stream: &mut impl ipc::Stream, number: String) -> Option<()> {
+    let Ok(Some(AgentToWindow::State(state))) = read_frame::<_, AgentToWindow>(stream).await else {
+        return None;
+    };
+    write_frame(stream, &WindowToAgent::JoinServer { number })
+        .await
+        .ok()?;
+    loop {
+        match read_frame::<_, AgentToWindow>(stream).await {
+            Ok(Some(AgentToWindow::State(now))) if now.joining.attempt > state.joining.attempt => {
+                return Some(());
+            }
+            Ok(Some(AgentToWindow::State(_))) => {}
+            _ => return None,
+        }
+    }
 }

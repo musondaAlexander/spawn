@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ServerNumber",
+  "description": "`spawn admin server-number`.",
+  "type": "object",
+  "properties": {
+    "server_number": {
+      "description": "Twenty digits in five groups.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "server_number"
+  ]
+}

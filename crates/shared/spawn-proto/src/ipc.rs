@@ -9,7 +9,7 @@ use crate::{bytes::PublicKeyBytes, ids::RequestId};
 
 /// Version of these messages. Agent and window are installed together; one
 /// that is still running after an update is told to restart.
-pub const IPC_VER: u16 = 1;
+pub const IPC_VER: u16 = 2;
 
 /// What kind of program is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +54,12 @@ pub enum WindowToAgent {
     /// Get a new code: a new key, and nobody has access any more. Needs an
     /// administrator.
     NewCode,
+    /// Join the server with this number (server edition): once somebody on
+    /// it approves this computer, it has access. Needs an administrator.
+    JoinServer {
+        /// The server's number, as typed.
+        number: String,
+    },
 }
 
 /// Sent by the agent.
@@ -86,6 +92,49 @@ pub struct DeskState {
     pub may_accept: bool,
     /// Windows this person has open, so the icon opens only one.
     pub windows: u32,
+    /// The latest try to join a server.
+    pub joining: Joining,
+}
+
+/// A try to join a server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Joining {
+    /// Counts the tries since the agent started, so that a window knows its
+    /// own from an earlier one.
+    pub attempt: u32,
+    /// How it goes.
+    pub stage: JoinStage,
+}
+
+/// How far a try to join a server is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JoinStage {
+    /// Finding and calling the server.
+    #[default]
+    Working,
+    /// Joined: the server is among the controls now.
+    Joined,
+    /// Nothing changed.
+    Failed(JoinProblem),
+}
+
+/// Why joining a server failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JoinProblem {
+    /// Not twenty digits.
+    NotANumber,
+    /// No server has this number.
+    Unknown,
+    /// The directory that finds servers does not answer.
+    NoDirectory,
+    /// Finding servers is turned off on this computer.
+    Off,
+    /// The server does not answer, or cannot now.
+    Unreachable,
+    /// The server removed this computer before, so it needs a new code.
+    Refused,
+    /// Too many control machines have access already.
+    TooMany,
 }
 
 /// A control machine with access.
@@ -100,6 +149,8 @@ pub struct ControlState {
     pub machine: String,
     /// The control machine of the setup file.
     pub home: bool,
+    /// A server this computer joined; `who` is then its name.
+    pub server: bool,
     /// Its connection.
     pub link: LinkState,
     /// Commands it is running here now.

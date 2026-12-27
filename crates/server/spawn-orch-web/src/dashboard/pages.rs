@@ -44,7 +44,7 @@ const RECENT: u32 = 8;
 /// Lines of output a page starts with; the rest is one click away.
 const FIRST_LINES: u64 = 2000;
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -162,7 +162,15 @@ impl Problem {
         )
     }
 
-    fn not_found(what: &'static str) -> Self {
+    pub(super) fn forbidden(message: &str) -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "You do not have access to this",
+            message,
+        )
+    }
+
+    pub(super) fn not_found(what: &'static str) -> Self {
         Self::new(
             StatusCode::NOT_FOUND,
             "Not found",
@@ -194,7 +202,7 @@ impl From<RegistryError> for Problem {
                 "You do not have access to this",
                 forbidden_words(scope),
             ),
-            RegistryError::NotFound => Self::not_found("computer"),
+            RegistryError::NotFound => Self::not_found("computer or controller"),
             RegistryError::Validation(message) | RegistryError::Conflict(message) => {
                 Self::invalid(sentence(&message))
             }
@@ -271,7 +279,7 @@ pub(super) async fn missing() -> Problem {
     )
 }
 
-fn page(status: StatusCode, template: &impl Template) -> Result<Response, Problem> {
+pub(super) fn page(status: StatusCode, template: &impl Template) -> Result<Response, Problem> {
     match template.render() {
         Ok(html) => Ok((status, Html(html)).into_response()),
         Err(err) => {
@@ -282,20 +290,29 @@ fn page(status: StatusCode, template: &impl Template) -> Result<Response, Proble
 }
 
 /// What every signed-in page shows around its content.
-struct Frame {
-    title: String,
-    section: &'static str,
-    user: String,
-    csrf: String,
+pub(super) struct Frame {
+    pub(super) title: String,
+    pub(super) section: &'static str,
+    pub(super) user: String,
+    pub(super) csrf: String,
+    /// The server's name, on a server's pages.
+    pub(super) place: Option<String>,
+    /// Offer the pages of the server edition.
+    pub(super) can_join: bool,
+    pub(super) controllers: bool,
 }
 
 impl Frame {
-    fn new(title: impl Into<String>, section: &'static str, signed: &Signed) -> Self {
+    pub(super) fn new(title: impl Into<String>, section: &'static str, signed: &Signed) -> Self {
+        let person = signed.principal.has(Scope::NodeApprove);
         Self {
             title: title.into(),
             section,
             user: signed.principal.user().to_owned(),
             csrf: signed.csrf.clone(),
+            place: signed.place.clone(),
+            can_join: person && signed.can_join,
+            controllers: person && signed.place.is_some(),
         }
     }
 }
@@ -675,7 +692,7 @@ pub(super) async fn connect(
 #[derive(Deserialize)]
 pub(super) struct ReasonForm {
     #[serde(default)]
-    reason: String,
+    pub(super) reason: String,
 }
 
 /// Turns a waiting computer away for good.

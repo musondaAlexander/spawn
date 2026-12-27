@@ -17,6 +17,7 @@
 //!   added as text, and the content security policy allows no inline script.
 
 mod pages;
+mod server;
 mod sessions;
 mod view;
 
@@ -38,7 +39,7 @@ use axum::{
 use serde::Deserialize;
 use spawn_api::{ApiError, ErrorCode, dashboard::DashboardLink};
 use spawn_orch_registry::{AuthError, Principal, Registry};
-use spawn_orch_relay::Caller;
+use spawn_orch_relay::{Caller, Uplink};
 use spawn_orch_scheduler::Scheduler;
 use tower::ServiceBuilder;
 use tower_http::{
@@ -117,6 +118,22 @@ struct Inner {
     setup: Arc<dyn SetupFiles>,
     calls: Option<Calls>,
     store: Mutex<Store>,
+    /// This machine's own connect code, for a server to compare.
+    own_code: String,
+    /// A controller's link to a server, and where that server's dashboard
+    /// opens on this computer.
+    uplink: Option<(Uplink, Option<SocketAddr>)>,
+    /// Server edition: this server's number and name.
+    server: Option<(String, String)>,
+    /// Served to approved controllers through their links, not to a browser
+    /// on this computer.
+    tunnelled: bool,
+}
+
+impl Inner {
+    fn uplink_address(&self) -> Option<SocketAddr> {
+        self.uplink.as_ref().and_then(|(_, address)| *address)
+    }
 }
 
 /// The dashboard service, shared by its own router and the API route that
@@ -137,6 +154,10 @@ impl Dashboard {
         setup: Arc<dyn SetupFiles>,
         calls: Option<(Caller, String)>,
     ) -> Self {
+        let own_code = calls
+            .as_ref()
+            .map(|(caller, _)| caller.number().to_owned())
+            .unwrap_or_default();
         let calls = calls.map(|(caller, machine)| Calls::new(registry.clone(), caller, machine));
         Self(Arc::new(Inner {
             registry,
@@ -145,7 +166,47 @@ impl Dashboard {
             setup,
             calls,
             store: Mutex::new(Store::default()),
+            own_code,
+            uplink: None,
+            server: None,
+            tunnelled: false,
         }))
+    }
+
+    /// Changes a dashboard that is still being put together.
+    fn set(mut self, change: impl FnOnce(&mut Inner)) -> Self {
+        match Arc::get_mut(&mut self.0) {
+            Some(inner) => change(inner),
+            None => tracing::error!("a dashboard in use cannot be changed"),
+        }
+        self
+    }
+
+    /// Lets this controller join a server. `address` is where that server's
+    /// dashboard opens on this computer.
+    #[must_use]
+    pub fn with_uplink(self, uplink: Uplink, address: Option<SocketAddr>) -> Self {
+        self.set(|inner| inner.uplink = Some((uplink, address)))
+    }
+
+    /// Makes this the dashboard of a server.
+    #[must_use]
+    pub fn of_server(self, number: String, name: String) -> Self {
+        self.set(|inner| inner.server = Some((number, name)))
+    }
+
+    /// Makes this the dashboard that approved controllers open through their
+    /// links ([`Dashboard::sign_in_code`]). Each reaches it at an address of
+    /// its own computer, which has to be a loopback one.
+    #[must_use]
+    pub fn tunnelled(self) -> Self {
+        self.set(|inner| inner.tunnelled = true)
+    }
+
+    /// A one-time code for `/login`, for a controller that proved who it is.
+    #[must_use]
+    pub fn sign_in_code(&self, principal: Principal) -> Option<String> {
+        self.store(|store| store.issue_link(principal, Instant::now()))
     }
 
     fn origin(&self) -> String {
@@ -191,6 +252,10 @@ pub(crate) async fn create_link(
 struct Signed {
     principal: Principal,
     csrf: String,
+    /// The server's name, on a server.
+    place: Option<String>,
+    /// This controller can join a server.
+    can_join: bool,
 }
 
 fn cookie(headers: &HeaderMap) -> Option<&str> {
@@ -207,8 +272,18 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
 /// Refuses requests that did not come from our own pages or a person's own
 /// navigation, and adds the security headers to every answer.
 async fn guard(State(dashboard): State<Dashboard>, request: Request, next: Next) -> Response {
-    let own_host = dashboard.0.address.to_string();
     let headers = request.headers();
+    // Through a link, the browser is on the controller and names an address
+    // there. Only loopback addresses count, never a name: a name is what DNS
+    // rebinding needs.
+    let named = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok()?.parse::<SocketAddr>().ok())
+        .filter(|_| dashboard.0.tunnelled);
+    let own_host = match named {
+        Some(address) if address.ip().is_loopback() => address.to_string(),
+        _ => dashboard.0.address.to_string(),
+    };
     let text = |name: header::HeaderName| {
         headers
             .get(name)
@@ -242,6 +317,18 @@ async fn guard(State(dashboard): State<Dashboard>, request: Request, next: Next)
             .headers_mut()
             .insert(name, HeaderValue::from_static(value));
     }
+    // *Open the server* is a form that ends at the server's dashboard.
+    if let Some(address) = dashboard.0.uplink_address() {
+        let policy = SECURITY_HEADERS[0].1.replace(
+            "form-action 'self'",
+            &format!("form-action 'self' http://{address}"),
+        );
+        if let Ok(policy) = HeaderValue::from_str(&policy) {
+            response
+                .headers_mut()
+                .insert(header::CONTENT_SECURITY_POLICY, policy);
+        }
+    }
     response
 }
 
@@ -267,6 +354,8 @@ async fn signed_in(
             request.extensions_mut().insert(Signed {
                 principal,
                 csrf: session.csrf,
+                place: dashboard.0.server.as_ref().map(|(_, name)| name.clone()),
+                can_join: dashboard.0.uplink.is_some(),
             });
             next.run(request).await
         }
@@ -357,7 +446,11 @@ async fn login(
     let cookie = dashboard
         .store(|store| store.start(principal, Instant::now()))
         .ok_or_else(Problem::internal)?;
-    let mut response = pages::see_other("/");
+    let mut response = if dashboard.0.tunnelled {
+        server::go_on()
+    } else {
+        pages::see_other("/")
+    };
     response.headers_mut().insert(
         header::SET_COOKIE,
         session_cookie(&cookie, sessions::LIFETIME.as_secs()),
@@ -432,6 +525,13 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
         .route("/activity/{id}/stop", post(pages::stop))
         .route("/add", get(pages::add))
         .route("/add/{platform}", post(pages::setup_file))
+        .route("/server", get(server::server))
+        .route("/server/join", post(server::join))
+        .route("/server/leave", post(server::leave))
+        .route("/server/open", post(server::open))
+        .route("/controllers", get(server::controllers))
+        .route("/controllers/{id}/approve", post(server::approve))
+        .route("/controllers/{id}/remove", post(server::remove))
         .route("/logout", post(logout))
         .fallback(pages::missing)
         .layer(middleware::from_fn_with_state(dashboard.clone(), signed_in));

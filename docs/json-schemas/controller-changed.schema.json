@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ControllerChanged",
+  "description": "`spawn admin approve-controller` and `remove-controller`.",
+  "type": "object",
+  "properties": {
+    "controller_id": {
+      "description": "Its id.",
+      "type": "string"
+    },
+    "status": {
+      "description": "`active` or `removed`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "controller_id",
+    "status"
+  ]
+}

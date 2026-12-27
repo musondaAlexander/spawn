@@ -6,12 +6,14 @@
 const REFRESH_MS = 2500;
 const MAX_SHOWN = 2000000; // characters of output kept in the page
 
-// The code field: digits only, in groups of three.
-for (const field of document.querySelectorAll("[data-code]")) {
+// A computer's code, or a server's number: digits only, in groups.
+for (const field of document.querySelectorAll("[data-code], [data-number]")) {
+  const [length, group] = "number" in field.dataset ? [20, 4] : [9, 3];
+  const groups = new RegExp(`(\\d{${group}})(?=\\d)`, "g");
   field.addEventListener("input", () => {
-    const digits = field.value.replace(/\D/g, "").slice(0, 9);
+    const digits = field.value.replace(/\D/g, "").slice(0, length);
     const atEnd = field.selectionStart === field.value.length;
-    const grouped = digits.replace(/(\d{3})(?=\d)/g, "$1 ");
+    const grouped = digits.replace(groups, "$1 ");
     if (grouped !== field.value) {
       field.value = grouped;
       if (atEnd) field.setSelectionRange(grouped.length, grouped.length);
@@ -85,6 +87,8 @@ async function refresh() {
     if (!region || !fresh || fresh.innerHTML === before) continue;
     // Do not pull a link or button from under someone's keyboard focus.
     if (region.contains(document.activeElement)) continue;
+    // Nor close a form that someone has open.
+    if (region.querySelector("details[open]")) continue;
     region.replaceChildren(...fresh.cloneNode(true).childNodes);
     seen.set(id, fresh.innerHTML);
   }

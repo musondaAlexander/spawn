@@ -17,14 +17,14 @@ use spawn_api::node::JoinInfo;
 use spawn_core::{conf::Conf, identity::NodeIdentity, paths};
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::Registry;
-use spawn_orch_relay::{CodeDirectory, Relay, RelayConfig, Relays};
+use spawn_orch_relay::{CodeDirectory, Relay, RelayConfig, Relays, server_number};
 use spawn_orch_scheduler::{OUTPUT_RETENTION, Scheduler};
 use spawn_orch_web::{Dashboard, ReadinessCheck, WebConfig, WebState};
 use tokio::sync::watch;
 
 use crate::{
     RegistryDirectory, SEEN_FLUSH_INTERVAL, disconnect_revoked, flush_seen, https, keep_seen_fresh,
-    migrations, setup::NodeSetupFiles,
+    migrations, setup::NodeSetupFiles, tunnel,
 };
 
 /// How often rate-limiter and metrics housekeeping runs.
@@ -47,6 +47,15 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1:8443";
 pub const DEFAULT_QUIC_LISTEN: &str = "0.0.0.0:4433";
 /// Default port of the local dashboard.
 pub const DEFAULT_DASHBOARD_PORT: u16 = 8444;
+/// Default port on which a controller opens its server's dashboard.
+pub const DEFAULT_SERVER_PORT: u16 = 8445;
+/// The address it opens on: see [`tunnel`].
+const SERVER_HOST: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
+/// The setting in `control.conf` that makes this machine a server: `on` or
+/// `off`.
+pub const SERVER_MODE: &str = "server_mode";
+/// Which server this controller joined, in its data directory.
+const SERVER_CONF: &str = "server.conf";
 
 /// Resolved service settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +78,12 @@ pub struct ServeConfig {
     /// HTTP, so [`ServeConfig::resolve`] only ever puts it on 127.0.0.1 (the
     /// setting is a port, not an address) and [`serve`] refuses any other.
     pub dashboard: Option<SocketAddr>,
+    /// Server edition (`server_mode = on`): computers and controllers may ask
+    /// to join by this machine's number.
+    pub server: bool,
+    /// Where a controller opens the dashboard of the server it joined;
+    /// `None` when turned off (`server_port = 0`).
+    pub server_dashboard: Option<SocketAddr>,
 }
 
 impl ServeConfig {
@@ -127,6 +142,19 @@ impl ServeConfig {
             .with_context(|| format!("{CONTROL_CONF}: invalid dashboard_port"))?;
         let dashboard =
             (dashboard_port != 0).then(|| SocketAddr::from((Ipv4Addr::LOCALHOST, dashboard_port)));
+        // Anything else is an error: a server that quietly runs as a
+        // controller, or the other way round, would be hard to notice.
+        let server = match conf.get(SERVER_MODE) {
+            None | Some("off") => false,
+            Some("on") => true,
+            Some(_) => anyhow::bail!("{CONTROL_CONF}: {SERVER_MODE} is on or off"),
+        };
+        let server_port: u16 = conf
+            .get("server_port")
+            .map_or(Ok(DEFAULT_SERVER_PORT), str::parse)
+            .with_context(|| format!("{CONTROL_CONF}: invalid server_port"))?;
+        let server_dashboard =
+            (server_port != 0).then(|| SocketAddr::from((SERVER_HOST, server_port)));
         Ok(Self {
             data_dir,
             listen,
@@ -135,6 +163,8 @@ impl ServeConfig {
             relays,
             codes,
             dashboard,
+            server,
+            server_dashboard,
         })
     }
 
@@ -327,7 +357,9 @@ pub async fn serve(
     relay_config.relays = config.relays.clone();
     relay_config.codes = config.codes.clone();
     relay_config.addresses.clone_from(&advertise);
-    let relay = Relay::bind(&identity, relay_config, directory)
+    let name = machine_name().unwrap_or_else(|| "Spawn server".to_owned());
+    relay_config.server = config.server.then(|| name.clone());
+    let mut relay = Relay::bind(&identity, relay_config, Arc::clone(&directory))
         .await
         .context("starting the node relay")?;
     tracing::info!(
@@ -394,18 +426,41 @@ pub async fn serve(
     let mut state = WebState::new(metrics_handle, checks, registry.clone())
         .with_join(join.clone())
         .with_scheduler(scheduler.clone());
+    let mut tunnelled = None;
+    let mut carrying = None;
     let dashboard = match bind_dashboard(config.dashboard).await {
         Some((listener, address)) => {
             let setup = tokio::task::spawn_blocking(move || NodeSetupFiles::new(join))
                 .await
                 .context("reading the node programs")?;
-            let dashboard = Dashboard::new(
-                registry.clone(),
-                scheduler.clone(),
-                address,
-                Arc::new(setup),
-                Some((relay.caller(), machine_name().unwrap_or_default())),
-            );
+            let setup = Arc::new(setup);
+            let new = |calls| {
+                Dashboard::new(
+                    registry.clone(),
+                    scheduler.clone(),
+                    address,
+                    setup.clone(),
+                    calls,
+                )
+            };
+            let mut dashboard = new(Some((relay.caller(), machine_name().unwrap_or_default())));
+            if config.server {
+                let number = server_number(&identity.public_key());
+                tracing::info!(%number, "server mode: computers and controllers may ask to join");
+                dashboard = dashboard.of_server(number.clone(), name.clone());
+                // Controllers sign in to one of their own, so that nothing
+                // of theirs works at this computer's address, or here.
+                let theirs = new(None).of_server(number, name).tunnelled();
+                directory.serve_controllers(theirs.clone());
+                tunnelled = relay.tunnels().map(|tunnels| (tunnels, theirs));
+            } else {
+                let uplink = relay.uplink(name, config.data_dir.join(SERVER_CONF));
+                let bound = tunnel::bind(config.server_dashboard).await;
+                let opens_at = bound.as_ref().map(|(_, address)| *address);
+                dashboard = dashboard.with_uplink(uplink.clone(), opens_at);
+                uplink.resume();
+                carrying = bound.map(|(listener, _)| tokio::spawn(tunnel::carry(listener, uplink)));
+            }
             state = state.with_dashboard(dashboard.clone());
             Some((listener, address, dashboard))
         }
@@ -426,6 +481,15 @@ pub async fn serve(
     };
 
     let relay_task = tokio::spawn(relay.run(wait(stopped.clone())));
+    let tunnel_task = tunnelled.map(|(tunnels, dashboard)| {
+        let app = spawn_orch_web::dashboard_router(dashboard);
+        let stopped = wait(stopped.clone());
+        tokio::spawn(async move {
+            if let Err(err) = tunnel::serve(tunnels, app, stopped).await {
+                tracing::error!(%err, "controllers cannot open the dashboard any more");
+            }
+        })
+    });
 
     let tcp = tokio::net::TcpListener::bind(config.listen)
         .await
@@ -463,6 +527,9 @@ pub async fn serve(
             .is_err()
     {
         // A browser is still following a page; it reconnects by itself.
+        task.abort();
+    }
+    for task in [tunnel_task, carrying].into_iter().flatten() {
         task.abort();
     }
     seen.abort();
@@ -568,6 +635,22 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn a_machine_is_a_server_only_if_its_settings_say_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let resolve = |text: &str| {
+            std::fs::write(dir.path().join(CONTROL_CONF), text).unwrap();
+            ServeConfig::resolve(Some(dir.path().into()), None, None, vec![], None)
+        };
+        assert!(!resolve("").unwrap().server);
+        assert!(!resolve("server_mode = off\n").unwrap().server);
+        assert!(resolve("server_mode = on\n").unwrap().server);
+        assert!(resolve("server_mode = maybe\n").is_err());
+        let opens_at = resolve("server_port = 9001\n").unwrap().server_dashboard;
+        assert_eq!(opens_at, Some("127.0.0.2:9001".parse().unwrap()));
+        assert_eq!(resolve("server_port = 0\n").unwrap().server_dashboard, None);
     }
 
     #[tokio::test]

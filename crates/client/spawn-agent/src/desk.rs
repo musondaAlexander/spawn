@@ -9,8 +9,10 @@
 //! - A control machine gets access only by the setup file an administrator
 //!   ran, or by a person here accepting its question. The public client
 //!   setup file names no control machine, so there only the second way is
-//!   left.
-//! - **Accepting, and getting a new code, need an administrator**: access
+//!   left. A person here may also join a server by its number, which then
+//!   has access as soon as somebody on it approves this computer.
+//! - **Accepting, joining a server and getting a new code need an
+//!   administrator**: access
 //!   means commands with full rights. Declining and ending access are open
 //!   to anyone signed in at the computer.
 //! - One question at a time, and only a few in ten minutes.
@@ -31,7 +33,10 @@ use spawn_core::{
 };
 use spawn_proto::{
     Arch, AskToControl, NodeId, Os, PublicKeyBytes, RequestId, close,
-    ipc::{AgentToWindow, AskState, ClientKind, ControlState, DeskState, LinkState, WindowToAgent},
+    ipc::{
+        AgentToWindow, AskState, ClientKind, ControlState, DeskState, JoinProblem, JoinStage,
+        Joining, LinkState, WindowToAgent,
+    },
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -45,6 +50,7 @@ use crate::{
     controls::{Control, MAX_ACCEPTED, Store},
     host,
     ipc::{self, Caller},
+    server,
     transport::{Status, Stop, link},
 };
 
@@ -84,6 +90,11 @@ pub(crate) enum Event {
         node_id: NodeId,
         /// Told once the access is saved.
         saved: oneshot::Sender<()>,
+    },
+    /// Trying to join a server ended.
+    Server {
+        attempt: u32,
+        joined: Result<Control, JoinProblem>,
     },
     /// A link's connection changed.
     Link {
@@ -149,6 +160,7 @@ struct Desk {
     /// Accepted questions whose control machine has not registered us yet.
     grants: HashMap<RequestId, Control>,
     clients: HashMap<ClientId, Client>,
+    joining: Joining,
 }
 
 /// Runs the desk until `shutdown`, a new code, or (only if nobody can
@@ -252,6 +264,7 @@ impl Desk {
             asked: VecDeque::new(),
             grants: HashMap::new(),
             clients: HashMap::new(),
+            joining: Joining::default(),
         }
     }
 
@@ -397,6 +410,7 @@ impl Desk {
                 self.joined(&id, node_id);
                 let _ = saved.send(());
             }
+            Event::Server { attempt, joined } => self.server_joined(attempt, joined),
             Event::Link { key, run, status } => {
                 let home = self.is_home(&key);
                 if let Some(link) = self.links.get_mut(&key)
@@ -497,6 +511,50 @@ impl Desk {
             return;
         };
         control.node_id = node_id;
+        self.let_in(control);
+    }
+
+    fn join_server(&mut self, number: String) {
+        // One at a time: a second click changes nothing.
+        if self.joining.attempt > 0 && self.joining.stage == JoinStage::Working {
+            return;
+        }
+        self.joining = Joining {
+            attempt: self.joining.attempt + 1,
+            stage: JoinStage::Working,
+        };
+        let attempt = self.joining.attempt;
+        if self.accepted.len() >= MAX_ACCEPTED {
+            self.server_joined(attempt, Err(JoinProblem::TooMany));
+            return;
+        }
+        let (endpoint, config) = (self.endpoint.clone(), self.config.clone());
+        let events = self.events.clone();
+        tokio::spawn(async move {
+            let joined = server::join(endpoint, &config, &number).await;
+            let _ = events.send(Event::Server { attempt, joined }).await;
+        });
+    }
+
+    fn server_joined(&mut self, attempt: u32, joined: Result<Control, JoinProblem>) {
+        if self.joining.attempt != attempt {
+            return;
+        }
+        self.joining.stage = match joined {
+            Ok(control) => {
+                self.let_in(control);
+                JoinStage::Joined
+            }
+            Err(problem) => {
+                tracing::info!(?problem, "no server was joined");
+                JoinStage::Failed(problem)
+            }
+        };
+    }
+
+    /// Saves and starts the access of a control machine that knows this
+    /// computer now.
+    fn let_in(&mut self, control: Control) {
         tracing::info!(
             control = %connect_code(&control.key),
             who = %control.who,
@@ -570,7 +628,9 @@ impl Desk {
         if !from.caller.may_accept
             && matches!(
                 message,
-                WindowToAgent::Answer { accept: true, .. } | WindowToAgent::NewCode
+                WindowToAgent::Answer { accept: true, .. }
+                    | WindowToAgent::NewCode
+                    | WindowToAgent::JoinServer { .. }
             )
         {
             let _ = from.out.try_send(AgentToWindow::AdminNeeded);
@@ -605,6 +665,10 @@ impl Desk {
             WindowToAgent::NewCode => {
                 tracing::info!("a new code was asked for at this computer");
                 return Some(Stop::NewCode);
+            }
+            WindowToAgent::JoinServer { number } => {
+                tracing::info!("joining a server was asked for at this computer");
+                self.join_server(number);
             }
         }
         None
@@ -662,6 +726,7 @@ impl Desk {
                 who: String::new(),
                 machine: String::new(),
                 home: true,
+                server: false,
                 link,
                 running,
             });
@@ -673,6 +738,7 @@ impl Desk {
                 who: control.who.clone(),
                 machine: control.machine.clone(),
                 home: false,
+                server: control.server,
                 link,
                 running,
             }
@@ -700,6 +766,7 @@ impl Desk {
             }),
             may_accept: false,
             windows: 0,
+            joining: self.joining,
         };
         let mut windows: HashMap<String, u32> = HashMap::new();
         for client in self.clients.values() {
@@ -777,6 +844,7 @@ mod tests {
                 relay: None,
                 addresses: Vec::new(),
                 node_id: NodeId::from(""),
+                server: false,
             },
             answer,
         });
@@ -802,6 +870,10 @@ mod tests {
         assert_eq!(child.screen.try_recv().unwrap(), AgentToWindow::AdminNeeded);
         assert_eq!(desk.said(child.id, WindowToAgent::NewCode), None);
         assert_eq!(child.screen.try_recv().unwrap(), AgentToWindow::AdminNeeded);
+        let number = "4821 0937 5516 2240 7713".to_owned();
+        desk.said(child.id, WindowToAgent::JoinServer { number });
+        assert_eq!(child.screen.try_recv().unwrap(), AgentToWindow::AdminNeeded);
+        assert_eq!(desk.joining.attempt, 0, "a server was not even called");
         assert!(desk.asking.is_some() && desk.grants.is_empty());
         assert!(call_1.try_recv().is_err(), "the caller hears nothing yet");
         assert_eq!(desk.said(child.id, answer("r_1", false)), None);

@@ -52,6 +52,9 @@ fn main() -> std::process::ExitCode {
             agent::act_as_administrator(&address, agent::Act::Accept(RequestId(id.clone())))
         }),
         (Some("new-code"), Some(_)) => agent::act_as_administrator(&address, agent::Act::NewCode),
+        (Some("join-server"), Some(_)) => words.get(1).map_or(2, |number| {
+            agent::act_as_administrator(&address, agent::Act::JoinServer(number.clone()))
+        }),
         (Some(_), _) => 2,
         (None, _) if background => icon::run(address),
         (None, _) if setup::is_setup_file() => setup::run(),

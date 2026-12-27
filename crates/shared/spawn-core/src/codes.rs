@@ -16,6 +16,10 @@
 //!   has a given code and answer in that computer's place. The person at the
 //!   real computer then sees no question, and gives nobody access.
 //! - Finding a computer gives no access. Its user has to accept.
+//!
+//! A server (server edition) is found by its **number** the same way. Whoever
+//! joins it gives it access, so nobody can be asked first and the number has
+//! to be long enough to prove the key: see [`server_number`].
 
 use std::{fmt, str::FromStr, time::Duration};
 
@@ -30,7 +34,7 @@ use sha2::{Digest as _, Sha256};
 use spawn_proto::PublicKeyBytes;
 
 use crate::{
-    identity::connect_code,
+    identity::{connect_code, server_number},
     net::{NetError, Relays, parse_key},
 };
 
@@ -108,14 +112,46 @@ impl fmt::Display for CodeDirectory {
     }
 }
 
-/// The nine digits of a code typed by a person: spaces and dashes are fine.
-#[must_use]
-pub fn code_digits(text: &str) -> Option<String> {
+/// The digits a person typed, if there are `count`: spaces and dashes are
+/// fine.
+fn typed_digits(text: &str, count: usize) -> Option<String> {
     let digits: String = text
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '-')
         .collect();
-    (digits.len() == 9 && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
+    (digits.len() == count && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
+}
+
+/// The nine digits of a code typed by a person.
+#[must_use]
+pub fn code_digits(text: &str) -> Option<String> {
+    typed_digits(text, 9)
+}
+
+/// The twenty digits of a server's number typed by a person.
+#[must_use]
+pub fn server_digits(text: &str) -> Option<String> {
+    typed_digits(text, 20)
+}
+
+/// Whose digits a record is kept under. The two never mix: their lengths
+/// differ, and so do the hashes they come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Digits {
+    /// A computer's connect code.
+    Code,
+    /// A server's number.
+    Server,
+}
+
+impl Digits {
+    fn of(self, key: &PublicKeyBytes) -> String {
+        match self {
+            Self::Code => connect_code(key),
+            Self::Server => server_number(key),
+        }
+        .replace(' ', "")
+    }
 }
 
 /// The key a code's record is kept under.
@@ -152,10 +188,31 @@ impl CodeBeacon {
         key: &PublicKeyBytes,
         directory: &CodeDirectory,
     ) -> Result<Option<Self>, NetError> {
+        Self::publish(endpoint, key, directory, Digits::Code)
+    }
+
+    /// The same for a server's number.
+    ///
+    /// # Errors
+    /// As [`CodeBeacon::start`].
+    pub fn start_server(
+        endpoint: &Endpoint,
+        key: &PublicKeyBytes,
+        directory: &CodeDirectory,
+    ) -> Result<Option<Self>, NetError> {
+        Self::publish(endpoint, key, directory, Digits::Server)
+    }
+
+    fn publish(
+        endpoint: &Endpoint,
+        key: &PublicKeyBytes,
+        directory: &CodeDirectory,
+        kind: Digits,
+    ) -> Result<Option<Self>, NetError> {
         let Some(url) = directory.url() else {
             return Ok(None);
         };
-        let digits = connect_code(key).replace(' ', "");
+        let digits = kind.of(key);
         let content: UserData = format!("{RECORD_PREFIX}{}", key.to_hex())
             .parse()
             .map_err(|_| NetError::Key)?;
@@ -232,6 +289,28 @@ pub async fn find(
     code: &str,
 ) -> Result<Found, FindError> {
     let digits = code_digits(code).ok_or(FindError::NotACode)?;
+    look_up(endpoint, directory, &digits, Digits::Code).await
+}
+
+/// Looks up the server whose number is `number`.
+///
+/// # Errors
+/// [`FindError`].
+pub async fn find_server(
+    endpoint: &Endpoint,
+    directory: &CodeDirectory,
+    number: &str,
+) -> Result<Found, FindError> {
+    let digits = server_digits(number).ok_or(FindError::NotACode)?;
+    look_up(endpoint, directory, &digits, Digits::Server).await
+}
+
+async fn look_up(
+    endpoint: &Endpoint,
+    directory: &CodeDirectory,
+    digits: &str,
+    kind: Digits,
+) -> Result<Found, FindError> {
     let url = directory
         .url()
         .ok_or(FindError::Off)?
@@ -242,7 +321,7 @@ pub async fn find(
         .map_err(|_| FindError::Unreachable)?
         .clone();
     let client = PkarrRelayClient::new(url, endpoint.tls_config().clone(), resolver);
-    let record = record_key(&digits).public();
+    let record = record_key(digits).public();
     let mut packet = None;
     for attempt in 1..=LOOKUP_TRIES {
         match tokio::time::timeout(LOOKUP_TIMEOUT, client.resolve(record)).await {
@@ -262,7 +341,7 @@ pub async fn find(
     }
     let packet = packet.ok_or(FindError::Unreachable)?;
     let info = EndpointInfo::from_pkarr_signed_packet(&packet).map_err(|_| FindError::Unknown)?;
-    believe(&digits, &info).ok_or_else(|| {
+    believe(digits, kind, &info).ok_or_else(|| {
         tracing::warn!("ignoring a code record that does not match its code");
         FindError::Unknown
     })
@@ -281,10 +360,10 @@ fn no_record(err: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 /// The computer a record names, if its key really has this code.
-fn believe(digits: &str, info: &EndpointInfo) -> Option<Found> {
+fn believe(digits: &str, kind: Digits, info: &EndpointInfo) -> Option<Found> {
     let key = info.user_data()?.as_ref().strip_prefix(RECORD_PREFIX)?;
     let key = parse_key(key).ok()?;
-    if connect_code(&key).replace(' ', "") != digits {
+    if kind.of(&key) != digits {
         return None;
     }
     let id = iroh::PublicKey::from_bytes(&key.0).ok()?;
@@ -349,14 +428,17 @@ mod tests {
             )
         };
         let good = record(&format!("{RECORD_PREFIX}{}", node.to_hex()));
-        assert_eq!(believe(&digits, &good).unwrap().key, node);
+        assert_eq!(believe(&digits, Digits::Code, &good).unwrap().key, node);
 
         // Anyone can write under a code; naming another key gets nowhere.
         let other = NodeIdentity::generate().unwrap().public_key();
         let planted = record(&format!("{RECORD_PREFIX}{}", other.to_hex()));
-        assert!(believe(&digits, &planted).is_none());
+        assert!(believe(&digits, Digits::Code, &planted).is_none());
         for junk in ["", "spawn1:", "spawn1:zz", "hello"] {
-            assert!(believe(&digits, &record(junk)).is_none(), "{junk:?}");
+            assert!(
+                believe(&digits, Digits::Code, &record(junk)).is_none(),
+                "{junk:?}"
+            );
         }
     }
 

@@ -17,6 +17,7 @@ fn state(name: &str) -> spawn_proto::ipc::DeskState {
         who: who.into(),
         machine: machine.into(),
         home: who.is_empty(),
+        server: false,
         link,
         running,
     };

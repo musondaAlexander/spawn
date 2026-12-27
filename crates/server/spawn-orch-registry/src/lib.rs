@@ -12,6 +12,7 @@
 //!   a domain event after commit.
 
 mod ask;
+mod controllers;
 mod enrol;
 mod error;
 mod model;
@@ -27,6 +28,7 @@ use spawn_orch_kernel::{Clock, DomainEvent, EventBus, Migrator, Timestamp, ids};
 use sqlx::SqliteConnection;
 
 pub use ask::Adoption;
+pub use controllers::{Controller, ControllerStatus, Decider, JoinRefused, ServerAction};
 pub use enrol::{
     Enrolled, Enrolment, IssuedEnrollToken, MAX_INSTALLER_USES, NewEnrollToken, NewInstallerToken,
     Prefill,

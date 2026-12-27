@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ControllerList",
+  "description": "`spawn admin controllers`.",
+  "type": "object",
+  "properties": {
+    "controllers": {
+      "description": "Every controller that asked to join, removed ones last.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ControllerInfo"
+      }
+    }
+  },
+  "required": [
+    "controllers"
+  ],
+  "$defs": {
+    "ControllerInfo": {
+      "description": "One controller.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "The code its own *Server* page shows.",
+          "type": "string"
+        },
+        "controller_id": {
+          "description": "Its id (`c_…`).",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "When it first asked (Unix seconds, UTC).",
+          "type": "integer",
+          "format": "int64"
+        },
+        "machine": {
+          "description": "Its machine name. A claim as well.",
+          "type": "string"
+        },
+        "status": {
+          "description": "`pending`, `active` or `removed`.",
+          "type": "string"
+        },
+        "who": {
+          "description": "Who asked. A claim: compare the code.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "controller_id",
+        "who",
+        "machine",
+        "status",
+        "code",
+        "created_at"
+      ]
+    }
+  }
+}

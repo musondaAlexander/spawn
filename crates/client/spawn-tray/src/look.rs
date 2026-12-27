@@ -185,12 +185,63 @@ pub(crate) fn number(ui: &mut Ui, digits_shown: &str) {
     ui.label(RichText::new(digits_shown).font(digits(46.0)));
 }
 
+/// A server's number: twenty digits, so smaller than a code.
+pub(crate) fn long_number(ui: &mut Ui, digits_shown: &str) {
+    ui.label(RichText::new(digits_shown).font(digits(25.0)));
+}
+
+/// The field on the display where a server's number is typed. `tidy` puts
+/// what is typed in its form; the caret stays at the end if it was there.
+pub(crate) fn number_field(
+    ui: &mut Ui,
+    label: &Response,
+    typed: &mut String,
+    tidy: impl Fn(&str) -> String,
+) -> Response {
+    let colours = colours(ui);
+    let width = ui.available_width();
+    let visuals = ui.visuals_mut();
+    visuals.extreme_bg_color = colours.lcd;
+    visuals.selection.stroke = Stroke::new(2.0, colours.lcd_ink);
+    visuals.text_cursor.stroke = Stroke::new(2.0, colours.lcd_ink);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, colours.lcd_ink);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, colours.lcd_ink);
+    let field = ui
+        .add(
+            egui::TextEdit::singleline(typed)
+                .font(digits(25.0))
+                .text_color(colours.lcd_ink)
+                .margin(Margin::symmetric(8, 8))
+                .desired_width(width)
+                .char_limit(29),
+        )
+        .labelled_by(label.id);
+    if field.changed() {
+        let before = typed.chars().count();
+        *typed = tidy(typed);
+        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), field.id) {
+            let at_end = state
+                .cursor
+                .char_range()
+                .is_none_or(|range| range.primary.index.0 >= before);
+            if at_end {
+                let end = egui::text::CCursor::new(typed.chars().count());
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                state.store(ui.ctx(), field.id);
+            }
+        }
+    }
+    field
+}
+
 pub(crate) fn heading(ui: &mut Ui, words: &str) {
     ui.label(RichText::new(words).font(digits(22.0)));
 }
 
-pub(crate) fn title(ui: &mut Ui, words: &str) {
-    ui.label(RichText::new(words).font(strong(15.0)));
+pub(crate) fn title(ui: &mut Ui, words: &str) -> Response {
+    ui.label(RichText::new(words).font(strong(15.0)))
 }
 
 pub(crate) fn text(ui: &mut Ui, words: &str) {

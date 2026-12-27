@@ -9,17 +9,23 @@ pub mod dashboard;
 pub mod https;
 pub mod server;
 pub mod setup;
+pub mod tunnel;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use spawn_orch_kernel::{EventBus, Migrator, Timestamp};
 use spawn_orch_registry::{
-    Connect, EnrollRefused, Enrolment, NodeStatus, Refusal, Registry, Secret,
+    Adoption, Connect, ControllerStatus, EnrollRefused, Enrolment, JoinRefused, NodeStatus,
+    Refusal, Registry, Secret,
 };
 use spawn_orch_relay::{
-    Admission, Denied, EnrollDenied, EnrollInfo, EnrolledNode, HelloInfo, NodeDirectory, NodeId,
-    PublicKeyBytes, Sessions,
+    Admission, Denied, EnrollDenied, EnrollInfo, EnrolledNode, HelloInfo, JoiningNode,
+    NodeDirectory, NodeId, PublicKeyBytes, Sessions, SignInCode, Standing,
 };
+use spawn_orch_web::Dashboard;
 use tokio::sync::broadcast::error::RecvError;
 
 /// How often connected nodes' `last_seen` is copied into the registry.
@@ -38,13 +44,32 @@ pub fn migrations() -> Vec<Migrator> {
 /// The relay's [`NodeDirectory`], answered by the registry.
 pub struct RegistryDirectory {
     registry: Registry,
+    /// The dashboard approved controllers sign in to (server edition); set
+    /// once it exists, which is after the relay.
+    dashboard: OnceLock<Dashboard>,
 }
 
 impl RegistryDirectory {
     /// Wraps the registry.
     #[must_use]
     pub fn new(registry: Registry) -> Self {
-        Self { registry }
+        Self {
+            registry,
+            dashboard: OnceLock::new(),
+        }
+    }
+
+    /// Lets approved controllers sign in to `dashboard`.
+    pub fn serve_controllers(&self, dashboard: Dashboard) {
+        let _ = self.dashboard.set(dashboard);
+    }
+}
+
+fn standing(status: ControllerStatus) -> Standing {
+    match status {
+        ControllerStatus::Pending => Standing::Waiting,
+        ControllerStatus::Active => Standing::Approved,
+        ControllerStatus::Removed => Standing::Removed,
     }
 }
 
@@ -92,6 +117,55 @@ impl NodeDirectory for RegistryDirectory {
                 Err(EnrollDenied::Refused)
             }
         }
+    }
+
+    async fn join_node(
+        &self,
+        key: PublicKeyBytes,
+        node: JoiningNode,
+    ) -> Result<NodeId, EnrollDenied> {
+        let computer = Adoption {
+            public_key: key.0,
+            hw_fp: node.hw_fp.0,
+            hostname: node.hostname,
+            os: node.os.as_str().to_owned(),
+            arch: node.arch.as_str().to_owned(),
+            agent_ver: node.agent_ver,
+        };
+        match self.registry.join_node(computer).await {
+            Ok(node_id) => Ok(NodeId::from(node_id)),
+            Err(JoinRefused::Refused) => Err(EnrollDenied::Refused),
+            Err(JoinRefused::Unavailable) => Err(EnrollDenied::Unavailable),
+        }
+    }
+
+    async fn controller(&self, key: PublicKeyBytes) -> Standing {
+        match self.registry.controller_status(&key.0).await {
+            Ok(status) => status.map_or(Standing::Unknown, standing),
+            Err(err) => {
+                tracing::error!(%err, "cannot look a controller up");
+                Standing::Unavailable
+            }
+        }
+    }
+
+    async fn join_controller(&self, key: PublicKeyBytes, who: String, machine: String) -> Standing {
+        match self.registry.join_controller(&key.0, &who, &machine).await {
+            Ok(status) => standing(status),
+            Err(JoinRefused::Refused) => Standing::Removed,
+            Err(JoinRefused::Unavailable) => Standing::Unavailable,
+        }
+    }
+
+    async fn sign_in(&self, key: PublicKeyBytes) -> Option<SignInCode> {
+        let dashboard = self.dashboard.get()?;
+        let principal = self
+            .registry
+            .controller_principal(&key.0)
+            .await
+            .inspect_err(|err| tracing::warn!(%err, "a controller cannot sign in"))
+            .ok()?;
+        dashboard.sign_in_code(principal).map(SignInCode::new)
     }
 }
 

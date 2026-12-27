@@ -175,6 +175,26 @@ enum AdminCommand {
         #[arg(long)]
         reason: String,
     },
+    /// Show this server's number, which computers and controllers join with.
+    ServerNumber,
+    /// List the controllers that asked to join this server.
+    Controllers,
+    /// Let a controller work through this server. Compare its code first.
+    ApproveController {
+        /// Controller id (`c_…`).
+        controller_id: String,
+        /// Why (mandatory, audited).
+        #[arg(long)]
+        reason: String,
+    },
+    /// Refuse a controller, or take its access.
+    RemoveController {
+        /// Controller id (`c_…`).
+        controller_id: String,
+        /// Why (mandatory, audited).
+        #[arg(long)]
+        reason: String,
+    },
     /// Add a site to the managed list.
     AddSite {
         /// Site id (a-z, 0-9 and '-').
@@ -472,6 +492,30 @@ fn run_admin(data_dir: &Path, json: bool, command: AdminCommand) -> ExitCode {
             AdminAction::RevokeToken { token_id, reason }
         }
         AdminCommand::AddSite { site_id, name } => AdminAction::AddSite { site_id, name },
+        AdminCommand::ServerNumber => {
+            let shown = setup::server_number(data_dir).map(|number| {
+                let document = serde_json::json!({ "server_number": number });
+                (document, number)
+            });
+            let shown =
+                shown.map_err(|err| ApiError::new(ErrorCode::ValidationFailed, format!("{err:#}")));
+            return spawn_cli::finish(shown, json);
+        }
+        AdminCommand::Controllers => AdminAction::Controllers,
+        AdminCommand::ApproveController {
+            controller_id,
+            reason,
+        } => AdminAction::ApproveController {
+            controller_id,
+            reason,
+        },
+        AdminCommand::RemoveController {
+            controller_id,
+            reason,
+        } => AdminAction::RemoveController {
+            controller_id,
+            reason,
+        },
     };
     let work = async {
         let db = Db::open(&data_dir.join("spawn.db"))

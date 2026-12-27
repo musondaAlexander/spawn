@@ -12,11 +12,13 @@
 <body>
 <a class="skip" href="#content">Skip to content</a>
 <header class="top">
-  <a class="brand" href="/">Spawn</a>
+  <a class="brand" href="/">Spawn{% if let Some(place) = frame.place %} <span>on {{ place }}</span>{% endif %}</a>
   <nav aria-label="Main">
     <a href="/"{% if frame.section == "computers" %} aria-current="page"{% endif %}>Computers</a>
     <a href="/activity"{% if frame.section == "activity" %} aria-current="page"{% endif %}>Activity</a>
     <a href="/add"{% if frame.section == "add" %} aria-current="page"{% endif %}>Add a computer</a>
+    {% if frame.controllers %}<a href="/controllers"{% if frame.section == "controllers" %} aria-current="page"{% endif %}>Controllers</a>{% endif %}
+    {% if frame.can_join %}<a href="/server"{% if frame.section == "join" %} aria-current="page"{% endif %}>Server</a>{% endif %}
   </nav>
   <form class="who" method="post" action="/logout">
     <input type="hidden" name="csrf" value="{{ frame.csrf }}">

@@ -22,8 +22,9 @@ const SITE_CREATE: Action = Action::new("site.create");
 const DASHBOARD_OPEN: Action = Action::new("dashboard.open");
 
 /// An authenticated caller: a user acting through one API token.
-/// Only [`Registry::authenticate`] creates one, and [`Registry::renew`]
-/// checks one again.
+/// Only [`Registry::authenticate`] creates one (and, for a controller that
+/// proved its key, [`Registry::controller_principal`]), and
+/// [`Registry::renew`] checks one again.
 #[derive(Debug, Clone)]
 pub struct Principal {
     user_id: String,
@@ -332,13 +333,24 @@ impl Registry {
     /// # Errors
     /// As [`Registry::authenticate`].
     pub async fn renew(&self, principal: &Principal) -> Result<Principal, AuthError> {
+        self.token_principal(&principal.token_id, &principal.user_id)
+            .await
+    }
+
+    /// The principal of a token this registry names itself. Not public: a
+    /// bare id proves nothing.
+    pub(crate) async fn token_principal(
+        &self,
+        token_id: &str,
+        user_id: &str,
+    ) -> Result<Principal, AuthError> {
         let row: Option<TokenRow> = sqlx::query_as(
             "SELECT t.token_id, t.scopes, t.expires_at, t.revoked_at, u.user_id, u.name, u.role \
              FROM api_tokens t JOIN users u ON u.user_id = t.user_id \
              WHERE t.token_id = ? AND t.user_id = ?",
         )
-        .bind(&principal.token_id)
-        .bind(&principal.user_id)
+        .bind(token_id)
+        .bind(user_id)
         .fetch_optional(self.db.reader())
         .await
         .map_err(AuthError::Store)?;

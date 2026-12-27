@@ -292,6 +292,7 @@ mod tests {
                 who: (*who).to_owned(),
                 machine: String::new(),
                 home: who.is_empty(),
+                server: false,
                 link: LinkState::Connected,
                 running: 0,
             });

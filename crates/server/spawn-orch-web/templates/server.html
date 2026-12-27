@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block content %}
+{% if let Some(joined) = joined %}
+<section class="display" data-live id="live-server" aria-live="polite">
+  <h1>{{ joined.heading }}</h1>
+  <p class="readout long">{{ joined.number }}</p>
+  <p><strong>{{ joined.state.words }}.</strong> {{ joined.detail }}</p>
+  <p>This controller’s code is <strong class="number">{{ joined.code }}</strong>.</p>
+</section>
+<div class="actions" data-live id="live-server-actions">
+  {% if joined.can_open %}
+  <form method="post" action="/server/open">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    <button>Open the server</button>
+  </form>
+  {% endif %}
+  <form method="post" action="/server/leave">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    <button class="{% if joined.can_open %}danger{% else %}plain{% endif %}">Leave this server</button>
+  </form>
+</div>
+<p class="help">Leaving changes nothing on the server, and the computers you connected here yourself stay yours either way.</p>
+{% else %}
+<section class="display" aria-labelledby="display-title">
+  <form method="post" action="/server/join">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    <h1 id="display-title"><label for="number">Type the server’s number</label></h1>
+    <div class="dial long">
+      <input id="number" name="number" value="{{ number }}" inputmode="numeric" autocomplete="off"
+             spellcheck="false" maxlength="29" required autofocus data-number
+             aria-describedby="number-help"{% if error.is_some() %} aria-invalid="true"{% endif %}>
+      <button>Join server</button>
+    </div>
+    {% if let Some(error) = error %}
+    <p class="wrong" id="number-help" role="alert">{{ error }}</p>
+    {% else %}
+    <p id="number-help">Twenty digits, shown on the server under Controllers.</p>
+    {% endif %}
+  </form>
+</section>
+<div class="sheet">
+  <p>A server lets a team work on the same computers. Everyone who joins it sees one list and one history, and someone on the server decides who gets in.</p>
+  <p>The computers you connect here yourself stay on this controller. The server does not see them.</p>
+</div>
+{% endif %}
+{% endblock %}

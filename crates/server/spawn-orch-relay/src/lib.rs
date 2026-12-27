@@ -16,12 +16,17 @@
 //! In the other direction, [`Caller`] asks the person at a computer for
 //! access by its connect code; accepted computers then connect as above.
 //!
+//! In the server edition, computers and controllers may also join by the
+//! server's number ([`joins`]). [`Uplink`] is the controller's end of that.
+//!
 //! The relay never decides who a node is: the [`NodeDirectory`] does (the
 //! registry, wired in by the orchestrator binary).
 
 mod ask;
 mod jobs;
+mod joins;
 mod sessions;
+mod uplink;
 
 use std::{
     net::{IpAddr, SocketAddr},
@@ -39,25 +44,32 @@ use governor::{
     state::{InMemoryState, NotKeyed, keyed::HashMapStateStore},
 };
 use spawn_core::{
+    codes::CodeBeacon,
     identity::{Fingerprint, NodeIdentity},
     net::{
         self, Accepts, Connection, Endpoint, IncomingAddr, NetConfig, NetError, SendStream, VarInt,
     },
 };
 use spawn_proto::{NodeToServer, ServerToNode, close, negotiate, read_frame, write_frame};
-use tokio::time::timeout;
+use tokio::{sync::mpsc, time::timeout};
+
+use joins::Joining;
 
 pub use ask::{Accepted, AskError, AskProgress, Caller, Introduction};
 pub use jobs::{ExecRequest, JobError, JobEvent, JobHandle};
+pub use joins::{JoiningNode, Standing, Tunnel};
 pub use sessions::{SessionInfo, Sessions};
 pub use spawn_core::{
-    codes::{CodeDirectory, FindError},
+    codes::{CodeDirectory, FindError, server_digits},
+    identity::server_number,
     net::Relays,
 };
 /// Protocol types that appear in the relay's interfaces.
 pub use spawn_proto::{
     Arch, Digest, EnrollToken, HealthSummary, NodeId, Os, OutputStream, PublicKeyBytes, Shell,
+    SignInCode,
 };
+pub use uplink::{Uplink, UplinkError, UplinkStage, UplinkView};
 
 /// What an agent reported in `Hello`.
 #[derive(Debug, Clone)]
@@ -147,6 +159,37 @@ pub trait NodeDirectory: Send + Sync + 'static {
         key: PublicKeyBytes,
         request: EnrollInfo,
     ) -> impl Future<Output = Result<EnrolledNode, EnrollDenied>> + Send;
+
+    /// Registers a computer that joined by the server's number; it still
+    /// has to be approved. The default lets nobody join, as do the three
+    /// below.
+    fn join_node(
+        &self,
+        _key: PublicKeyBytes,
+        _node: JoiningNode,
+    ) -> impl Future<Output = Result<NodeId, EnrollDenied>> + Send {
+        std::future::ready(Err(EnrollDenied::Refused))
+    }
+
+    /// What is thought of the controller with this key.
+    fn controller(&self, _key: PublicKeyBytes) -> impl Future<Output = Standing> + Send {
+        std::future::ready(Standing::Removed)
+    }
+
+    /// Registers a controller that joined by the server's number.
+    fn join_controller(
+        &self,
+        _key: PublicKeyBytes,
+        _who: String,
+        _machine: String,
+    ) -> impl Future<Output = Standing> + Send {
+        std::future::ready(Standing::Removed)
+    }
+
+    /// A one-time code that signs the controller in to the dashboard.
+    fn sign_in(&self, _key: PublicKeyBytes) -> impl Future<Output = Option<SignInCode>> + Send {
+        std::future::ready(None)
+    }
 }
 
 /// What enrolment attempts are counted by: the source IP of a direct
@@ -200,6 +243,9 @@ pub struct RelayConfig {
     pub codes: CodeDirectory,
     /// Direct address hints for computers that dial back after a call.
     pub addresses: Vec<String>,
+    /// Server edition: this server's name, as whoever joins it sees it.
+    /// `None` on a controller, which nobody can join.
+    pub server: Option<String>,
     /// Time allowed for a new connection to open its control stream and send `Hello`.
     pub hello_timeout: Duration,
     /// Enrolment attempts allowed per source IP in a burst.
@@ -224,6 +270,7 @@ impl RelayConfig {
             relays: Relays::Disabled,
             codes: CodeDirectory::Off,
             addresses: Vec::new(),
+            server: None,
             hello_timeout: Duration::from_secs(10),
             enroll_burst: NonZeroU32::new(5).unwrap_or(NonZeroU32::MIN),
             enroll_replenish: Duration::from_secs(12),
@@ -259,7 +306,14 @@ pub struct Relay<D> {
     number: String,
     config: RelayConfig,
     accepting: Arc<AtomicBool>,
+    /// Keeps the server's number findable.
+    _beacon: Option<CodeBeacon>,
+    tunnels: mpsc::Sender<Tunnel>,
+    tunnelled: Option<mpsc::Receiver<Tunnel>>,
 }
+
+/// Tunnelled connections waiting for the HTTP server to pick them up.
+const TUNNEL_QUEUE: usize = 64;
 
 /// Per-connection context shared by the accept loop.
 struct Context<D> {
@@ -269,6 +323,17 @@ struct Context<D> {
     global: Arc<GlobalLimiter>,
     hello_timeout: Duration,
     remote: Remote,
+}
+
+impl<D> Context<D> {
+    /// Counts an attempt to become known here against the limits.
+    fn may_enrol(&self, key: PublicKeyBytes) -> bool {
+        let source = match &self.remote {
+            Remote::Ip(addr) => RateKey::Ip(addr.ip()),
+            Remote::Relay(_) => RateKey::Key(key),
+        };
+        self.global.check().is_ok() && self.limiter.check_key(&source).is_ok()
+    }
 }
 
 impl<D: NodeDirectory> Relay<D> {
@@ -293,11 +358,24 @@ impl<D: NodeDirectory> Relay<D> {
             &NetConfig {
                 relays: config.relays.clone(),
                 bind: Some(config.listen),
-                accept: Accepts::Nodes,
+                accept: if config.server.is_some() {
+                    Accepts::NodesAndJoins
+                } else {
+                    Accepts::Nodes
+                },
             },
         )
         .await?;
+        let beacon = if config.server.is_some() {
+            CodeBeacon::start_server(&endpoint, &identity.public_key(), &config.codes)?
+        } else {
+            None
+        };
+        let (tunnels, tunnelled) = mpsc::channel(TUNNEL_QUEUE);
         Ok(Self {
+            _beacon: beacon,
+            tunnels,
+            tunnelled: Some(tunnelled),
             endpoint,
             sessions: Arc::new(Sessions::default()),
             directory,
@@ -341,6 +419,24 @@ impl<D: NodeDirectory> Relay<D> {
         }
     }
 
+    /// The link to a server this controller may join, remembered in `file`.
+    /// `machine` is this controller's name.
+    #[must_use]
+    pub fn uplink(&self, machine: String, file: std::path::PathBuf) -> Uplink {
+        Uplink::new(
+            self.endpoint.clone(),
+            self.config.codes.clone(),
+            machine,
+            file,
+        )
+    }
+
+    /// Approved controllers' connections to the dashboard (server edition).
+    /// There is one receiver: later calls return `None`.
+    pub fn tunnels(&mut self) -> Option<mpsc::Receiver<Tunnel>> {
+        self.tunnelled.take()
+    }
+
     /// `true` while the relay accepts connections (for `/readyz`).
     #[must_use]
     pub fn accepting(&self) -> Arc<AtomicBool> {
@@ -366,11 +462,25 @@ impl<D: NodeDirectory> Relay<D> {
                         hello_timeout: self.config.hello_timeout,
                         remote: Remote::of(&incoming.remote_addr()),
                     };
+                    let joining = self.config.server.clone().map(|server| Joining {
+                        directory: Arc::clone(&self.directory),
+                        server,
+                        tunnels: self.tunnels.clone(),
+                        hello_timeout: self.config.hello_timeout,
+                    });
                     tokio::spawn(async move {
-                        if let Ok(connection) = incoming.await {
-                            serve(connection, context).await;
-                        } else {
+                        let Ok(connection) = incoming.await else {
                             reject("handshake");
+                            return;
+                        };
+                        if connection.alpn() == net::JOIN_ALPN {
+                            if let Some(joining) = joining {
+                                let key = net::peer_key(&connection);
+                                let allowed = || context.may_enrol(key);
+                                joins::serve(connection, key, joining, allowed).await;
+                            }
+                        } else {
+                            serve(connection, context).await;
                         }
                     });
                 }
@@ -565,11 +675,7 @@ async fn enroll<D: NodeDirectory>(
     let outcome = |result: &'static str| {
         metrics::counter!("spawn_relay_enroll_total", "result" => result).increment(1);
     };
-    let source = match remote {
-        Remote::Ip(addr) => RateKey::Ip(addr.ip()),
-        Remote::Relay(_) => RateKey::Key(public_key),
-    };
-    if context.global.check().is_err() || context.limiter.check_key(&source).is_err() {
+    if !context.may_enrol(public_key) {
         outcome("rate_limited");
         tracing::warn!(%remote, "enrolment rate limit exceeded");
         close_with(
