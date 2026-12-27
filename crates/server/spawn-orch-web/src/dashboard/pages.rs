@@ -302,6 +302,8 @@ pub(super) struct Frame {
     pub(super) controllers: bool,
     /// Tickets that are not closed; `None` hides the page.
     pub(super) tickets: Option<i64>,
+    /// A new version of Spawn, for whoever may install it.
+    pub(super) update: Option<String>,
 }
 
 impl Frame {
@@ -316,6 +318,7 @@ impl Frame {
             can_join: person && signed.can_join,
             controllers: person && signed.place.is_some(),
             tickets: signed.tickets,
+            update: signed.update.clone().filter(|_| person),
         }
     }
 }
@@ -780,6 +783,10 @@ struct ComputerPage {
     can_rename: bool,
     /// The person there asks for help: the ticket, and what it is about.
     asks: Option<(String, String)>,
+    /// Its Spawn is older than this one: the command that updates it, or
+    /// `Some(None)` if it is too old for that.
+    old_spawn: Option<Option<&'static str>>,
+    agent_ver: String,
     owner: String,
     hostname: String,
     /// Still called what the computer calls itself: offer a name at once.
@@ -866,6 +873,13 @@ async fn computer_page(
             can_remove: active && by.has(Scope::NodeRevoke),
             can_rename: active && by.has(Scope::NodeApprove),
             asks: super::tickets::asked_by(dashboard, by, &node.node_id).await?,
+            old_spawn: super::updates::agent(node)
+                .filter(|_| active && view.online && by.has(Scope::NodeExec))
+                .map(|agent| match agent {
+                    super::updates::Agent::CanUpdate(command) => Some(command),
+                    super::updates::Agent::ByHand => None,
+                }),
+            agent_ver: node.agent_ver.clone(),
             owner: node.owner.clone().unwrap_or_default(),
             hostname: node.hostname.clone(),
             unnamed: node.display_name == node.hostname,

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="heading" data-live id="live-update" aria-live="polite">
+  {% if working %}
+  <h1>Updating Spawn</h1>
+  <p class="state busy">Downloading and installing version {{ version.as_deref().unwrap_or("") }}</p>
+  <p>Spawn restarts by itself, which signs you out. In about a minute, open Spawn Dashboard again from the Start menu, or run <code>spawn dashboard</code>.</p>
+  {% else if let Some(version) = version %}
+  <h1>Spawn {{ version }} is ready</h1>
+  {% if let Some(problem) = problem %}<p class="wrong">{{ problem }}</p>{% endif %}
+  <p>You have version {{ installed }}. Your computers, tickets, history and settings stay as they are. Commands that are running now stop.{% if let Some(notes) = notes %} <a href="{{ notes }}" target="_blank" rel="noopener">What is new</a>{% endif %}</p>
+  <form class="actions" method="post" action="/update"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><button>Update now</button></form>
+  {% else %}
+  <h1>Spawn is up to date</h1>
+  {% if let Some(problem) = problem %}<p class="wrong">{{ problem }}</p>{% endif %}
+  <p>You have version {{ installed }}. Spawn looks for a new one every few hours, and tells you in the menu.</p>
+  <form class="actions" method="post" action="/update/look"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><button class="plain">Look now</button></form>
+  {% endif %}
+</div>
+{% endblock %}

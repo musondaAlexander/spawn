@@ -14,7 +14,12 @@ use std::{
 use anyhow::Context;
 use metrics_exporter_prometheus::PrometheusBuilder;
 use spawn_api::node::JoinInfo;
-use spawn_core::{conf::Conf, identity::NodeIdentity, paths};
+use spawn_core::{
+    conf::Conf,
+    identity::NodeIdentity,
+    paths,
+    update::{Source, run_setup},
+};
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::Registry;
 use spawn_orch_relay::{CodeDirectory, Relay, RelayConfig, Relays, server_number};
@@ -25,7 +30,7 @@ use tokio::sync::watch;
 
 use crate::{
     RegistryDirectory, SEEN_FLUSH_INTERVAL, disconnect_revoked, flush_seen, https, keep_seen_fresh,
-    migrations, setup::NodeSetupFiles, tunnel,
+    migrations, setup::NodeSetupFiles, tunnel, updates::ControlUpdates,
 };
 
 /// How often rate-limiter and metrics housekeeping runs.
@@ -85,6 +90,8 @@ pub struct ServeConfig {
     /// Where a controller opens the dashboard of the server it joined;
     /// `None` when turned off (`server_port = 0`).
     pub server_dashboard: Option<SocketAddr>,
+    /// Where new versions of Spawn come from; `None` when turned off.
+    pub updates: Option<Source>,
 }
 
 impl ServeConfig {
@@ -166,6 +173,8 @@ impl ServeConfig {
             dashboard,
             server,
             server_dashboard,
+            updates: Source::from_conf(&conf)
+                .map_err(|setting| anyhow::anyhow!("{CONTROL_CONF}: invalid {setting}"))?,
         })
     }
 
@@ -208,6 +217,13 @@ pub fn detect_advertise(quic_listen: SocketAddr) -> Vec<String> {
         out.push(format!("127.0.0.1:{port}"));
     }
     out
+}
+
+/// Whether this is the installed program, not one started from elsewhere.
+fn is_installed_program() -> bool {
+    let own = std::env::current_exe().and_then(std::fs::canonicalize);
+    let installed = std::fs::canonicalize(paths::control_exe());
+    matches!((own, installed), (Ok(own), Ok(installed)) if own == installed)
 }
 
 /// This computer's name, if it has one.
@@ -465,6 +481,11 @@ pub async fn serve(
                 dashboard = dashboard.with_uplink(uplink.clone(), opens_at);
                 uplink.resume();
                 carrying = bound.map(|(listener, _)| tokio::spawn(tunnel::carry(listener, uplink)));
+            }
+            // Only the installed program replaces itself.
+            if let Some(source) = config.updates.clone().filter(|_| is_installed_program()) {
+                let updates = ControlUpdates::start(source, &config.data_dir, run_setup);
+                dashboard = dashboard.with_updates(Arc::new(updates));
             }
             state = state.with_dashboard(dashboard.clone());
             Some((listener, address, dashboard))

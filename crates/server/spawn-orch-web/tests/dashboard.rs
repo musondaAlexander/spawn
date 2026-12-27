@@ -12,7 +12,10 @@
 
 use std::{
     net::SocketAddr,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 
@@ -36,7 +39,8 @@ use spawn_orch_relay::{
 use spawn_orch_scheduler::Scheduler;
 use spawn_orch_tickets::Tickets;
 use spawn_orch_web::{
-    Dashboard, SetupFile, SetupFiles, SetupPlatform, WebConfig, WebState, dashboard_router, router,
+    Dashboard, SetupFile, SetupFiles, SetupPlatform, UpdateStage, UpdateView, Updates, WebConfig,
+    WebState, dashboard_router, router,
 };
 use tower::ServiceExt;
 
@@ -69,6 +73,31 @@ impl SetupFiles for Setup {
     }
 }
 
+/// A new version that is there to be installed; counts what was asked for.
+#[derive(Default)]
+struct NewVersion {
+    looks: AtomicU32,
+    installs: AtomicU32,
+}
+
+impl Updates for NewVersion {
+    fn view(&self) -> UpdateView {
+        UpdateView {
+            version: Some("99.0.0".into()),
+            notes: Some("https://example.test/notes".into()),
+            stage: UpdateStage::Idle,
+        }
+    }
+
+    fn look(&self) {
+        self.looks.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn install(&self) {
+        self.installs.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 struct Answer {
     status: StatusCode,
     headers: HeaderMap,
@@ -88,6 +117,7 @@ struct App {
     admin: Principal,
     pages: Router,
     api: Router,
+    updates: Arc<NewVersion>,
 }
 
 /// A signed-in browser.
@@ -166,6 +196,7 @@ async fn app_with(calls: Option<(Caller, String)>) -> App {
         Arc::new(Sessions::default()),
         dir.path().to_path_buf(),
     );
+    let updates = Arc::new(NewVersion::default());
     let dashboard = Dashboard::new(
         registry.clone(),
         scheduler.clone(),
@@ -173,7 +204,8 @@ async fn app_with(calls: Option<(Caller, String)>) -> App {
         Arc::new(Setup),
         calls,
     )
-    .with_tickets(Tickets::new(db.clone(), Arc::new(SystemClock), events));
+    .with_tickets(Tickets::new(db.clone(), Arc::new(SystemClock), events))
+    .with_updates(updates.clone());
     let (api, _upkeep) = router(
         WebState::new(metrics_handle(), Vec::new(), registry.clone())
             .with_scheduler(scheduler)
@@ -188,6 +220,7 @@ async fn app_with(calls: Option<(Caller, String)>) -> App {
         admin,
         pages: dashboard_router(dashboard),
         api,
+        updates,
     }
 }
 
@@ -512,6 +545,8 @@ fn forms(id: &str) -> Vec<String> {
         "/tickets/k_1/reply".into(),
         "/tickets/k_1/take".into(),
         "/tickets/k_1/close".into(),
+        "/update".into(),
+        "/update/look".into(),
         "/logout".into(),
     ]
 }
@@ -663,6 +698,39 @@ async fn permissions_are_the_tokens() {
     assert_eq!(app.status(&active).await, NodeStatus::Active);
     assert!(app.audited("node.exec").await.is_empty());
     assert!(app.audited("node.revoke").await.is_empty());
+}
+
+/// Only an administrator updates the control machine, and it is audited.
+#[tokio::test]
+async fn an_administrator_updates_spawn() {
+    let app = app().await;
+    let admin = owner(&app).await;
+    for (user, role) in [("tech", Role::Technician), ("viewer", Role::Viewer)] {
+        let (token, _) = issue(&app.registry, user, role, None).await;
+        let other = app.browser(&token).await;
+        let home = app.open("/", Some(&other.cookie)).await.text;
+        assert!(!home.contains("href=\"/update\""), "{role:?} is not told");
+        let page = app.open("/update", Some(&other.cookie)).await;
+        assert_eq!(page.status, StatusCode::FORBIDDEN);
+        for path in ["/update", "/update/look"] {
+            let answer = app.submit(&other, path, "").await;
+            assert_eq!(answer.status, StatusCode::FORBIDDEN, "{role:?} {path}");
+        }
+    }
+    assert_eq!(app.updates.installs.load(Ordering::SeqCst), 0);
+    assert_eq!(app.updates.looks.load(Ordering::SeqCst), 0);
+    assert!(app.audited("control.update").await.is_empty());
+
+    let home = app.open("/", Some(&admin.cookie)).await.text;
+    assert!(home.contains("Update to 99.0.0"), "{home}");
+    let page = app.open("/update", Some(&admin.cookie)).await.text;
+    assert!(page.contains("Spawn 99.0.0 is ready"), "{page}");
+    app.submit(&admin, "/update/look", "").await;
+    let done = app.submit(&admin, "/update", "").await;
+    assert_eq!(done.location(), "/update");
+    assert_eq!(app.updates.looks.load(Ordering::SeqCst), 1);
+    assert_eq!(app.updates.installs.load(Ordering::SeqCst), 1);
+    assert_eq!(app.audited("control.update").await.len(), 1);
 }
 
 /// A computer reached by its code brings only its own name; people give it

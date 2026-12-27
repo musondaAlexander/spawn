@@ -28,6 +28,7 @@ const CONTROLLER_REMOVE: Action = Action::requiring_reason("controller.remove");
 const SERVER_JOIN: Action = Action::new("server.join");
 const SERVER_LEAVE: Action = Action::new("server.leave");
 const SERVER_OPEN: Action = Action::new("server.open");
+const CONTROL_UPDATE: Action = Action::new("control.update");
 
 /// Most computers, and most controllers, that may wait for approval at a
 /// time: the number is not secret, so anyone may ask.
@@ -533,6 +534,32 @@ impl Registry {
         .map_err(AuthError::Store)?;
         let (token_id, user_id) = token.ok_or(AuthError::Invalid)?;
         self.token_principal(&token_id, &user_id).await
+    }
+
+    /// Records that `by` installs `version` of Spawn on this control machine;
+    /// call it before doing so.
+    ///
+    /// # Errors
+    /// [`RegistryError::Forbidden`] without `node:approve`.
+    pub async fn record_update(&self, by: &Principal, version: &str) -> Result<(), RegistryError> {
+        by.require(Scope::NodeApprove)?;
+        let now = self.now();
+        let mut tx = self.db.writer().begin().await?;
+        append(
+            &mut tx,
+            now,
+            &Entry {
+                action: CONTROL_UPDATE,
+                actor: by.user_id(),
+                subject: version,
+                node_id: None,
+                reason: None,
+                detail: json!({ "api_token": by.token_id(), "from": env!("CARGO_PKG_VERSION") }),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Records that `by` changed or used this controller's own membership of

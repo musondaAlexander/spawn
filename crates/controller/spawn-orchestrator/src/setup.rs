@@ -73,7 +73,7 @@ pub const BUILD_ENTRY: &str = "build";
 pub const SERVER_ENTRY: &str = "server-edition";
 
 /// Whether `program` is a setup file of the server edition.
-fn is_server_setup(program: &[u8]) -> bool {
+pub(crate) fn is_server_setup(program: &[u8]) -> bool {
     Bundle::parse(program).is_ok_and(|bundle| bundle.get(SERVER_ENTRY).is_some())
 }
 
@@ -562,9 +562,25 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
 
     install::stop_service(paths::CONTROL_SERVICE)?;
     if !same_file(&source, &program) {
-        install::install_file(&bytes, &program, true)?;
+        install::install_file(&bytes, &program, true).inspect_err(|_| {
+            // Nobody may be at the screen: keep the old one running.
+            if spawn_core::update::updating() {
+                let _ = install::start_service(paths::CONTROL_SERVICE);
+            }
+        })?;
     }
     progress.say(format!("  program        {}", program.display()));
+
+    if spawn_core::update::updating() {
+        // An installed Spawn replaces itself, with nobody at the screen: the
+        // program only. Keys, settings and Claude's files belong to people
+        // whom this process, which runs as the system, knows nothing of.
+        install::start_service(paths::CONTROL_SERVICE)?;
+        #[cfg(windows)]
+        register(&program, progress);
+        progress.say("\nSpawn Control is up to date and running.");
+        return Ok(());
+    }
 
     install::protect_dir(&data_dir)?;
     let conf_path = data_dir.join(CONTROL_CONF);
@@ -663,17 +679,7 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
         ));
     }
     #[cfg(windows)]
-    if let Err(err) = install::register_uninstall(&install::UninstallEntry {
-        key: UNINSTALL_KEY.to_owned(),
-        display_name: "Spawn Control".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        exe: program.clone(),
-        uninstall_args: "uninstall --pause".to_owned(),
-    }) {
-        progress.say(format!(
-            "  warning        not added to Apps & Features ({err}); remove with `spawn uninstall`"
-        ));
-    }
+    register(&program, progress);
     if cfg!(windows)
         && let Err(err) = install::add_start_menu_shortcut(
             dashboard::SHORTCUT,
@@ -748,6 +754,22 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
     }
     progress.say("\nSpawn Control is installed and running.");
     Ok(())
+}
+
+/// Lists this version under Apps & Features.
+#[cfg(windows)]
+fn register(program: &Path, progress: &mut Progress) {
+    if let Err(err) = install::register_uninstall(&install::UninstallEntry {
+        key: UNINSTALL_KEY.to_owned(),
+        display_name: "Spawn Control".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        exe: program.to_path_buf(),
+        uninstall_args: "uninstall --pause".to_owned(),
+    }) {
+        progress.say(format!(
+            "  warning        not added to Apps & Features ({err}); remove with `spawn uninstall`"
+        ));
+    }
 }
 
 /// Removes Spawn Control. Keeps the data (key, database) unless `purge`.

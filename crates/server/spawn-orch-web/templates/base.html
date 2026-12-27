@@ -21,6 +21,7 @@
     {% if frame.controllers %}<a href="/controllers"{% if frame.section == "controllers" %} aria-current="page"{% endif %}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 3.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM2 16.5c0-3 2.3-4.5 5.5-4.5s5.5 1.5 5.5 4.5M13 4a3 3 0 0 1 0 5.5M15 12.3c2 .6 3 2 3 4.2"/></svg>Controllers</a>{% endif %}
     {% if frame.can_join %}<a href="/server"{% if frame.section == "join" %} aria-current="page"{% endif %}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3.5h14v5.5H3zM3 11h14v5.5H3zM6 6.2h.01M6 13.7h.01"/></svg>Server</a>{% endif %}
   </nav>
+  {% if let Some(version) = frame.update %}<a class="new-version" href="/update"{% if frame.section == "update" %} aria-current="page"{% endif %}>Update to {{ version }}</a>{% endif %}
   <form class="who" method="post" action="/logout">
     <input type="hidden" name="csrf" value="{{ frame.csrf }}">
     <span>{{ frame.user }}</span>

@@ -10,6 +10,7 @@ pub mod https;
 pub mod server;
 pub mod setup;
 pub mod tunnel;
+pub mod updates;
 
 use std::{
     sync::{Arc, OnceLock},

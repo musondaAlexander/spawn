@@ -33,7 +33,10 @@ use tower_http::{
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
 };
 
-pub use dashboard::{Dashboard, SetupFile, SetupFiles, SetupPlatform, dashboard_router};
+pub use dashboard::{
+    Dashboard, SetupFile, SetupFiles, SetupPlatform, UpdateStage, UpdateView, Updates,
+    dashboard_router,
+};
 pub use error::WebError;
 pub use probes::ReadinessCheck;
 

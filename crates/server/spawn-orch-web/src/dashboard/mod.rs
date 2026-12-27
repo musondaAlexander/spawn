@@ -20,6 +20,7 @@ mod pages;
 mod server;
 mod sessions;
 mod tickets;
+mod updates;
 mod view;
 
 use std::{
@@ -52,6 +53,7 @@ use tower_http::{
 use crate::{WebError, WebState, calls::Calls, telemetry};
 use pages::Problem;
 use sessions::Store;
+pub use updates::{UpdateStage, UpdateView, Updates};
 
 const COOKIE: &str = "spawn_session";
 /// Sent by a page that refreshes itself: such requests do not count as use.
@@ -123,6 +125,7 @@ struct Inner {
     /// This machine's own connect code, for a server to compare.
     own_code: String,
     tickets: Option<Tickets>,
+    updates: Option<Arc<dyn Updates>>,
     /// A controller's link to a server, and where that server's dashboard
     /// opens on this computer.
     uplink: Option<(Uplink, Option<SocketAddr>)>,
@@ -171,6 +174,7 @@ impl Dashboard {
             store: Mutex::new(Store::default()),
             own_code,
             tickets: None,
+            updates: None,
             uplink: None,
             server: None,
             tunnelled: false,
@@ -190,6 +194,12 @@ impl Dashboard {
     #[must_use]
     pub fn with_tickets(self, tickets: Tickets) -> Self {
         self.set(|inner| inner.tickets = Some(tickets))
+    }
+
+    /// Lets an administrator update this control machine.
+    #[must_use]
+    pub fn with_updates(self, updates: Arc<dyn Updates>) -> Self {
+        self.set(|inner| inner.updates = Some(updates))
     }
 
     /// Lets this controller join a server. `address` is where that server's
@@ -268,6 +278,8 @@ struct Signed {
     can_join: bool,
     /// Tickets that are not closed, for those who may read them.
     tickets: Option<i64>,
+    /// A new version of Spawn that can be installed here.
+    update: Option<String>,
 }
 
 fn cookie(headers: &HeaderMap) -> Option<&str> {
@@ -376,6 +388,11 @@ async fn signed_in(
                 place: dashboard.0.server.as_ref().map(|(_, name)| name.clone()),
                 can_join: dashboard.0.uplink.is_some(),
                 tickets,
+                update: dashboard
+                    .0
+                    .updates
+                    .as_ref()
+                    .and_then(|updates| updates.view().version),
             });
             next.run(request).await
         }
@@ -558,6 +575,8 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
         .route("/controllers", get(server::controllers))
         .route("/controllers/{id}/approve", post(server::approve))
         .route("/controllers/{id}/remove", post(server::remove))
+        .route("/update", get(updates::update).post(updates::install))
+        .route("/update/look", post(updates::look))
         .route("/logout", post(logout))
         .fallback(pages::missing)
         .layer(middleware::from_fn_with_state(dashboard.clone(), signed_in));

@@ -17,6 +17,19 @@
 {% if let Some((ticket, about)) = asks %}
 <p class="notice asks">Asks for help: <a href="/tickets/{{ ticket }}">{{ about }}</a></p>
 {% endif %}
+{% if let Some(command) = old_spawn %}
+{% if let Some(command) = command %}
+<form class="ask" method="post" action="/computers/{{ id }}/run">
+  <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+  <input type="hidden" name="command" value="{{ command }}">
+  <input type="hidden" name="limit" value="300">
+  <button class="plain">Update its Spawn</button>
+  <p>It has version {{ agent_ver }}. It installs the newest one and is back in about a minute. Nobody has to be there.</p>
+</form>
+{% else %}
+<p class="help">Its Spawn is version {{ agent_ver }}, which cannot update itself yet. Run the newest client setup there once. After that, you update it from here.</p>
+{% endif %}
+{% endif %}
 {% if can_rename %}
 <details class="inline rename"{% if unnamed %} open{% endif %}>
   <summary>Give it a name you know</summary>
