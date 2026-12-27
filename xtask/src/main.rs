@@ -1,7 +1,8 @@
 //! Spawn developer tasks: `cargo xtask <task>`.
 //!
 //! - `size-check`: GUARD G2, the agent footprint (SPAWN.md §1, §12).
-//! - `dist`: builds and assembles the control setup file (see `dist.rs`).
+//! - `dist`: builds and assembles the client, controller and server setup
+//!   files (see `dist.rs`).
 //! - `site`: puts the website together (see `site.rs`).
 //!
 //! G2 is RELEASE-BLOCKING and OWNED BY THE USER (AGENT.md §3.1). Do not change

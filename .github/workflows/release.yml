@@ -56,17 +56,16 @@ jobs:
             target/release/spawn-agent.exe
             target/release/spawn-tray.exe
 
-  # The setup files; each carries the agents for both systems.
+  # The setup files for clients, controllers and servers. The last two carry
+  # the agents for both systems.
   setup:
-    name: setup file (${{ matrix.os }})
+    name: setup files (${{ matrix.os }})
     needs: agents
     strategy:
       matrix:
         include:
           - os: ubuntu-22.04
-            file: spawn-control-setup-linux-x86_64
           - os: windows-latest
-            file: Spawn-Control-Setup-windows-x86_64.exe
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -85,12 +84,14 @@ jobs:
       - if: runner.os == 'Windows'
         run: |
           cargo xtask dist --with agent-linux-x86_64=target/carried/agent-Linux/spawn-agent
-          mv "dist/Spawn Control Setup.exe" "dist/${{ matrix.file }}"
+          for edition in Client Control Server; do
+            mv "dist/Spawn $edition Setup.exe" "dist/Spawn-$edition-Setup-windows-x86_64.exe"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: setup-${{ runner.os }}
           if-no-files-found: error
-          path: dist/${{ matrix.file }}
+          path: dist/*
 
   publish:
     name: publish
@@ -108,6 +109,16 @@ jobs:
           pattern: setup-*
           path: files
           merge-multiple: true
+      - name: Every edition is there
+        run: |
+          for edition in client control server; do
+            for system in windows-x86_64.exe linux-x86_64; do
+              find files -iname "spawn-$edition-setup-$system" | grep -q . || {
+                echo "::error::no $edition setup for $system"
+                exit 1
+              }
+            done
+          done
       - name: Checksums and release notes
         run: |
           (cd files && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
@@ -115,7 +126,11 @@ jobs:
           {
             echo "## Install"
             echo
-            echo "Download the file for your own computer. [The guide](https://musondaalexander.github.io/spawn/guide/install.html) has the steps and explains the Windows warning."
+            echo "- **Client:** for a computer that needs help. It shows a code."
+            echo "- **Control:** the controller, for the computer you help from."
+            echo "- **Server:** for a team that shares computers."
+            echo
+            echo "[The guide](https://musondaalexander.github.io/spawn/guide/install.html) has the steps and explains the Windows warning."
           } >> notes.md
       - uses: actions/attest-build-provenance@v3
         with:

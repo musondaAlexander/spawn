@@ -1,11 +1,14 @@
-//! `cargo xtask dist`: builds the release programs and assembles the one
-//! file to distribute, the control setup, which carries the agent programs
-//! for node setup files.
+//! `cargo xtask dist`: builds the release programs and assembles the three
+//! files to distribute, one per edition:
 //!
-//! - Windows host: `dist/Spawn Control Setup.exe`, carrying the Windows agent,
-//!   the Spawn window and (through Docker) the Linux agent.
-//! - Linux host: `dist/spawn-control-setup-linux-x86_64`, carrying the Linux
-//!   agent.
+//! - the **client** setup, for a computer that needs help: the agent, on
+//!   Windows inside the Spawn window's program;
+//! - the **controller** setup (`Spawn Control Setup.exe`), which carries the
+//!   agent programs for node setup files;
+//! - the **server** setup, the same with a mark that turns server mode on.
+//!
+//! A Windows host makes them for Windows and carries the Linux agent, built
+//! through Docker. A Linux host makes them for Linux and carries that agent.
 //!
 //! `--no-linux` skips the Docker build of the Linux agent on Windows.
 //! `--with ENTRY=FILE` carries a program built elsewhere, such as
@@ -26,6 +29,12 @@ const RUST_IMAGE: &str = "rust:1.97.1";
 /// `spawn_orchestrator::setup::BUILD_ENTRY`, so a double-clicked setup can
 /// tell whether it is newer than the installed program.
 const BUILD_ENTRY: &str = "build";
+/// Marks the server setup; `spawn_orchestrator::setup::SERVER_ENTRY`.
+const SERVER_ENTRY: &str = "server-edition";
+/// The agent in the client setup, and the client's mark;
+/// `spawn_core::join::{AGENT_ENTRY, CLIENT_ENTRY}`.
+const AGENT_ENTRY: &str = "agent";
+const CLIENT_ENTRY: &str = "client";
 /// The Spawn window's entry; `spawn_orchestrator::setup::WINDOW_ENTRY`.
 const WINDOW_ENTRY: &str = "window-windows-x86_64";
 
@@ -190,8 +199,11 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
 pub fn run(args: &[String]) -> ExitCode {
     let built = parse(args).and_then(|(skip_linux, with)| build(skip_linux, &with));
     match built {
-        Ok(file) => {
-            println!("\ndist: ready: {}", file.display());
+        Ok(files) => {
+            println!("\ndist: ready:");
+            for file in files {
+                println!("  {}", file.display());
+            }
             ExitCode::SUCCESS
         }
         Err(err) => {
@@ -231,7 +243,30 @@ fn parse(args: &[String]) -> Result<Options, String> {
     Ok((skip_linux, with))
 }
 
-fn build(skip_linux: bool, with: &[(&'static str, PathBuf)]) -> Result<PathBuf, String> {
+/// The client setup: the program the person opens, with the rest appended.
+fn client(agent: &[u8], window: Option<&[u8]>, build: &[u8]) -> Vec<u8> {
+    match window {
+        Some(window) => assemble(window, &[(AGENT_ENTRY, agent), (CLIENT_ENTRY, build)]),
+        None => assemble(agent, &[(CLIENT_ENTRY, build)]),
+    }
+}
+
+/// The file names of the client, controller and server setups.
+const FILES: [&str; 3] = if cfg!(windows) {
+    [
+        "Spawn Client Setup.exe",
+        "Spawn Control Setup.exe",
+        "Spawn Server Setup.exe",
+    ]
+} else {
+    [
+        "spawn-client-setup-linux-x86_64",
+        "spawn-control-setup-linux-x86_64",
+        "spawn-server-setup-linux-x86_64",
+    ]
+};
+
+fn build(skip_linux: bool, with: &[(&'static str, PathBuf)]) -> Result<Vec<PathBuf>, String> {
     let root = workspace_root();
     // Read first: a wrong path should not cost a release build.
     let with: Vec<(&str, Vec<u8>)> = with
@@ -266,25 +301,24 @@ fn build(skip_linux: bool, with: &[(&'static str, PathBuf)]) -> Result<PathBuf, 
             .join(format!("spawn{exe}")),
     )?;
     let mut entries: Vec<(&str, Vec<u8>)> = Vec::new();
-    let file_name = if cfg!(windows) {
+    let own_agent = host_agent.clone();
+    let mut own_window = None;
+    if cfg!(windows) {
         entries.push(("agent-windows-x86_64", host_agent));
-        entries.push((
-            WINDOW_ENTRY,
-            read(
-                &root
-                    .join("target")
-                    .join("release")
-                    .join(format!("spawn-tray{exe}")),
-            )?,
-        ));
+        let window = read(
+            &root
+                .join("target")
+                .join("release")
+                .join(format!("spawn-tray{exe}")),
+        )?;
+        entries.push((WINDOW_ENTRY, window.clone()));
+        own_window = Some(window);
         if !skip_linux && !with.iter().any(|(name, _)| *name == "agent-linux-x86_64") {
             entries.push(("agent-linux-x86_64", linux_agent(&root)?));
         }
-        "Spawn Control Setup.exe"
     } else {
         entries.push(("agent-linux-x86_64", host_agent));
-        "spawn-control-setup-linux-x86_64"
-    };
+    }
     for (name, data) in with {
         if entries.iter().any(|(own, _)| *own == name) {
             return Err(format!("--with {name}: this build makes its own"));
@@ -297,17 +331,13 @@ fn build(skip_linux: bool, with: &[(&'static str, PathBuf)]) -> Result<PathBuf, 
     let build = stamp(&root, unix);
     entries.push((BUILD_ENTRY, build.clone().into_bytes()));
 
-    let borrowed: Vec<(&str, &[u8])> = entries.iter().map(|(n, d)| (*n, d.as_slice())).collect();
-    let setup = assemble(&control, &borrowed);
-    let dist = root.join("dist");
-    fs::create_dir_all(&dist).map_err(|err| format!("cannot create {}: {err}", dist.display()))?;
-    let path = dist.join(file_name);
-    replace(&path, &setup)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
-    }
+    let mut borrowed: Vec<(&str, &[u8])> =
+        entries.iter().map(|(n, d)| (*n, d.as_slice())).collect();
+    let controller = assemble(&control, &borrowed);
+    borrowed.push((SERVER_ENTRY, b"on"));
+    let server = assemble(&control, &borrowed);
+    let client = client(&own_agent, own_window.as_deref(), build.as_bytes());
+
     println!("dist: control program {}", size(control.len()));
     for (name, data) in &entries {
         if *name == BUILD_ENTRY {
@@ -316,8 +346,21 @@ fn build(skip_linux: bool, with: &[(&'static str, PathBuf)]) -> Result<PathBuf, 
             println!("dist:   + {name} {}", size(data.len()));
         }
     }
-    println!("dist: {file_name} {}", size(setup.len()));
-    Ok(path)
+    let dist = root.join("dist");
+    fs::create_dir_all(&dist).map_err(|err| format!("cannot create {}: {err}", dist.display()))?;
+    let mut written = Vec::new();
+    for (name, setup) in FILES.into_iter().zip([client, controller, server]) {
+        let path = dist.join(name);
+        replace(&path, &setup)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
+        }
+        println!("dist: {name} {}", size(setup.len()));
+        written.push(path);
+    }
+    Ok(written)
 }
 
 #[cfg(test)]
@@ -334,6 +377,21 @@ mod tests {
         assert_eq!(bundle.exe, b"program");
         assert_eq!(bundle.get("agent-windows-x86_64"), Some(&b"agent"[..]));
         assert_eq!(bundle.get("x"), Some(&b""[..]));
+    }
+
+    /// The programs find their own parts in what is assembled here.
+    #[test]
+    fn a_client_setup_has_what_the_agent_looks_for() {
+        use spawn_core::{bundle::Bundle, join};
+        for window in [None, Some(&b"window"[..])] {
+            let setup = client(b"agent", window, b"unix = 1\n");
+            let bundle = Bundle::parse(&setup).unwrap();
+            assert!(bundle.get(join::CLIENT_ENTRY).is_some());
+            assert_eq!(bundle.get(join::BUNDLE_ENTRY), None, "it joins nobody");
+            let inside = bundle.get(join::AGENT_ENTRY);
+            assert_eq!(bundle.exe, window.unwrap_or(b"agent"));
+            assert_eq!(inside, window.map(|_| &b"agent"[..]));
+        }
     }
 
     #[test]
