@@ -18,6 +18,8 @@ A computer is called by words of its name, its alias or its id. Commands run wit
 | `spawn exec <node> <command…>` | run a command on a machine, with live output; Ctrl-C stops it there, while closing the window leaves it running (`--shell`, `--timeout`, `--cwd`, `--env K=V`, `--detach` to return at once) |
 | `spawn job ls` / `show <job>` / `output <job>` | past and running jobs, and everything they printed (`--tail`, `--grep`, `--follow`) |
 | `spawn job wait <job>` / `cancel <job>` | wait for a job's result (`--timeout`, 540 s by default; the job carries on after), or stop it |
+| `spawn ticket ls` / `show <number>` | people asking for help, and one conversation (`--all` for closed ones too) |
+| `spawn ticket reply <number> "…"` / `close <number>` | answer in their Spawn window, or close it |
 | `spawn whoami` | your user, role and permissions |
 | `spawn node pending` | machines waiting for approval |
 | `spawn node approve <id> …` / `deny <id> …` | approve or turn away a machine (admins) |

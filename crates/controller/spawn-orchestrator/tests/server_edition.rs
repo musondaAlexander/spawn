@@ -138,6 +138,22 @@ impl Machine {
         }
     }
 
+    /// `spawn --json …` with this machine's administrator token.
+    fn cli(&self, args: &[&str]) -> (bool, serde_json::Value) {
+        let fingerprint =
+            std::fs::read_to_string(self.data.path().join("orchestrator.fingerprint"));
+        let output = Command::new(env!("CARGO_BIN_EXE_spawn"))
+            .arg("--json")
+            .args(args)
+            .env("SPAWN_URL", format!("https://127.0.0.1:{}", self.api))
+            .env("SPAWN_FINGERPRINT", fingerprint.unwrap().trim())
+            .env("SPAWN_TOKEN", &self.token)
+            .output()
+            .unwrap();
+        let document = serde_json::from_slice(&output.stdout).unwrap_or_default();
+        (output.status.success(), document)
+    }
+
     fn admin(&self, args: &[&str]) -> (bool, serde_json::Value) {
         admin(self.data.path(), args)
     }
@@ -465,6 +481,14 @@ async fn a_controller_and_a_computer_work_through_a_server_until_removed() {
         let answer = format!("{ticket}/reply");
         let sent = through.submit(&ticket, &answer, "text=Is+the+printer+on%3F");
         assert_eq!(sent.status, 303, "{}", sent.body);
+        // The same from a terminal on the server.
+        let (_, tickets) = server.cli(&["ticket", "ls"]);
+        assert_eq!(tickets["tickets"][0]["computer"], "FRONT DESK");
+        assert_eq!(tickets["tickets"][0]["waiting"], false);
+        let (_, shown) = server.cli(&["ticket", "show", "1"]);
+        assert_eq!(shown["messages"][0]["text"], "Nothing <b>prints</b>");
+        assert_eq!(shown["messages"][1]["from"], "alex");
+        assert!(!server.cli(&["ticket", "show", "99"]).0);
         // They read the answer in their window, by a name they know.
         let seen = runtime.block_on(window_state(&window, |state| {
             state
@@ -481,8 +505,15 @@ async fn a_controller_and_a_computer_work_through_a_server_until_removed() {
         let more = runtime.block_on(console::help_me_at(&window, "Now it prints"));
         assert_eq!(more.unwrap(), "Sent. This is ticket 1.", "one conversation");
         through.sees(&ticket, "Now it prints");
-        let close = format!("{ticket}/close");
-        assert_eq!(through.submit(&ticket, &close, "").status, 303);
+        assert!(
+            server
+                .cli(&["ticket", "reply", "1", "Good, I close this"])
+                .0
+        );
+        through.sees(&ticket, "Good, I close this");
+        let (closed, now) = server.cli(&["ticket", "close", "1"]);
+        assert!(closed && now["status"] == "closed", "{now}");
+        assert!(!server.cli(&["ticket", "close", "1"]).0, "only once");
         assert!(boss.sees(&ticket, "This ticket is closed").status == 200);
 
         // Nobody is removed without a reason.

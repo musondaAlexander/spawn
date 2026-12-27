@@ -38,6 +38,7 @@ use spawn_api::{
         ApproveNode, CreateEnrollToken, DenyNode, EnrollTokenCreated, Node, NodeDetails,
         NodeStatusChanged, PendingNodes, WhoAmI,
     },
+    ticket::{Ticket, TicketDetail, TicketList, TicketReply},
 };
 use spawn_core::{conf::Conf, identity::Fingerprint, paths};
 
@@ -132,6 +133,40 @@ pub enum ClientCommand {
     /// Past and running jobs, and their full output.
     #[command(subcommand)]
     Job(JobCommand),
+    /// Tickets: people at their computers asking for help.
+    #[command(subcommand)]
+    Ticket(TicketCommand),
+}
+
+/// Ticket commands. Reading needs the job:read scope, answering and closing
+/// node:exec. A ticket is called by its number.
+#[derive(Debug, Subcommand)]
+pub enum TicketCommand {
+    /// List tickets: those waiting for an answer first, closed ones last.
+    Ls {
+        /// Also the last closed ones.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Show one ticket with everything that was written.
+    Show {
+        /// Its number.
+        ticket: String,
+    },
+    /// Answer: the person reads it in the Spawn window on their computer.
+    Reply {
+        /// Its number.
+        ticket: String,
+        /// What to say (quote it).
+        #[arg(required = true, trailing_var_arg = true)]
+        text: Vec<String>,
+    },
+    /// Close a ticket that is solved. What the person writes next is a new
+    /// ticket.
+    Close {
+        /// Its number.
+        ticket: String,
+    },
 }
 
 /// Job commands (need the job:read scope).
@@ -875,6 +910,31 @@ pub fn run(
             }
             let list: JobList = api.get(&format!("/jobs?{}", query.join("&")))?;
             Ok(output::render(&list, output::job_list(&list)))
+        }
+        ClientCommand::Ticket(TicketCommand::Ls { all }) => {
+            let mut list: TicketList = api.get("/tickets")?;
+            if !all {
+                list.tickets.retain(|ticket| ticket.status != "closed");
+            }
+            let text = output::tickets(&list, all);
+            Ok(output::render(&list, text))
+        }
+        ClientCommand::Ticket(TicketCommand::Show { ticket }) => {
+            let detail: TicketDetail = api.get(&format!("/tickets/{}", encode(&ticket)))?;
+            Ok(output::render(&detail, output::ticket(&detail)))
+        }
+        ClientCommand::Ticket(TicketCommand::Reply { ticket, text }) => {
+            let path = format!("/tickets/{}/reply", encode(&ticket));
+            let text = text.join(" ");
+            let changed: Ticket = api.post(&path, &TicketReply { text })?;
+            let text = format!("answered ticket {}", changed.number);
+            Ok(output::render(&changed, text))
+        }
+        ClientCommand::Ticket(TicketCommand::Close { ticket }) => {
+            let path = format!("/tickets/{}/close", encode(&ticket));
+            let changed: Ticket = api.post(&path, &serde_json::json!({}))?;
+            let text = format!("closed ticket {}", changed.number);
+            Ok(output::render(&changed, text))
         }
         ClientCommand::Job(JobCommand::Show { job }) => {
             let detail: JobDetail = api.get(&format!("/jobs/{}", job_segment(&job)?))?;

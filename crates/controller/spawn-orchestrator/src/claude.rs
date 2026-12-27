@@ -45,6 +45,7 @@ pub const ALLOWED: &[&str] = &[
     "info",
     "exec",
     "job",
+    "ticket",
     "node pending",
     "status",
     "help",

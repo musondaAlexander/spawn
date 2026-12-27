@@ -30,6 +30,8 @@ When you answer, the button in their window turns into *Read the answer*. They w
 - *Close ticket* ends it. If the person writes again, that is a new ticket.
 - On a server, everybody whose controller is approved sees every ticket.
 
+In a terminal: `spawn ticket ls`, `show`, `reply` and `close`. You can also ask Claude Code "are there any tickets?". It reads them, looks into the problem, and shows you its answer before it sends it.
+
 Administrators and technicians can work with tickets. Viewers cannot see them, because people write about private things. Who opened, took, answered and closed a ticket is recorded, without what was written.
 
 ## Before you use it

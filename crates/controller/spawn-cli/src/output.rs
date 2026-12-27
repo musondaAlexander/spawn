@@ -4,6 +4,7 @@ use serde::Serialize;
 use spawn_api::{
     job::{JobDetail, JobList, JobNodeStatus, JobOutput, NodeInfo, NodeList, NodeResult},
     node::{EnrollTokenCreated, Node, PendingNodes, WhoAmI},
+    ticket::{Ticket, TicketDetail, TicketList},
 };
 use spawn_core::time::format_utc;
 
@@ -55,6 +56,59 @@ pub(crate) fn enroll_token(created: &EnrollTokenCreated) -> String {
         created.token,
         format_utc(created.expires_at),
     )
+}
+
+fn ticket_state(ticket: &Ticket) -> String {
+    match (ticket.status.as_str(), &ticket.taken_by) {
+        ("open", _) => "new".to_owned(),
+        ("closed", _) => "closed".to_owned(),
+        (_, Some(who)) if ticket.waiting => format!("{who}, waits for an answer"),
+        (_, Some(who)) => format!("{who} answered"),
+        (status, None) => status.to_owned(),
+    }
+}
+
+pub(crate) fn tickets(list: &TicketList, all: bool) -> String {
+    if list.tickets.is_empty() {
+        return if all {
+            "no tickets".to_owned()
+        } else {
+            "no open tickets".to_owned()
+        };
+    }
+    let lines: Vec<String> = list
+        .tickets
+        .iter()
+        .map(|ticket| {
+            format!(
+                "{:>4}  {}  {}\n      {} (since {})",
+                ticket.number,
+                ticket.computer.as_deref().unwrap_or("a removed computer"),
+                ticket_state(ticket),
+                one_line(&ticket.about, 100),
+                format_utc(ticket.opened_at),
+            )
+        })
+        .collect();
+    lines.join("\n")
+}
+
+pub(crate) fn ticket(detail: &TicketDetail) -> String {
+    let ticket = &detail.ticket;
+    let computer = ticket.computer.as_deref().unwrap_or("a removed computer");
+    let mut out = format!(
+        "ticket {}, {computer}: {}\n",
+        ticket.number,
+        ticket_state(ticket)
+    );
+    for message in &detail.messages {
+        let who = message.from.as_deref().unwrap_or(computer);
+        out.push_str(&format!("\n{who}, {}\n", format_utc(message.at)));
+        for line in message.text.lines() {
+            out.push_str(&format!("  {}\n", one_line(line, usize::MAX)));
+        }
+    }
+    out.trim_end().to_owned()
 }
 
 pub(crate) fn pending(pending: &PendingNodes) -> String {
