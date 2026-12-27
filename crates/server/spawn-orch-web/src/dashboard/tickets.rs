@@ -2,7 +2,7 @@
 //! them. The rules are the tickets module's; what people wrote is untrusted
 //! and only ever shown as text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use askama::Template;
 use axum::{
@@ -255,6 +255,23 @@ pub(super) async fn close(
 ) -> Result<Response, Problem> {
     service(&dashboard)?.close(&signed.principal, &id).await?;
     Ok(see_other("/tickets"))
+}
+
+/// The computers whose person has an open ticket, as far as `by` may know.
+pub(super) async fn asking(
+    dashboard: &Dashboard,
+    by: &Principal,
+) -> Result<BTreeSet<String>, Problem> {
+    match &dashboard.0.tickets {
+        Some(tickets) if by.has(Scope::JobRead) => Ok(tickets
+            .list(by)
+            .await?
+            .into_iter()
+            .filter(|ticket| ticket.status != Status::Closed)
+            .map(|ticket| ticket.node_id)
+            .collect()),
+        _ => Ok(BTreeSet::new()),
+    }
 }
 
 /// The open ticket of a computer, for its page: its id and what it is about.

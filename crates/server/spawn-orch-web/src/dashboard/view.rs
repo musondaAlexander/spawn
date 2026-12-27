@@ -131,6 +131,8 @@ pub(super) struct Computer {
     pub state: State,
     pub code: String,
     pub since: String,
+    /// The person there has an open ticket.
+    pub asks: bool,
 }
 
 impl Computer {
@@ -146,6 +148,7 @@ impl Computer {
             state: connection(view, now),
             code: node.connect_code.clone(),
             since: ago(node.created_at.0, now),
+            asks: false,
         }
     }
 }

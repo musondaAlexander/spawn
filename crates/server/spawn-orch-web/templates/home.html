@@ -22,6 +22,17 @@
 <h1>Computers</h1>
 {% endif %}
 
+{% if computers.len() > 1 %}
+<form class="find" role="search" hidden data-find>
+  <input type="search" name="find" aria-label="Find a computer" placeholder="Find by name, person or code" autocomplete="off" spellcheck="false">
+  <fieldset>
+    <legend>Show</legend>
+    <label><input type="radio" name="show" value="" checked> All</label>
+    <label><input type="radio" name="show" value="live"> Online</label>
+    <label><input type="radio" name="show" value="off"> Offline</label>
+  </fieldset>
+</form>
+{% endif %}
 <div data-live id="live-computers">
 {% if !waiting.is_empty() %}
 <section aria-labelledby="waiting-title">
@@ -39,20 +50,26 @@
 {% endif %}
 
 <section aria-labelledby="computers-title">
-  <h2 id="computers-title">Your computers</h2>
   {% if computers.is_empty() %}
-  <p class="empty">None yet. <a href="/add">Get a setup file</a>, send it to the person you are helping, and type in the code they read out.</p>
+  <h2 id="computers-title">Your computers</h2>
+  <p class="empty">None yet. The person you are helping can <a href="https://musondaalexander.github.io/spawn/#client" target="_blank" rel="noopener">download the Spawn client</a> and read you its code. Or <a href="/add">get a setup file</a> to send them.</p>
   {% else %}
-  <ul class="rows">
+  <div class="bar">
+    <h2 id="computers-title">Your computers <span class="tally">{{ online }} of {{ computers.len() }} online</span></h2>
+  </div>
+  <ul class="tiles" data-tiles>
     {% for computer in computers %}
     <li>
-      <a class="row" href="/computers/{{ computer.id }}">
-        <span class="what"><strong>{{ computer.name }}</strong> <span>{{ computer.detail }}</span></span>
+      <a class="tile {{ computer.state.class }}" href="/computers/{{ computer.id }}" data-words="{{ computer.name }} {{ computer.detail }} {{ computer.code }}">
+        <span class="screen"><span class="glass">{{ computer.code }}</span>{% if computer.asks %}<b class="flag">Asks for help</b>{% endif %}</span>
+        <strong>{{ computer.name }}</strong>
+        <span class="who-uses">{{ computer.detail }}</span>
         <span class="state {{ computer.state.class }}">{{ computer.state.words }}</span>
       </a>
     </li>
     {% endfor %}
   </ul>
+  <p class="empty" data-none hidden>No computer matches that.</p>
   {% endif %}
 </section>
 </div>

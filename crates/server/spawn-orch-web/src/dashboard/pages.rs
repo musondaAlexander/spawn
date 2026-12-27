@@ -331,6 +331,7 @@ struct Home {
     can_connect: bool,
     waiting: Vec<Computer>,
     computers: Vec<Computer>,
+    online: usize,
 }
 
 async fn home_page(
@@ -349,9 +350,10 @@ async fn home_page(
     let (waiting, mut computers): (Vec<&NodeView>, Vec<&NodeView>) = views
         .iter()
         .partition(|view| view.node.status == NodeStatus::Pending);
+    let asking = super::tickets::asking(dashboard, &signed.principal).await?;
     // Connected ones first; each group stays in name order.
     computers.sort_by_key(|view| !view.online);
-    let list = |views: Vec<&NodeView>| {
+    let list = |views: Vec<&NodeView>| -> Vec<Computer> {
         views
             .into_iter()
             .map(|view| Computer::new(view, now))
@@ -365,7 +367,14 @@ async fn home_page(
             error,
             can_connect: signed.principal.has(Scope::NodeApprove),
             waiting: list(waiting),
-            computers: list(computers),
+            online: computers.iter().filter(|view| view.online).count(),
+            computers: list(computers)
+                .into_iter()
+                .map(|computer: Computer| Computer {
+                    asks: asking.contains(&computer.id),
+                    ..computer
+                })
+                .collect(),
         },
     )
 }

@@ -48,6 +48,32 @@ function localTimes(root) {
 }
 localTimes(document);
 
+// Finding a computer among the tiles.
+const find = document.querySelector("[data-find]");
+function sift() {
+  const tiles = document.querySelectorAll("[data-tiles] .tile");
+  if (!find || tiles.length === 0) return;
+  const words = find.elements.find.value.toLowerCase().split(/\s+/).filter(Boolean);
+  const show = find.elements.show.value;
+  let shown = 0;
+  for (const tile of tiles) {
+    const text = tile.dataset.words.toLowerCase();
+    // The code also without its spaces, as people type it.
+    const hit = words.every((word) => text.includes(word) || text.replace(/\s/g, "").includes(word));
+    const online = tile.classList.contains("live");
+    const fits = hit && (show === "" || online === (show === "live"));
+    tile.parentElement.hidden = !fits;
+    if (fits) shown += 1;
+  }
+  document.querySelector("[data-none]").hidden = shown > 0;
+}
+if (find) {
+  find.hidden = false;
+  find.addEventListener("input", sift);
+  find.addEventListener("submit", (event) => event.preventDefault());
+  sift(); // a browser going back keeps what was typed
+}
+
 // Live regions: fetch this page again and replace the parts that changed.
 const notice = document.getElementById("link-lost");
 function say(text) {
@@ -92,6 +118,7 @@ async function refresh() {
     region.replaceChildren(...fresh.cloneNode(true).childNodes);
     seen.set(id, fresh.innerHTML);
   }
+  sift();
   return true;
 }
 
