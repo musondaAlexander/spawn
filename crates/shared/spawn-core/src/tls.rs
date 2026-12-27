@@ -56,7 +56,7 @@ fn config_err(err: impl std::fmt::Display) -> TlsError {
     deprecated,
     reason = "ring chosen deliberately; PQ migration in BACKLOG"
 )]
-fn provider() -> Arc<CryptoProvider> {
+pub(crate) fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 

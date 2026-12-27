@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 iroh = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
 rcgen = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 rustls-webpki = { workspace = true, optional = true }
@@ -27,7 +29,7 @@ tracing-subscriber.workspace = true
 windows-service = { workspace = true, optional = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
 
 [features]
 # Self-install support: services, elevation, permissions, firewall, PATH.
@@ -37,6 +39,8 @@ tls = ["dep:rcgen", "dep:rustls", "dep:rustls-webpki"]
 # Node transport shared by the agent and the relay: iroh (QUIC dialled by
 # public key, NAT traversal, relay fallback).
 transport = ["tls", "dep:iroh", "dep:tokio", "tokio/rt", "tokio/time"]
+# New versions: finding, checking and fetching them.
+update = ["tls", "dep:reqwest", "dep:webpki-roots"]
 # The agent's local channel to its window: a named pipe or a Unix socket.
 ipc = ["dep:tokio", "tokio/net", "tokio/rt", "tokio/time"]
 

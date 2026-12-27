@@ -11,6 +11,7 @@
 //! - `net` (feature `transport`): the node transport, iroh endpoints
 //!   addressed by public key.
 //! - `codes` (feature `transport`): finding a computer by its connect code.
+//! - `update` (feature `update`): new versions of Spawn.
 //! - `ipc` (feature `ipc`): the agent's local channel to its window.
 
 pub mod bundle;
@@ -30,3 +31,5 @@ pub mod telemetry;
 pub mod time;
 #[cfg(feature = "tls")]
 pub mod tls;
+#[cfg(feature = "update")]
+pub mod update;

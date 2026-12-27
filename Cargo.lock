@@ -5336,6 +5336,7 @@ dependencies = [
  "getrandom 0.4.4",
  "iroh",
  "rcgen",
+ "reqwest",
  "rustls",
  "rustls-webpki",
  "sha2",
@@ -5344,6 +5345,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "webpki-roots",
  "windows-service",
  "zeroize",
 ]
@@ -5488,6 +5490,7 @@ dependencies = [
  "metrics-exporter-prometheus",
  "serde",
  "serde_json",
+ "sha2",
  "spawn-agent",
  "spawn-api",
  "spawn-cli",
@@ -7506,7 +7509,10 @@ dependencies = [
 name = "xtask"
 version = "0.3.0"
 dependencies = [
+ "ed25519-dalek",
+ "getrandom 0.4.4",
  "pulldown-cmark",
+ "sha2",
  "spawn-core",
 ]
 
