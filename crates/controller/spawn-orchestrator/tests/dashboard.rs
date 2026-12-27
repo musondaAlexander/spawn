@@ -44,7 +44,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-#[path = "../../../spawn-agent/tests/common/codes.rs"]
+#[path = "../../../client/spawn-agent/tests/common/codes.rs"]
 mod codes;
 
 const DEADLINE: Duration = Duration::from_secs(30);

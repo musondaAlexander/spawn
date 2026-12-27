@@ -20,7 +20,7 @@ fn workspace() -> PathBuf {
 /// Values seeded into `device_types` and `purposes`: the first quoted value
 /// of each tuple in the migration's `INSERT INTO <table>` statements.
 fn seeded_vocabulary() -> Vec<String> {
-    let migrations = workspace().join("crates/orchestrator/spawn-orch-registry/migrations");
+    let migrations = workspace().join("crates/server/spawn-orch-registry/migrations");
     let mut words = Vec::new();
     for entry in std::fs::read_dir(migrations).unwrap() {
         let sql = std::fs::read_to_string(entry.unwrap().path()).unwrap();

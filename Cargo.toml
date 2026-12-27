@@ -2,24 +2,24 @@
 resolver = "3"
 members = [
   # Shared
-  "crates/spawn-proto",
-  "crates/spawn-core",
-  "crates/spawn-api",
+  "crates/shared/spawn-proto",
+  "crates/shared/spawn-core",
+  "crates/shared/spawn-api",
   # Binaries
-  "crates/spawn-agent",
-  "crates/spawn-tray",
-  "crates/spawn-cli",
+  "crates/client/spawn-agent",
+  "crates/client/spawn-tray",
+  "crates/controller/spawn-cli",
   # Orchestrator modules (one crate per module, see PLAN.md §4)
-  "crates/orchestrator/spawn-orch-kernel",
-  "crates/orchestrator/spawn-orch-audit",
-  "crates/orchestrator/spawn-orch-registry",
-  "crates/orchestrator/spawn-orch-policy",
-  "crates/orchestrator/spawn-orch-relay",
-  "crates/orchestrator/spawn-orch-scheduler",
-  "crates/orchestrator/spawn-orch-artifacts",
-  "crates/orchestrator/spawn-orch-tickets",
-  "crates/orchestrator/spawn-orch-web",
-  "crates/orchestrator/spawn-orchestrator",
+  "crates/server/spawn-orch-kernel",
+  "crates/server/spawn-orch-audit",
+  "crates/server/spawn-orch-registry",
+  "crates/server/spawn-orch-policy",
+  "crates/server/spawn-orch-relay",
+  "crates/server/spawn-orch-scheduler",
+  "crates/server/spawn-orch-artifacts",
+  "crates/server/spawn-orch-tickets",
+  "crates/server/spawn-orch-web",
+  "crates/controller/spawn-orchestrator",
   # Tooling and release-blocking guards (G1: tests/architecture, G2: xtask size-check)
   "xtask",
   "tests/architecture",
@@ -35,23 +35,23 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates
-spawn-proto          = { path = "crates/spawn-proto" }
-spawn-core           = { path = "crates/spawn-core" }
-spawn-api            = { path = "crates/spawn-api" }
-spawn-cli            = { path = "crates/spawn-cli" }
-spawn-orch-kernel    = { path = "crates/orchestrator/spawn-orch-kernel" }
-spawn-orch-audit     = { path = "crates/orchestrator/spawn-orch-audit" }
-spawn-orch-registry  = { path = "crates/orchestrator/spawn-orch-registry" }
-spawn-orch-policy    = { path = "crates/orchestrator/spawn-orch-policy" }
-spawn-orch-relay     = { path = "crates/orchestrator/spawn-orch-relay" }
-spawn-orch-scheduler = { path = "crates/orchestrator/spawn-orch-scheduler" }
-spawn-orch-artifacts = { path = "crates/orchestrator/spawn-orch-artifacts" }
-spawn-orch-tickets   = { path = "crates/orchestrator/spawn-orch-tickets" }
-spawn-orch-web       = { path = "crates/orchestrator/spawn-orch-web" }
+spawn-proto          = { path = "crates/shared/spawn-proto" }
+spawn-core           = { path = "crates/shared/spawn-core" }
+spawn-api            = { path = "crates/shared/spawn-api" }
+spawn-cli            = { path = "crates/controller/spawn-cli" }
+spawn-orch-kernel    = { path = "crates/server/spawn-orch-kernel" }
+spawn-orch-audit     = { path = "crates/server/spawn-orch-audit" }
+spawn-orch-registry  = { path = "crates/server/spawn-orch-registry" }
+spawn-orch-policy    = { path = "crates/server/spawn-orch-policy" }
+spawn-orch-relay     = { path = "crates/server/spawn-orch-relay" }
+spawn-orch-scheduler = { path = "crates/server/spawn-orch-scheduler" }
+spawn-orch-artifacts = { path = "crates/server/spawn-orch-artifacts" }
+spawn-orch-tickets   = { path = "crates/server/spawn-orch-tickets" }
+spawn-orch-web       = { path = "crates/server/spawn-orch-web" }
 # Test-only edges: end-to-end tests run a real agent, and the CLI's tests
 # run against an in-process orchestrator.
-spawn-agent          = { path = "crates/spawn-agent" }
-spawn-orchestrator   = { path = "crates/orchestrator/spawn-orchestrator" }
+spawn-agent          = { path = "crates/client/spawn-agent" }
+spawn-orchestrator   = { path = "crates/controller/spawn-orchestrator" }
 
 # External (versions verified against crates.io on 2026-12-07; add others per sprint)
 anyhow             = "1.0.105"

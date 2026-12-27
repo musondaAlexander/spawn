@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 fn schema_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/json-schemas")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../docs/json-schemas")
 }
 
 #[test]

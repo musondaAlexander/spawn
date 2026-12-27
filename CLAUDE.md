@@ -9,7 +9,8 @@
 A Rust workspace for remote support and multi-machine build orchestration.
 - Shared crates: `spawn-proto` (node wire + IPC messages), `spawn-core` (identity, telemetry), `spawn-api` (HTTPS types, error envelope, exit codes)
 - Binaries: `spawn` (Spawn Control: the control service plus the CLI commands from the `spawn-cli` library, built by `spawn-orchestrator`), `spawn-agent` (node), `spawn-tray` (S12). Both self-install; `cargo xtask dist` assembles `Spawn Control Setup.exe`
-- Orchestrator modules, one crate each, under `crates/orchestrator/`: `spawn-orch-{kernel,audit,registry,policy,relay,scheduler,artifacts,tickets,web}`
+- Folders by edition: `crates/shared`, `crates/client` (agent, window), `crates/controller` (`spawn-cli`, `spawn-orchestrator`), `crates/server` (the control modules, which the controller and the server edition both run)
+- Orchestrator modules, one crate each, under `crates/server/`: `spawn-orch-{kernel,audit,registry,policy,relay,scheduler,artifacts,tickets,web}`
 
 ## Rules
 - The agent must stay tiny: no heavy dependencies in `spawn-agent`. Check the binary size after adding any dependency (guard G2, ≤ 10 MB since the iroh transport; it was 4 MB).
