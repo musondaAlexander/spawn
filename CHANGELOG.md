@@ -2,6 +2,13 @@
 
 What changes for people who use Spawn, newest version first. Versions follow [semantic versioning](https://semver.org); before 1.0, any version may change how things work.
 
+## 0.4.0
+
+- **Updates from inside Spawn.** When there is a new version, the Spawn window shows *Update*, and the dashboard shows it in the menu. From a computer's page you can update the Spawn on that computer too. Each download is checked against Spawn's release key before it runs. This version still has to be installed by hand once, on every computer.
+- **A new dashboard:** computers are shown as screens, lit while they are online, with their code, who uses them and whether they ask for help. Find one by name, person or code. The menu is at the side.
+- The Spawn window can be made larger and maximised.
+- Tickets in a terminal, and for Claude Code: `spawn ticket ls`, `show`, `reply` and `close`.
+
 ## 0.3.0
 
 - **Tickets:** people ask for help from the Spawn window on their computer (*Ask for help*), or with `spawn-agent help-me` on Linux. It goes to the server the computer joined, or else to the controller that has access.
