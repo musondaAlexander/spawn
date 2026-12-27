@@ -428,7 +428,8 @@ pub async fn serve(
     };
     let mut state = WebState::new(metrics_handle, checks, registry.clone())
         .with_join(join.clone())
-        .with_scheduler(scheduler.clone());
+        .with_scheduler(scheduler.clone())
+        .with_tickets(tickets.clone());
     let mut tunnelled = None;
     let mut carrying = None;
     let dashboard = match bind_dashboard(config.dashboard).await {

@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TicketList",
+  "description": "`GET /tickets`, `spawn ticket ls`.",
+  "type": "object",
+  "properties": {
+    "tickets": {
+      "description": "Open ones first, those waiting for an answer longest at the top; then\nthe last closed ones.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Ticket"
+      }
+    }
+  },
+  "required": [
+    "tickets"
+  ],
+  "$defs": {
+    "Ticket": {
+      "description": "One ticket.",
+      "type": "object",
+      "properties": {
+        "about": {
+          "description": "The first message, as the person wrote it (untrusted text).",
+          "type": "string"
+        },
+        "computer": {
+          "description": "That computer's name; `null` if it was removed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "node_id": {
+          "description": "The computer it came from.",
+          "type": "string"
+        },
+        "number": {
+          "description": "Its number, for people and for commands.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "opened_at": {
+          "description": "When it was opened (Unix seconds, UTC).",
+          "type": "integer",
+          "format": "int64"
+        },
+        "status": {
+          "description": "`open`, `in_progress` or `closed`.",
+          "type": "string"
+        },
+        "taken_by": {
+          "description": "Who works on it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ticket_id": {
+          "description": "Its id (`k_…`).",
+          "type": "string"
+        },
+        "updated_at": {
+          "description": "When something last happened (Unix seconds, UTC).",
+          "type": "integer",
+          "format": "int64"
+        },
+        "waiting": {
+          "description": "The last word is the person's: they wait for an answer.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "number",
+        "ticket_id",
+        "node_id",
+        "status",
+        "waiting",
+        "about",
+        "opened_at",
+        "updated_at"
+      ]
+    }
+  }
+}

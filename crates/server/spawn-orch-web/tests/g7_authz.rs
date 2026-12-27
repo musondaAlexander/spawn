@@ -18,6 +18,9 @@
 //!   which is in admins' and technicians' defaults but never viewers'
 //!   (commands and output can contain passwords). A forbidden read writes
 //!   no audit row, and authorisation is checked before the job is looked up.
+//! - Tickets: reading them needs `job:read` (people write about private
+//!   things), answering and closing `node:exec`; checked before the ticket
+//!   is looked up. (Rows added with the user's sign-off, 2026-12-27.)
 
 #![allow(
     clippy::unwrap_used,
@@ -44,6 +47,7 @@ use spawn_orch_registry::{
 };
 use spawn_orch_relay::Sessions;
 use spawn_orch_scheduler::Scheduler;
+use spawn_orch_tickets::Tickets;
 use spawn_orch_web::{WebConfig, WebState, router};
 use tower::ServiceExt;
 
@@ -88,6 +92,7 @@ impl Api {
             spawn_orch_audit::migrator(),
             spawn_orch_registry::migrator(),
             spawn_orch_scheduler::migrator(),
+            spawn_orch_tickets::migrator(),
         ])
         .await
         .unwrap();
@@ -99,7 +104,7 @@ impl Api {
         let scheduler = Scheduler::new(
             db.clone(),
             Arc::new(clock.clone()),
-            events,
+            events.clone(),
             registry.clone(),
             Arc::new(Sessions::default()),
             dir.path().to_path_buf(),
@@ -107,7 +112,9 @@ impl Api {
         // G7 checks authorisation, not rate limits: the route table sends
         // more requests from one address than the default burst (50).
         let (app, _upkeep) = router(
-            WebState::new(metrics_handle(), Vec::new(), registry.clone()).with_scheduler(scheduler),
+            WebState::new(metrics_handle(), Vec::new(), registry.clone())
+                .with_scheduler(scheduler)
+                .with_tickets(Tickets::new(db.clone(), Arc::new(clock.clone()), events)),
             &WebConfig {
                 api_replenish: Duration::from_millis(1),
                 api_burst: 10_000,
@@ -398,6 +405,30 @@ fn routes(node: &str) -> Vec<(Method, String, Value, &'static [Scope])> {
             Value::Null,
             &[Scope::JobRead],
         ),
+        (
+            Method::GET,
+            "/api/v1/tickets".into(),
+            Value::Null,
+            &[Scope::JobRead],
+        ),
+        (
+            Method::GET,
+            "/api/v1/tickets/k_g7none".into(),
+            Value::Null,
+            &[Scope::JobRead],
+        ),
+        (
+            Method::POST,
+            "/api/v1/tickets/k_g7none/reply".into(),
+            json!({ "text": "g7 test" }),
+            &[Scope::NodeExec],
+        ),
+        (
+            Method::POST,
+            "/api/v1/tickets/k_g7none/close".into(),
+            Value::Null,
+            &[Scope::NodeExec],
+        ),
     ]
 }
 
@@ -413,6 +444,10 @@ fn allowed_outcome(method: &Method, uri: &str) -> Option<(StatusCode, &'static s
         // No such job: only a caller allowed to read jobs learns that.
         ("GET", "/api/v1/jobs/j_g7none") => Some((StatusCode::NOT_FOUND, "not_found")),
         ("GET", uri) if uri.starts_with("/api/v1/jobs/j_g7none/output?") => {
+            Some((StatusCode::NOT_FOUND, "not_found"))
+        }
+        // No such ticket: only a caller allowed to work with them learns that.
+        (_, uri) if uri.starts_with("/api/v1/tickets/k_g7none") => {
             Some((StatusCode::NOT_FOUND, "not_found"))
         }
         _ => None,

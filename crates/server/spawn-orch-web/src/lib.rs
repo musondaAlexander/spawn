@@ -12,6 +12,7 @@ mod history;
 mod jobs;
 mod probes;
 mod telemetry;
+mod tickets;
 
 use std::{sync::Arc, time::Duration};
 
@@ -72,6 +73,7 @@ pub struct WebState {
     join: Option<spawn_api::node::JoinInfo>,
     scheduler: Option<Scheduler>,
     dashboard: Option<Dashboard>,
+    tickets: Option<spawn_orch_tickets::Tickets>,
 }
 
 impl WebState {
@@ -90,7 +92,16 @@ impl WebState {
             join: None,
             scheduler: None,
             dashboard: None,
+            tickets: None,
         }
+    }
+
+    /// Adds the tickets of people asking for help. Without it those routes
+    /// answer `unavailable`.
+    #[must_use]
+    pub fn with_tickets(mut self, tickets: spawn_orch_tickets::Tickets) -> Self {
+        self.tickets = Some(tickets);
+        self
     }
 
     /// Adds the scheduler: listing nodes and running commands (S4). Without
@@ -176,6 +187,10 @@ pub fn router(state: WebState, config: &WebConfig) -> Result<(Router, Upkeep), B
         .route("/jobs/{id}", get(history::job_detail))
         .route("/jobs/{id}/output", get(history::job_output))
         .route("/jobs/{id}/cancel", post(jobs::cancel_job))
+        .route("/tickets", get(tickets::list))
+        .route("/tickets/{ticket}", get(tickets::show))
+        .route("/tickets/{ticket}/reply", post(tickets::reply))
+        .route("/tickets/{ticket}/close", post(tickets::close))
         .route("/dashboard-links", post(dashboard::create_link))
         .route("/enroll-tokens", post(api::create_enroll_token))
         .route("/nodes/{id}/approve", post(api::approve_node))

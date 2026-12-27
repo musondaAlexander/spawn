@@ -41,6 +41,10 @@ The orchestrator serves `/api/v1` and the probes (`/healthz`, `/readyz`, `/metri
 | `POST /api/v1/jobs/{id}/cancel` | `node:exec` | → 202 | `job-cancelled` |
 | `GET /api/v1/jobs?node=&status=&before=&limit=` | `job:read` | → 200, newest first | `job-list` |
 | `GET /api/v1/jobs/{id}` | `job:read` | → 200, with the last 50 lines per stream | `job-detail` |
+| `GET /api/v1/tickets` | `job:read` | → 200, waiting longest first, the last closed ones at the end | `ticket-list` |
+| `GET /api/v1/tickets/{ticket}` | `job:read` | → 200, by number or id, with the conversation | `ticket-detail` |
+| `POST /api/v1/tickets/{ticket}/reply` | `node:exec` | `ticket-reply` → 200; takes the ticket if nobody has | `ticket` |
+| `POST /api/v1/tickets/{ticket}/close` | `node:exec` | → 200 | `ticket` |
 | `GET /api/v1/jobs/{id}/output?node=&stream=&…` | `job:read` | → 200: a selection, the whole stream, or live | `job-output`; with `follow=true`, `job-output-event` per line |
 | `POST /api/v1/dashboard-links` | any valid token | no body → 201 | `dashboard-link` |
 

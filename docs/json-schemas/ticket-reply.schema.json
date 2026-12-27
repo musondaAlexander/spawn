@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TicketReply",
+  "description": "`POST /tickets/{ticket}/reply`.",
+  "type": "object",
+  "properties": {
+    "text": {
+      "description": "What the person reads in their Spawn window, 1 to 2000 characters.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "text"
+  ]
+}

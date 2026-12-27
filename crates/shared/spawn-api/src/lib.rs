@@ -11,6 +11,7 @@ pub mod exit;
 pub mod job;
 pub mod node;
 pub mod probe;
+pub mod ticket;
 
 pub use error::{ApiError, ErrorBody, ErrorCode};
 pub use exit::ExitCode;
@@ -61,6 +62,19 @@ pub fn json_schemas() -> Vec<(&'static str, schemars::Schema)> {
         (
             "site-added.schema.json",
             schemars::schema_for!(node::SiteAdded),
+        ),
+        ("ticket.schema.json", schemars::schema_for!(ticket::Ticket)),
+        (
+            "ticket-detail.schema.json",
+            schemars::schema_for!(ticket::TicketDetail),
+        ),
+        (
+            "ticket-list.schema.json",
+            schemars::schema_for!(ticket::TicketList),
+        ),
+        (
+            "ticket-reply.schema.json",
+            schemars::schema_for!(ticket::TicketReply),
         ),
         (
             "controller-changed.schema.json",
