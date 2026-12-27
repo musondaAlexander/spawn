@@ -3,7 +3,7 @@
 You need Rust (rustup installs the version in `rust-toolchain.toml` by itself). Docker is needed only on Windows, to carry the Linux agent in the setup file.
 
 ```sh
-cargo xtask dist              # the setup file, in dist/
+cargo xtask dist              # the client, controller and server setup files, in dist/
 cargo xtask dist --no-linux   # on Windows without Docker: Windows computers only
 cargo xtask site              # the website, in target/site/
 ```
@@ -33,7 +33,8 @@ For screenshots and videos, a demo dashboard shows made-up computers: `cargo tes
 
 1. Set `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and describe the version in `CHANGELOG.md`.
 2. Commit, then tag it (`git tag -s v0.2.0 -m "Spawn 0.2.0"`) and push the tag.
+3. When the release is published, push `main`, which publishes the website. Not before, if its download buttons name new files.
 
-The release workflow builds the setup files for Windows and Linux, each carrying the agents for both, and publishes them with checksums and attestations. The website's download buttons always point to the newest release.
+The release workflow builds the client, controller and server setup files for Windows and Linux, the last two carrying the agents for both, and publishes them with checksums and attestations. The website's download buttons always point to the newest release.
 
 `downloads.yml` records every release's download counts once a day in `downloads.csv` on the `stats` branch, because GitHub only shows running totals. The site's *Download numbers* page reads both.

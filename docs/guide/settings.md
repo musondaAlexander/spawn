@@ -10,9 +10,10 @@
 | Agent program | `C:\Program Files\Spawn Agent\spawn-agent.exe` | `/usr/local/bin/spawn-agent` |
 | Agent settings (`agent.conf`) | `C:\ProgramData\Spawn\node` | `/etc/spawn/agent.conf` |
 | Agent data (key, node id) and log | `C:\ProgramData\Spawn\node` | `/var/lib/spawn/node`, `journalctl -u spawn-agent` |
+| The server a controller joined (`server.conf`) | in the control data | in the control data |
 | Control log | `C:\ProgramData\Spawn\control\logs\spawn.log` | `journalctl -u spawn` |
 
-`control.conf` keys: `listen` (HTTPS API, default `127.0.0.1:8443`), `quic_listen` (UDP port for direct node connections, default `0.0.0.0:4433`), `relay` (`default`: n0's public relays, so nodes on any network can connect; `disabled`: same network only; or your own relay URLs, `https://…`), `advertise` (direct address hints given to nodes, e.g. `192.168.1.10:4433`; detected when empty), and `dashboard_port` (default `8444`; `0` turns the dashboard off; it only ever opens on this machine). After changing `relay` or `advertise`, restart the service and make new node setup files (`spawn node-installer`).
+`control.conf` keys: `listen` (HTTPS API, default `127.0.0.1:8443`), `quic_listen` (UDP port for direct node connections, default `0.0.0.0:4433`), `relay` (`default`: n0's public relays, so nodes on any network can connect; `disabled`: same network only; or your own relay URLs, `https://…`), `advertise` (direct address hints given to nodes, e.g. `192.168.1.10:4433`; detected when empty), `dashboard_port` (default `8444`; `0` turns the dashboard off; it only ever opens on this machine), `server_mode` (`on` makes this machine [a server](server.md)), and `server_port` (default `8445`: where a controller opens its server's dashboard, at 127.0.0.2 on the controller itself). After changing `relay` or `advertise`, restart the service and make new node setup files (`spawn node-installer`).
 
 ## Relays and the code directory
 
@@ -28,4 +29,4 @@ By default the API listens on this machine only. To allow other computers:
 2. Allow TCP 8443 in the firewall.
 3. Give each person their own token (`spawn admin create-token`) and the fingerprint from `C:\ProgramData\Spawn\control\orchestrator.fingerprint`. They set `SPAWN_URL=https://<control-ip>:8443`, `SPAWN_FINGERPRINT` and `SPAWN_TOKEN`.
 
-The connection is pinned to your control machine's key, so nobody can impersonate it. A client-only `spawn` for technician workstations (the "server edition") is planned.
+The connection is pinned to your control machine's key, so nobody can impersonate it. For a team, [a server](server.md) is simpler: controllers join it by number, without a token or an open port.

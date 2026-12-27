@@ -34,8 +34,8 @@
     <div class="pitch">
       <p>Spawn connects you to Windows and Linux computers on any network. You, or Claude Code, run commands on them and read back everything they print. Free and open source.</p>
       <div class="buttons">
-        <a class="button" data-system="windows" href="https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Control-Setup-windows-x86_64.exe">Download for Windows</a>
-        <a class="button plain" data-system="linux" href="https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-control-setup-linux-x86_64">Download for Linux</a>
+        <a class="button" href="#client">Get help</a>
+        <a class="button plain" href="#controller">Help someone</a>
       </div>
     </div>
     <figure class="display" id="display">
@@ -53,8 +53,8 @@
   </div>
   <div class="flow">
     <ol>
-      <li><h3>Send them the setup file</h3><p>Spawn makes it for you. They open it and choose Yes.</p></li>
-      <li><h3>They read you the code</h3><p>Nine digits, on their screen. You type them into your dashboard and check that it is their computer.</p></li>
+      <li><h3>They open Spawn</h3><p>They download the client from this page, open it and choose Yes.</p></li>
+      <li><h3>They read you the code</h3><p>Nine digits, on their screen. You type them into your dashboard, and they accept.</p></li>
       <li><h3>Get to work</h3><p>Run commands and watch the output as it arrives. The computer stays on your list for next time.</p></li>
     </ol>
     <div class="shot"><img src="img/computers.webp" width="1600" height="1112" alt="The Spawn dashboard: a field for the code, one computer waiting to be connected, and a list of connected computers."></div>
@@ -112,9 +112,9 @@ Stopped  Spooler   Print Spooler</pre>
     <p>Spawn runs commands with full rights on the computers you connect. It should be clear who holds that power.</p>
   </div>
   <dl class="trust">
-    <div><dt>It runs on your computer</dt><dd>There is no Spawn account and no Spawn cloud. The keys, the list of computers and the history stay on your control machine.</dd></div>
+    <div><dt>It runs on your computer</dt><dd>There is no Spawn account and no Spawn cloud. The keys, the list of computers and the history stay on your controller, or on your own server.</dd></div>
     <div><dt>The connection is encrypted end to end</dt><dd>When two computers cannot reach each other directly, a relay passes the traffic on. It cannot read it, and you can run your own.</dd></div>
-    <div><dt>The code is not a password</dt><dd>It only says which computer is theirs. A computer joins when you confirm it, and a computer that belongs to another control machine asks the person there first.</dd></div>
+    <div><dt>The code is not a password</dt><dd>It only says which computer is theirs. The person at the computer has to accept you, or you confirm a computer that was set up with your own file.</dd></div>
     <div><dt>The person can end it</dt><dd>On Windows, the Spawn window shows who has access and ends it with one button.</dd></div>
   </dl>
   <div class="caution">
@@ -127,26 +127,63 @@ Stopped  Spooler   Print Spooler</pre>
   <div class="wrap">
     <div class="head">
       <h2 id="get">Download Spawn</h2>
-      <p>Install it on your own computer. It makes the setup files for everyone else’s, Windows and Linux both. <span data-version></span></p>
+      <p>Each computer needs one of these. <span data-version></span></p>
+    </div>
+    <div class="editions">
+      <article id="client">
+        <div>
+          <h3>Spawn Client</h3>
+          <p class="for">The computer that needs help</p>
+        </div>
+        <div>
+          <p>It shows a nine-digit code. Read it to the person who helps you, and accept them when Spawn asks. Nobody gets in without that.</p>
+          <div class="buttons">
+            <a class="button" data-system="windows" href="https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Client-Setup-windows-x86_64.exe" aria-label="Spawn Client for Windows">For Windows</a>
+            <a class="button plain" data-system="linux" href="https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-client-setup-linux-x86_64" aria-label="Spawn Client for Linux">For Linux</a>
+          </div>
+          <p>Open Spawn from the Start menu to see who has access, or to end it.</p>
+        </div>
+      </article>
+      <article id="controller">
+        <div>
+          <h3>Spawn Controller</h3>
+          <p class="for">The computer you help from</p>
+        </div>
+        <div>
+          <p>Type in the code someone reads to you, and work on their computer from the dashboard, a terminal or Claude Code.</p>
+          <div class="buttons">
+            <a class="button" data-system="windows" href="https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Control-Setup-windows-x86_64.exe" aria-label="Spawn Controller for Windows">For Windows</a>
+            <a class="button plain" data-system="linux" href="https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-control-setup-linux-x86_64" aria-label="Spawn Controller for Linux">For Linux</a>
+          </div>
+          <p>The dashboard opens by itself. Later, find Spawn Dashboard in the Start menu.</p>
+        </div>
+      </article>
+      <article id="server">
+        <div>
+          <h3>Spawn Server</h3>
+          <p class="for">For a team that helps the same people</p>
+        </div>
+        <div>
+          <p>It keeps one list of computers and one history for everybody. Clients and controllers join it with the server’s twenty-digit number, and you approve each of them.</p>
+          <div class="buttons">
+            <a class="button" data-system="windows" href="https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Server-Setup-windows-x86_64.exe" aria-label="Spawn Server for Windows">For Windows</a>
+            <a class="button plain" data-system="linux" href="https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-server-setup-linux-x86_64" aria-label="Spawn Server for Linux">For Linux</a>
+          </div>
+          <p>Best on a computer that is always on. <a href="guide/server.html">Set up a server</a></p>
+        </div>
+      </article>
     </div>
     <div class="systems">
       <div>
-        <h3>Windows</h3>
-        <a class="button" href="https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Control-Setup-windows-x86_64.exe">Download for Windows</a>
-        <ol>
-          <li>Open the file and choose Yes when Windows asks.</li>
-          <li>If Windows says it protected your PC, choose More info, then Run anyway. Spawn is not signed with a publisher certificate yet.</li>
-          <li>The dashboard opens by itself. After that, find Spawn Dashboard in the Start menu.</li>
-        </ol>
+        <h3>On Windows</h3>
+        <p>Open the file and choose Yes when Windows asks. If Windows says it protected your PC, choose More info, then Run anyway: Spawn is not signed with a publisher certificate yet.</p>
         <p>For 64-bit Windows. Tested on Windows 11.</p>
       </div>
       <div>
-        <h3>Linux</h3>
-        <a class="button" href="https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-control-setup-linux-x86_64">Download for Linux</a>
-        <pre>chmod +x spawn-control-setup-linux-x86_64
-sudo ./spawn-control-setup-linux-x86_64
-spawn dashboard</pre>
-        <p>For 64-bit x86 systems with systemd: Ubuntu 22.04, Debian 12 or newer, and others of that age.</p>
+        <h3>On Linux</h3>
+        <pre>chmod +x spawn-client-setup-linux-x86_64
+sudo ./spawn-client-setup-linux-x86_64</pre>
+        <p>The same for the other two. For 64-bit x86 systems with systemd: Ubuntu 22.04, Debian 12 or newer, and others of that age.</p>
       </div>
     </div>
     <div class="fine">

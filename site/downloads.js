@@ -4,6 +4,7 @@ const RELEASES = "https://api.github.com/repos/musondaAlexander/spawn/releases?p
 const RECORD = "https://raw.githubusercontent.com/musondaAlexander/spawn/stats/downloads.csv";
 
 const system = (name) => (/windows/i.test(name) ? "windows" : /linux/i.test(name) ? "linux" : null);
+const EDITIONS = [["Client", /client/i], ["Controller", /control/i], ["Server", /server/i]];
 const put = (id, text) => { document.getElementById(id).textContent = text; };
 const number = (n) => n.toLocaleString("en");
 
@@ -24,11 +25,15 @@ async function show() {
   const releases = (await answer.json()).filter((release) => !release.draft);
   const rows = document.getElementById("versions");
   let total = 0;
+  const editions = new Map(EDITIONS.map(([name]) => [name, 0]));
   for (const release of releases) {
     const counts = { windows: 0, linux: 0 };
     for (const asset of release.assets) {
       const kind = system(asset.name);
-      if (kind) counts[kind] += asset.download_count;
+      if (!kind) continue;
+      counts[kind] += asset.download_count;
+      const edition = EDITIONS.find(([, file]) => file.test(asset.name));
+      if (edition) editions.set(edition[0], editions.get(edition[0]) + asset.download_count);
     }
     total += counts.windows + counts.linux;
     const row = rows.insertRow();
@@ -41,6 +46,16 @@ async function show() {
       cell.className = "num";
       cell.textContent = number(n);
     }
+  }
+  for (const [name, count] of editions) {
+    const row = document.getElementById("editions").insertRow();
+    const label = document.createElement("th");
+    label.scope = "row";
+    label.textContent = name;
+    const cell = document.createElement("td");
+    cell.className = "num";
+    cell.textContent = number(count);
+    row.append(label, cell);
   }
   put("total", number(total));
   put("state", releases.length ? "downloads of the setup files, all versions" : "No version has been released yet.");

@@ -24,8 +24,10 @@ A computer is called by words of its name, its alias or its id. Commands run wit
 | `spawn node-installer` | fresh node setup files on your Desktop (`--ttl 7d`, `--uses 20`, `--out DIR`) |
 | `spawn enroll-token …` | a one-time token instead of a setup file (advanced) |
 | `spawn admin create-token --user sam --role technician` | a token for another person (run as administrator; Claude Code gets its own from setup) |
+| `spawn admin server-number` / `controllers` | on a server: its number, and who asked to join |
+| `spawn admin approve-controller c_… --reason …` / `remove-controller c_… --reason …` | on a server: let a controller in, or take its access |
 | `spawn admin revoke-token t_… --reason …` / `add-site …` | revoke a token, add a site |
 
 Every command supports `--json` ([schemas](../json-schemas)). Exit codes: `0` ok, `1` failed (including a command that exited non-zero), `2` usage or validation error, unknown or ambiguous machine, `5` machine offline.
 
-On a node, `sudo spawn-agent status` (Linux) or double-clicking `C:\Program Files\Spawn Agent\spawn-agent.exe` (Windows) shows the service state, node id, connect code and fingerprint.
+On a computer with the client, `sudo spawn-agent join <number>` joins a server, `sudo spawn-agent accept` answers requests to connect, and `sudo spawn-agent status` (Linux) or double-clicking `C:\Program Files\Spawn Agent\spawn-agent.exe` (Windows) shows the service state, node id, connect code and fingerprint.

@@ -6,6 +6,8 @@
 - **The dashboard does not know the code:** the setup must have finished on the other computer, which needs internet access. On that computer, *Spawn* in the Start menu (or `spawn-agent code`; *Spawn - My connect code* on computers set up before the window) shows the code again.
 - **"Nobody can answer at that computer":** nobody there has the Spawn window or icon open (nobody is signed in, or the icon was closed). They open *Spawn* from the Start menu, then you try again.
 - **They pressed *Accept* and Windows asked for a password:** their account is not an administrator. Someone who knows an administrator's password types it there; otherwise nobody at that computer can let you in.
+- **"No server has that number":** the server must be switched on with internet access, and in server mode (`sudo spawn admin server-number` on it shows the number). A server that was just started needs a few seconds.
+- **"The server refused this controller":** it was removed there. Someone on the server chooses *Approve again* under *Controllers*; then leave and join again.
 - **`spawn` says this computer is not set up:** run the control setup again; it rewrites your `client.conf`.
 
 Still stuck? [Open an issue](https://github.com/musondaAlexander/spawn/issues) with what you did, what you saw and the version `spawn status` shows. Leave out keys, codes and setup files.

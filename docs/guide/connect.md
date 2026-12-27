@@ -1,7 +1,19 @@
 # Connect a computer
 
+## With the Spawn client
+
+1. **They install the client.** The person you are helping downloads *Spawn Client* from [the website](https://musondaalexander.github.io/spawn/#client), opens it, and chooses *Set up*, then *Yes*. If Windows does not recognise the app, they choose *More info*, then *Run anyway*. On Linux they run it with `sudo`, then `sudo spawn-agent accept`, and leave that open.
+2. **They read you the code,** nine digits such as `813 542 116`. You type it in on the Computers page.
+3. **They accept.** Their Spawn window shows your name, your computer and a number that your screen shows too. Accepting needs an administrator of that computer.
+
+The computer is then on your list, and next time you need not ask. The person sees in their window who has access and can end it at any time.
+
+## With your own setup file
+
+For computers that are yours to manage, make a setup file. A computer set up with it belongs to your controller, so nobody there has to accept.
+
 1. **Get the setup file.** In the dashboard, choose *Add a computer* and download the file for Windows or Linux. The files that setup left on your Desktop work too. One file works for 30 days, on up to 100 computers.
-2. **Send it to the person you are helping.** On Windows they open it, choose *Set up*, then *Yes*. If Windows does not recognise the app, they choose *More info*, then *Run anyway*. On Linux they run:
+2. **Run it on the computer.** On Windows, open it, choose *Set up*, then *Yes*. On Linux:
 
    ```sh
    chmod +x spawn-node-setup-linux-x86_64
@@ -17,7 +29,7 @@ The computer's page shows how it is doing, runs commands on it and keeps their o
 
 The code is not a password. It tells you which computer is theirs, and on its own it gives no access.
 
-The setup file does carry a key: anyone who has it can *ask* to join your control machine. Nothing joins until you connect it.
+Your own setup file does carry a key: anyone who has it can *ask* to join your control machine. Nothing joins until you connect it.
 
 ## A computer someone else set up
 
@@ -26,6 +38,10 @@ If a computer already has Spawn from another control machine, type its code all 
 Accepting needs an administrator of that computer. On Linux, they run `sudo spawn-agent accept`.
 
 The person sees in their window who has access and can end it at any time. *Get a new code* ends everyone's access.
+
+## Many computers and several helpers
+
+Let them all join [a server](server.md).
 
 ## From a terminal
 

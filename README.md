@@ -18,9 +18,15 @@ Spawn connects you to Windows and Linux computers on any network, so you, or Cla
 
 ## Get started
 
-1. **Install Spawn on your computer:** [Windows](https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Control-Setup-windows-x86_64.exe) or [Linux](https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-control-setup-linux-x86_64) ([steps](docs/guide/install.md)).
-2. **Send a setup file** from *Add a computer* to the person you are helping.
-3. **Type in the code** they read you.
+| Edition | For | Download |
+|---|---|---|
+| **Client** | the computer that needs help | [Windows](https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Client-Setup-windows-x86_64.exe), [Linux](https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-client-setup-linux-x86_64) |
+| **Controller** | the computer you help from | [Windows](https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Control-Setup-windows-x86_64.exe), [Linux](https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-control-setup-linux-x86_64) |
+| **Server** | a team that shares computers | [Windows](https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Server-Setup-windows-x86_64.exe), [Linux](https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-server-setup-linux-x86_64) |
+
+1. **Install the controller** on your computer ([steps](docs/guide/install.md)). The person you are helping installs the client.
+2. **Type in the code** they read you.
+3. **They accept,** and you are connected.
 
 ![The Spawn dashboard, with a field for the code and a list of connected computers](site/img/computers.webp)
 
@@ -54,12 +60,13 @@ flowchart LR
 
 ## Guide
 
-[Install, update and remove](docs/guide/install.md) | [Connect a computer](docs/guide/connect.md) | [Commands](docs/guide/commands.md) | [Claude Code](docs/guide/claude-code.md) | [Settings and files](docs/guide/settings.md) | [Troubleshooting](docs/guide/troubleshooting.md)
+[Install, update and remove](docs/guide/install.md) | [Connect a computer](docs/guide/connect.md) | [Set up a server](docs/guide/server.md) | [Commands](docs/guide/commands.md) | [Claude Code](docs/guide/claude-code.md) | [Settings and files](docs/guide/settings.md) | [Troubleshooting](docs/guide/troubleshooting.md)
 
 For developers: [building and testing](docs/development.md), the [HTTPS API](docs/api.md), the [agent protocol](docs/protocol.md) and the [audit log](docs/audit.md).
 
 ## What comes next
 
+- Tickets: ask for help from the client, and see your team's requests on the server
 - One command on many computers at once
 - Rules for which commands may run where, with approval for risky ones
 - Signed setup files and automatic updates

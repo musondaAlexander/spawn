@@ -28,12 +28,13 @@ if (display && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
 }
 
 // The visitor's own system first.
-const linux = document.querySelector('.hero [data-system="linux"]');
-if (linux && /Linux|X11/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)) {
-  const windows = document.querySelector('.hero [data-system="windows"]');
-  linux.classList.remove("plain");
-  windows.classList.add("plain");
-  windows.before(linux);
+if (/Linux|X11/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent)) {
+  for (const linux of document.querySelectorAll('[data-system="linux"]')) {
+    const windows = linux.parentElement.querySelector('[data-system="windows"]');
+    linux.classList.remove("plain");
+    windows.classList.add("plain");
+    windows.before(linux);
+  }
 }
 
 const version = document.querySelector("[data-version]");

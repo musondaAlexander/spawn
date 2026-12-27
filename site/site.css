@@ -133,9 +133,16 @@ tbody th { font-weight: 600; }
 .band { background: var(--lcd); color: var(--lcd-ink); }
 .band .head p { color: inherit; }
 .band :focus-visible { outline-color: var(--lcd-ink); }
+/* One row for each edition: what it is for, and how to get it */
+.editions { border-top: 2px solid var(--lcd-ink); margin-bottom: 3rem; }
+.editions article { display: grid; grid-template-columns: 20rem 1fr; gap: 1rem 4rem; padding-block: 2rem; border-bottom: 2px solid var(--lcd-ink); scroll-margin-top: 1rem; }
+.editions article > div { display: grid; gap: 1rem; align-content: start; }
+.editions h3 { font-size: 2rem; }
+.editions .for { font-weight: 600; }
 .systems { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem 4rem; }
 .systems > div { display: grid; gap: 1rem; align-content: start; }
 .band .button { background: var(--lcd-ink); border-color: var(--lcd-ink); color: #fff; justify-self: start; }
+.band .button.plain { background: transparent; color: var(--lcd-ink); }
 .systems ol { margin: 0; padding-left: 1.25rem; display: grid; gap: .5rem; }
 .systems pre { background: #1c2a20; }
 .fine { border-top: 2px solid var(--lcd-ink); margin-top: 3rem; padding-top: 1.25rem; display: grid; gap: .5rem; }
@@ -168,7 +175,7 @@ tbody th { font-weight: 600; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 60rem) {
-  .pitch, .flow, .talk, .systems { grid-template-columns: minmax(0, 1fr); }
+  .pitch, .flow, .talk, .systems, .editions article { grid-template-columns: minmax(0, 1fr); }
   .guide { grid-template-columns: minmax(0, 1fr); }
   .guide > nav { position: static; display: flex; flex-wrap: wrap; }
 }

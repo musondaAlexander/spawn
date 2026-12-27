@@ -21,7 +21,7 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - Code-sign `spawn.exe`, `spawn-agent.exe` and the setup files (sign after the bundle is appended), so SmartScreen and antivirus trust them.
 - A graphical setup window (or MSI wrapper) instead of the console window, if users find the console off-putting.
 - `spawn node-installer --revoke`: withdraw outstanding installer tokens if a setup file leaks (today they expire after at most 30 days, and every node still needs approval).
-- Client-only `spawn` build for technician workstations (server edition), reusing `spawn-cli`.
+- ~~Client-only `spawn` build for technician workstations (server edition), reusing `spawn-cli`.~~ Built differently: controllers join a server, 2026-12-27.
 - musl static Linux builds; test the Linux control install on a systemd VM.
 - iroh (QUIC with NAT traversal and relays) as a reachability option, in case an orchestrator ever has to run behind NAT with no reachable address. Not needed today: nodes dial out, and the CLI pins the orchestrator key over HTTPS. Raised by the user during S3 planning.
 
@@ -45,3 +45,11 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - `spawn-agent disconnect` and `spawn-agent new-code` for Linux, where there is no window.
 - The window could check that the pipe belongs to the agent service (`GetNamedPipeServerProcessId`) before showing anything.
 - Sending a file to a computer, and signed self-update (S14): until then, updating a computer remotely means sending its setup file in pieces through commands.
+
+## Ideas raised with the server edition (2026-12-27)
+- `spawn` and Claude Code working through a server from a controller, with a limited key of Claude's own there.
+- Rights per controller: only some computers, looking only, or approving as well (today every approved controller is a technician for all of them).
+- Tell a controller's person in the dashboard when the server approves or removes them, not only on the *Server* page.
+- A second server at the same time.
+- The Windows control setup shows a console window; the client's shows a real one.
+- Joining a server from the client's setup window, or a client setup file that carries the server's number.

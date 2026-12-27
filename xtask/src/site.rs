@@ -16,9 +16,10 @@ use crate::workspace_root;
 
 /// The guide's pages in order: file in `docs/guide/` and name in the menu.
 /// The first is also the guide's front page.
-const GUIDE: [(&str, &str); 6] = [
+const GUIDE: [(&str, &str); 7] = [
     ("install", "Install"),
     ("connect", "Connect a computer"),
+    ("server", "Set up a server"),
     ("commands", "Commands"),
     ("claude-code", "Claude Code"),
     ("settings", "Settings and files"),

@@ -1,6 +1,14 @@
 # Install Spawn
 
-Install Spawn on one computer: yours. It becomes the **control machine**, and it makes the setup files for every computer you want to reach.
+Spawn comes in three editions. Each computer needs one of them:
+
+| Edition | For | Windows | Linux |
+|---|---|---|---|
+| **Client** | the computer that needs help | [Download](https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Client-Setup-windows-x86_64.exe) | [Download](https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-client-setup-linux-x86_64) |
+| **Controller** | the computer you help from | [Download](https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Control-Setup-windows-x86_64.exe) | [Download](https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-control-setup-linux-x86_64) |
+| **Server** | a team that shares computers | [Download](https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Server-Setup-windows-x86_64.exe) | [Download](https://github.com/musondaAlexander/spawn/releases/latest/download/spawn-server-setup-linux-x86_64) |
+
+This page installs the controller, called *Spawn Control* on your computer. For the others, see [Connect a computer](connect.md) and [Set up a server](server.md).
 
 > **This is an early release.** Until the rules that limit commands are built, anyone with an admin or technician key can run any command on every connected computer, as SYSTEM or root. Every run is recorded. Only connect computers you own or are trusted with, and keep Spawn away from critical systems for now.
 
@@ -60,7 +68,7 @@ gh attestation verify spawn-control-setup-linux-x86_64 --repo musondaAlexander/s
 
 Download the newer setup file and open it. It updates the program, renews your key and makes fresh setup files. Your control key, list of computers and history are kept. An older version never replaces a newer one.
 
-To update a connected computer, make a new setup file and run it there.
+To update a connected computer, run the newest client setup there. Who has access stays as it is.
 
 ## Remove
 

@@ -421,3 +421,12 @@ Asked for by the user: reach any computer with only its code, once the person th
 - **Displaces:** the rest of TM.5 (acceptance run on this PC as a Windows node, a fresh Claude session) comes after it.
 - **For the user, on GitHub:** Settings > Pages > Source: GitHub Actions; turn on private vulnerability reporting; description, website and topics of the repository.
 - **Next:** videos (what Spawn is, how it works, why to pick it), using the demo dashboard (`docs/development.md`).
+
+### Sprint "Three editions" (2026-12-27), asked for by the user during TM.5
+Goal: client, controller and server editions on the website; clients and controllers join a server by its number. Tickets follow in a sprint of their own (S11). Design decided with the user the same day (DECISIONS.md).
+- **Displaces:** the rest of TM.5 (acceptance run on this PC as a Windows node, a fresh Claude session), again.
+- **SE.1** ✅ Client setup file without a control machine. **SE.2** ✅ Crates sorted into `shared`, `client`, `controller`, `server`. **SE.3** ✅ Server mode, number, joining, approval, the server's dashboard on a controller. **SE.4** ✅ Three setup files for each system, release workflow, website and guide.
+- **Human-eyes for the user:** the migration `20261227000100_controllers.sql`; `spawn-orch-registry` `controllers.rs`; `spawn-orch-relay` `joins.rs` and `uplink.rs`; `spawn-orchestrator` `tunnel.rs`; `spawn-orch-web` `dashboard/server.rs` and the `Host` rule in `dashboard/mod.rs`; `spawn-agent` `server.rs`, `desk.rs` and `setup.rs`; `.github/workflows/release.yml`.
+- **Proposed as guards:** `spawn-orchestrator/tests/server_edition.rs` (nobody works through a server without approval, and removal works at once) and `spawn-agent/tests/asking.rs` `a_client_that_belongs_to_nobody_is_reached_by_its_code`.
+- **Order at release:** the website's new buttons point at files that exist only once 0.2.0 is released. Push the tag first, wait for the release, then push `main` (which publishes the site).
+- **Next:** S11 tickets: raised in the client's window, kept on the server, read by its controllers. The seam is there: `NodeToServer::Ticket` and the crate `spawn-orch-tickets`.
