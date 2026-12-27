@@ -277,6 +277,10 @@ fn client(dir: &Path, codes: &CodeDirectory) -> (Address, String, watch::Receive
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS has no 127.0.0.2, where a controller opens its server"
+)]
 async fn a_controller_and_a_computer_work_through_a_server_until_removed() {
     let codes = codes::code_directory().await;
     let dir = tempfile::tempdir().unwrap();
