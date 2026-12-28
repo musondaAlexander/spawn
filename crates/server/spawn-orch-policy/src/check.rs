@@ -21,6 +21,8 @@ pub enum Why {
     Uninstalls,
     /// It weakens the antivirus or the firewall, or stops Spawn.
     Protection,
+    /// It turns the computer off, or restarts it.
+    TurnsOff,
     /// What it runs cannot be seen in it.
     Hidden,
     /// It does not make sense as written.
@@ -34,6 +36,7 @@ impl fmt::Display for Why {
             Self::Disk => "This command can erase a disk.",
             Self::Uninstalls => "This command removes a program.",
             Self::Protection => "This command changes the computer's protection or stops Spawn.",
+            Self::TurnsOff => "This command turns the computer off or restarts it.",
             Self::Hidden => "This command hides what it runs.",
             Self::Malformed => "This command is not written correctly.",
         })
@@ -217,6 +220,31 @@ const PROTECTION: &[&str] = &[
     "setenforce",
 ];
 
+/// These turn a computer off, wherever they stand.
+const OFF: &[&str] = &[
+    "shutdown",
+    "reboot",
+    "poweroff",
+    "stop-computer",
+    "restart-computer",
+];
+/// Words for it that `systemctl` and WMI take.
+const OFF_WORDS: &[&str] = &[
+    "reboot",
+    "poweroff",
+    "halt",
+    "kexec",
+    "suspend",
+    "hibernate",
+    "hybrid-sleep",
+    "shutdown",
+    "win32shutdown",
+    "reboot.target",
+    "poweroff.target",
+    "rescue",
+    "emergency",
+];
+
 /// Whether `command` runs by itself on a computer that reads `language`.
 #[must_use]
 pub fn check(language: Language, command: &str) -> Check {
@@ -384,6 +412,16 @@ fn simple_held(language: Language, simple: &Simple, nested: usize) -> Option<Why
                 .any(|w| w.starts_with("/x") || w.starts_with("-x") || option(w) == "uninstall"))
     {
         return Some(Why::Uninstalls);
+    }
+    if (has(OFF) && base(first) != "last")
+        || runs(&["halt"])
+        || (runs(&["systemctl", "wmic", "invoke-cimmethod", "invoke-wmimethod"]) && asks(OFF_WORDS))
+        || (runs(&["init", "telinit"]) && asks(&["0", "6"]))
+        || method("reboot")
+        || method("shutdown")
+        || method("win32shutdown")
+    {
+        return Some(Why::TurnsOff);
     }
     if has(PROTECTION)
         || (runs(&["ufw"]) && asks(&["disable", "reset"]))

@@ -4,7 +4,7 @@
 use spawn_orch_policy::{
     Check, Language,
     Language::{Cmd, Posix, PowerShell},
-    Why::{self, Deletes, Disk, Hidden, Malformed, Protection, Uninstalls},
+    Why::{self, Deletes, Disk, Hidden, Malformed, Protection, TurnsOff, Uninstalls},
     check,
 };
 
@@ -65,6 +65,7 @@ fn ordinary_commands_run() {
         Posix,
         &[
             "df -h",
+            "last reboot -x | head -3; systemctl list-units",
             "systemctl restart cups && systemctl status cups --no-pager",
             "ps aux | grep -v grep | head -5",
             "journalctl -u ssh --since '1 hour ago' 2>&1 | tail -n 20",
@@ -224,6 +225,38 @@ fn wiping_uninstalling_and_weakening_wait() {
             "systemctl stop spawn-agent",
             "setenforce 0",
             "iptables -F",
+        ],
+    );
+}
+
+#[test]
+fn turning_a_computer_off_waits() {
+    hold(
+        PowerShell,
+        TurnsOff,
+        &[
+            "Restart-Computer -Force",
+            "Stop-Computer",
+            "shutdown /r /t 0",
+            "shutdown.exe -s",
+            "Start-Sleep 5; Restart-Computer",
+            "(Get-WmiObject Win32_OperatingSystem).Reboot()",
+        ],
+    );
+    hold(
+        Cmd,
+        TurnsOff,
+        &["shutdown /s", "wmic os where primary=true call reboot"],
+    );
+    hold(
+        Posix,
+        TurnsOff,
+        &[
+            "sudo reboot",
+            "/sbin/shutdown -h now",
+            "systemctl poweroff",
+            "init 0",
+            "sudo halt",
         ],
     );
 }
