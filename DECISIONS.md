@@ -233,3 +233,9 @@ The user wants tickets read and resolved outside the dashboard as well, and appr
 
 ### 2026-12-27: The dashboard shows computers as screens (user request)
 The user asked for a professional look with computers shown as in AnyDesk. Each computer is a small screen, lit in the display colour while it is online and dark while it is not, so the state is seen before it is read. Spawn does not show the other computer's real screen, so the tile carries what helps instead: the code. The menu moved to the side. No new dependency, script source or inline style.
+
+### 2026-12-28: The assistant's commands run by themselves, except risky ones (user decision)
+**Decided by the user:** a chat in the dashboard (sprint "Assistant", PLAN.md) reaches models through an API, first llama.cpp on the same computer. Its commands run without asking, unless they delete something, are malformed, or are risky in a similar way. **An exception to a rule:** CLAUDE.md and SPAWN.md §8 give an unmatched raw command Tier 3 (a person approves). For the assistant only, an unmatched command that can be read runs. S9 decides whether that stays. **Rejected:** a click for every command.
+- **Held for a person's *Run*:** deletes; wiping and dividing disks; removing programs; weakening the antivirus or firewall, or stopping Spawn; commands that hide what they run (encoded, `iex`, text piped into a shell, a name made from variables, code for another language such as `python -c`); commands that do not parse.
+- **Read, not searched.** `spawn_orch_policy::check` takes a command apart as its shell would (PowerShell, cmd, sh), so quotes, escapes, blocks, substitutions and a shell inside a shell do not hide a delete. When in doubt it holds.
+- **Accepted risk:** it recognises commands, it does not contain them. A script, a program, or a file overwritten with `>` can destroy data without a word it knows, and commands run as SYSTEM or root. Restarting or shutting a computer down is not held.
