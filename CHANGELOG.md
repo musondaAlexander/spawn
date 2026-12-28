@@ -2,6 +2,12 @@
 
 What changes for people who use Spawn, newest version first. Versions follow [semantic versioning](https://semver.org); before 1.0, any version may change how things work.
 
+## 0.5.0
+
+- **Assistant:** ask about your computers in the dashboard, or say what should be done. A model answers and runs the commands. Deletes, restarts and other risky commands wait until you choose *Run*.
+- Use your own model: Anthropic, DeepSeek, OpenAI, Google Gemini, Mistral or OpenRouter with your API key, or one on the same computer with llama.cpp, Ollama or LM Studio.
+- With a provider's model, conversations and what commands print are sent to that provider. The [guide](docs/guide/assistant.md) says what else to know before you use it.
+
 ## 0.4.0
 
 - **Updates from inside Spawn.** When there is a new version, the Spawn window shows *Update*, and the dashboard shows it in the menu. From a computer's page you can update the Spawn on that computer too. Each download is checked against Spawn's release key before it runs. This version still has to be installed by hand once, on every computer.
