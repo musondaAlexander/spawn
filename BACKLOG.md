@@ -68,5 +68,5 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - `spawn-agent disconnect` for the window's *End access* on Linux.
 
 ## Found on 2026-12-28
-- `cargo deny` fails on RUSTSEC-2026-0724 (`zbus` 5, through egui's accessibility on Linux). The Spawn window is built for Windows only, so nothing we ship contains it, but CI will fail. Wait for an egui with `zbus` 6, or allow this advisory with that reason in `deny.toml`: the user decides.
+- RUSTSEC-2026-0724 (`zbus` 5, through egui's accessibility on Linux) is allowed in `deny.toml` with the user's OK: the Spawn window is released for Windows only, so nothing we ship contains it. Remove the exception when egui moves to a corrected `zbus`, or before the window is released for Linux.
 - Delete conversations with the assistant after a while, as job output is (30 days).
