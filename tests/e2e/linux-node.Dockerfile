@@ -5,7 +5,7 @@ FROM ubuntu:24.04
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        systemd systemd-sysv ca-certificates \
+        systemd systemd-sysv ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/* \
     # Units that need real hardware or a console; a container has neither.
     && systemctl mask systemd-udevd.service systemd-udev-trigger.service \
