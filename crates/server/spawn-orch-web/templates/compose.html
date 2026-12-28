@@ -1,0 +1,10 @@
+<div class="box">
+  <textarea id="text" name="text" rows="2" maxlength="8000" required autofocus data-enter-sends aria-label="Your message" placeholder="Ask about your computers, or say what should be done"{% if error.is_some() %} aria-describedby="text-wrong"{% endif %}>
+{{ text }}</textarea>
+  <div class="options">
+    <select name="model" aria-label="Model">{% for model in models %}<option value="{{ model.id }}"{% if model.chosen %} selected{% endif %}>{{ model.words }}</option>{% endfor %}</select>
+    {% if can_set_up %}<a href="/assistant/models">Add a model</a>{% endif %}
+    <button>Send</button>
+  </div>
+</div>
+{% if let Some(error) = error %}<p class="wrong" id="text-wrong" role="alert">{{ error }}</p>{% endif %}

@@ -18,6 +18,7 @@
 
 mod assistant;
 mod pages;
+mod prose;
 mod server;
 mod sessions;
 mod tickets;

@@ -1,75 +1,92 @@
 {% extends "base.html" %}
+{% macro line(spans) %}{% for span in spans %}{% match span %}{% when Span::Plain with (text) %}{{ text }}{% when Span::Strong with (text) %}<strong>{{ text }}</strong>{% when Span::Code with (text) %}<code>{{ text }}</code>{% endmatch %}{% endfor %}{% endmacro %}
+{% macro prose(blocks) %}<div class="prose">
+{% for block in blocks %}{% match block %}
+{% when Block::Text with (spans) %}<p>{% call line(spans) %}{% endcall %}</p>
+{% when Block::Heading with (spans) %}<h2>{% call line(spans) %}{% endcall %}</h2>
+{% when Block::Code with (code) %}<pre tabindex="0">{{ code }}</pre>
+{% when Block::List with (first, items) %}{% if let Some(first) = first %}<ol start="{{ first }}">{% for item in items %}<li>{% call line(item) %}{% endcall %}</li>{% endfor %}</ol>{% else %}<ul>{% for item in items %}<li>{% call line(item) %}{% endcall %}</li>{% endfor %}</ul>{% endif %}
+{% when Block::Table with (head, rows) %}<div class="table" tabindex="0"><table><thead><tr>{% for cell in head %}<th>{% call line(cell) %}{% endcall %}</th>{% endfor %}</tr></thead><tbody>{% for row in rows %}<tr>{% for cell in row %}<td>{% call line(cell) %}{% endcall %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+{% endmatch %}{% endfor %}
+</div>{% endmacro %}
 {% block content %}
-<p class="back"><a href="/assistant">All conversations</a></p>
-<h1>{{ title }}</h1>
+<div class="desk">
+{% include "chats.html" %}
+<section class="thread" aria-labelledby="chat-title">
+  <header class="top">
+    <a class="to-all" href="/assistant">All conversations</a>
+    <h1 id="chat-title">{{ title }}</h1>
+    <details class="menu">
+      <summary>Delete</summary>
+      <form method="post" action="/assistant/{{ id }}/delete">
+        <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+        <p>This deletes the conversation for good. What ran on your computers stays under Activity.</p>
+        <button class="danger">Delete conversation</button>
+      </form>
+    </details>
+  </header>
 
-<ol class="talk wide" data-live data-follow id="live-talk" aria-label="Conversation" aria-live="polite">
-  {% for part in parts %}
-  {% match part %}
-  {% when Part::Person with (text) %}
-  <li class="ours"><p class="said">{{ text }}</p></li>
-  {% when Part::Model with (text) %}
-  <li><p class="said">{{ text }}</p></li>
-  {% when Part::Looked with (text) %}
-  <li class="looked">{{ text }}</li>
-  {% when Part::Command with { computer, command, state, note, job, output, errors } %}
-  <li class="ran">
-    <p class="by">{{ computer }}{% if let Some(job) = job %}, <a href="/activity/{{ job }}">all output</a>{% endif %}</p>
-    <div class="bar"><span class="cmd">{{ command }}</span></div>
-    {% if !output.is_empty() %}<pre tabindex="0" aria-label="Output">{{ output }}</pre>{% endif %}
-    {% if !errors.is_empty() %}<pre tabindex="0" aria-label="Errors">{{ errors }}</pre>{% endif %}
-    <p class="state {{ state.class }}">{{ state.words }}</p>
-    {% if !note.is_empty() %}<p class="by">{{ note }}</p>{% endif %}
-  </li>
-  {% endmatch %}
-  {% endfor %}
-</ol>
+  <div class="scroll" data-scroll>
+  <ol class="talk" data-live data-follow id="live-talk" aria-label="Conversation" aria-live="polite">
+    {% for part in parts %}
+    {% match part %}
+    {% when Part::Person with (text) %}
+    <li class="ours"><p class="said">{{ text }}</p></li>
+    {% when Part::Model with (blocks) %}
+    <li>{% call prose(blocks) %}{% endcall %}</li>
+    {% when Part::Looked with (text) %}
+    <li class="looked">{{ text }}</li>
+    {% when Part::Command with { computer, command, state, note, job, output, errors } %}
+    <li class="ran">
+      <details>
+        <summary><strong>{{ computer }}</strong> <code>{{ command }}</code> <span class="state {{ state.class }}">{{ state.words }}</span></summary>
+        <pre class="cmd" tabindex="0" aria-label="Command">{{ command }}</pre>
+        {% if !output.is_empty() %}<pre tabindex="0" aria-label="Output">{{ output }}</pre>{% endif %}
+        {% if !errors.is_empty() %}<pre class="errors" tabindex="0" aria-label="Errors">{{ errors }}</pre>{% endif %}
+        {% if let Some(job) = job %}<p><a href="/activity/{{ job }}">All output</a></p>{% endif %}
+      </details>
+      {% if !note.is_empty() %}<p class="note">{{ note }}</p>{% endif %}
+    </li>
+    {% endmatch %}
+    {% endfor %}
+  </ol>
 
-<div data-live id="live-now">
-{% if let Some(now) = working %}
-<div class="now" data-busy>
-  {% if !now.words.is_empty() %}<p class="said">{{ now.words }}</p>{% endif %}
-  {% if let Some(runs) = now.runs %}<div class="ran"><div class="bar"><span class="cmd">{{ runs.1 }}</span></div></div>{% endif %}
-  <div class="actions">
-    <p class="state busy">{% if now.stopping %}Stopping{% else if let Some(runs) = now.runs %}Running on {{ runs.0 }}{% else if now.words.is_empty() %}Thinking{% else %}Writing{% endif %}</p>
-    {% if !now.stopping %}<form method="post" action="/assistant/{{ id }}/stop"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><button class="plain">Stop</button></form>{% endif %}
+  <div data-live id="live-now">
+  {% if let Some(now) = working %}
+  <div class="now" data-busy>
+    {% if !now.words.is_empty() %}{% call prose(&now.words) %}{% endcall %}{% endif %}
+    {% if let Some(runs) = now.runs %}<pre class="cmd">{{ runs.1 }}</pre>{% endif %}
+    <div class="actions">
+      <p class="state busy">{% if now.stopping %}Stopping{% else if let Some(runs) = now.runs %}Running on {{ runs.0 }}{% else if now.words.is_empty() %}Thinking{% else %}Writing{% endif %}</p>
+      {% if !now.stopping %}<form method="post" action="/assistant/{{ id }}/stop"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><button class="plain">Stop</button></form>{% endif %}
+    </div>
   </div>
-</div>
-{% endif %}
-{% if let Some(held) = held %}
-<section class="display held" aria-labelledby="held-title">
-  <h2 id="held-title">Run this on {{ held.computer }}?</h2>
-  <pre class="cmd" tabindex="0">{{ held.command }}</pre>
-  <p>{{ held.why }}</p>
-  <div class="actions">
-    <form method="post" action="/assistant/{{ id }}/run"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><input type="hidden" name="held" value="{{ held.id }}"><button>Run</button></form>
-    <form method="post" action="/assistant/{{ id }}/refuse"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><input type="hidden" name="held" value="{{ held.id }}"><button class="plain">Do not run</button></form>
+  {% endif %}
+  {% if let Some(held) = held %}
+  <section class="display held" aria-labelledby="held-title">
+    <h2 id="held-title">Run this on {{ held.computer }}?</h2>
+    <pre class="cmd" tabindex="0">{{ held.command }}</pre>
+    <p>{{ held.why }}</p>
+    <div class="actions">
+      <form method="post" action="/assistant/{{ id }}/run"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><input type="hidden" name="held" value="{{ held.id }}"><button>Run</button></form>
+      <form method="post" action="/assistant/{{ id }}/refuse"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><input type="hidden" name="held" value="{{ held.id }}"><button class="plain">Do not run</button></form>
+    </div>
+  </section>
+  {% endif %}
+  {% if let Some(note) = note %}<p class="wrong">{{ note }}</p>{% endif %}
+  </div>
+  </div>
+
+  <div class="dock">
+  {% if models.is_empty() %}
+  <p class="empty">No model is set up any more, so this conversation cannot go on.{% if can_set_up %} <a href="/assistant/models">Add a model</a>{% endif %}</p>
+  {% else %}
+  <form class="compose" method="post" action="/assistant/{{ id }}/say">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    {% include "compose.html" %}
+  </form>
+  {% endif %}
   </div>
 </section>
-{% endif %}
-{% if let Some(note) = note %}<p class="wrong">{{ note }}</p>{% endif %}
 </div>
-
-{% if models.is_empty() %}
-<p class="empty">No model is set up any more, so this conversation cannot go on.</p>
-{% else %}
-<form class="run compose" method="post" action="/assistant/{{ id }}/say">
-  <input type="hidden" name="csrf" value="{{ frame.csrf }}">
-  <textarea class="words" name="text" rows="2" maxlength="8000" required autofocus data-enter-sends aria-label="Your message"{% if error.is_some() %} aria-describedby="text-wrong"{% endif %}>
-{{ text }}</textarea>
-  {% if let Some(error) = error %}<p class="wrong" id="text-wrong" role="alert">{{ error }}</p>{% endif %}
-  <div class="options">
-    <p class="field"><select name="model" aria-label="Model">{% for model in models %}<option value="{{ model.id }}"{% if model.chosen %} selected{% endif %}>{{ model.words }}</option>{% endfor %}</select></p>
-    <button>Send</button>
-  </div>
-</form>
-{% endif %}
-<details>
-  <summary>Delete this conversation</summary>
-  <form method="post" action="/assistant/{{ id }}/delete">
-    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
-    <p>It is gone for good. What ran on your computers stays under Activity.</p>
-    <p class="actions"><button class="danger">Delete conversation</button></p>
-  </form>
-</details>
 {% endblock %}

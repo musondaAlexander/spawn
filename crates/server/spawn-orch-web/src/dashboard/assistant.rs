@@ -12,8 +12,8 @@ use axum::{
 };
 use serde::Deserialize;
 use spawn_orch_assistant::{
-    Chats, ChatsError, Decision, Did, Entry, Key, ModelsError, Offer, PROVIDERS, Provider, Saved,
-    View, WorkError, Working,
+    Chat, Chats, ChatsError, Decision, Did, Entry, Key, ModelsError, Offer, PROVIDERS, Provider,
+    Saved, View, WorkError, Working,
 };
 use spawn_orch_registry::Scope;
 use spawn_orch_scheduler::JobStatus;
@@ -21,6 +21,7 @@ use spawn_orch_scheduler::JobStatus;
 use super::{
     Checked, Dashboard, Nothing, Signed,
     pages::{Frame, Problem, now, page, see_other},
+    prose::{self, Block, Span},
     view::{self, State},
 };
 
@@ -119,8 +120,23 @@ async fn choices(
         .collect())
 }
 
+/// The person's conversations, newest first; `open` is the one shown.
+fn rows(list: Vec<Chat>, open: &str) -> Vec<Row> {
+    let now = now();
+    list.into_iter()
+        .map(|chat| Row {
+            open: chat.chat_id == open,
+            id: chat.chat_id,
+            title: chat.title,
+            when: view::ago(chat.updated_at.0, now),
+            at: chat.updated_at.0,
+        })
+        .collect()
+}
+
 struct Row {
     id: String,
+    open: bool,
     title: String,
     when: String,
     at: i64,
@@ -148,7 +164,6 @@ async fn home_page(
     let list = chats.list(&signed.principal).await?;
     let last = model.or_else(|| list.first().map(|chat| chat.model_id.as_str()));
     let models = choices(chats, signed, last).await?;
-    let now = now();
     let status = if error.is_some() {
         StatusCode::UNPROCESSABLE_ENTITY
     } else {
@@ -159,15 +174,7 @@ async fn home_page(
         &HomePage {
             frame: Frame::new("Assistant", "assistant", signed),
             models,
-            chats: list
-                .into_iter()
-                .map(|chat| Row {
-                    id: chat.chat_id,
-                    title: chat.title,
-                    when: view::ago(chat.updated_at.0, now),
-                    at: chat.updated_at.0,
-                })
-                .collect(),
+            chats: rows(list, ""),
             can_set_up: signed.principal.has(Scope::NodeApprove),
             text,
             error,
@@ -224,7 +231,7 @@ pub(super) async fn start(
 
 enum Part {
     Person(String),
-    Model(String),
+    Model(Vec<Block>),
     Looked(String),
     Command {
         computer: String,
@@ -241,7 +248,7 @@ impl From<Entry> for Part {
     fn from(entry: Entry) -> Self {
         let (computer, command, did) = match entry {
             Entry::Person(text) => return Self::Person(text),
-            Entry::Model(text) => return Self::Model(text),
+            Entry::Model(text) => return Self::Model(prose::read(&text)),
             Entry::Looked(text) => return Self::Looked(text),
             Entry::Command {
                 computer,
@@ -287,6 +294,13 @@ impl From<Entry> for Part {
     }
 }
 
+/// What happens now, from [`Working`].
+struct Now {
+    words: Vec<Block>,
+    runs: Option<(String, String)>,
+    stopping: bool,
+}
+
 struct Waits {
     id: String,
     computer: String,
@@ -299,9 +313,11 @@ struct Waits {
 struct ChatPage {
     frame: Frame,
     id: String,
+    chats: Vec<Row>,
+    can_set_up: bool,
     title: String,
     parts: Vec<Part>,
-    working: Option<Working>,
+    working: Option<Now>,
     held: Option<Waits>,
     note: Option<String>,
     models: Vec<Choice>,
@@ -324,6 +340,7 @@ async fn chat_page(
         working,
         held,
     } = chats.get(&signed.principal, id).await?;
+    let list = chats.list(&signed.principal).await?;
     let models = choices(chats, signed, model.or(Some(&chat.model_id))).await?;
     let status = if error.is_some() {
         StatusCode::UNPROCESSABLE_ENTITY
@@ -334,11 +351,17 @@ async fn chat_page(
         status,
         &ChatPage {
             frame: Frame::new(chat.title.clone(), "assistant", signed),
+            chats: rows(list, &chat.chat_id),
             id: chat.chat_id,
+            can_set_up: signed.principal.has(Scope::NodeApprove),
             title: chat.title,
             parts: entries.into_iter().map(Part::from).collect(),
             note: chat.note.filter(|_| working.is_none()),
-            working,
+            working: working.map(|now: Working| Now {
+                words: prose::read(&now.words),
+                runs: now.runs,
+                stopping: now.stopping,
+            }),
             held: held.map(|held| Waits {
                 id: held.id,
                 computer: held.computer.name,

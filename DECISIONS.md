@@ -261,6 +261,7 @@ The plan said that commands run as a user `assistant`. They run as the person in
 ### 2026-12-28: Conversations with the assistant are saved, and belong to one person
 They hold what commands printed, so nobody else sees them, administrators included; the person can delete them for good. What ran stays in the job history and the audit log.
 - **A turn goes on in the service** when the page is closed. One turn at a time for each conversation, eight in all.
+- **Answers are shown as Markdown, read by Spawn itself** (`prose.rs`): bold, code, lists, tables. Links stay plain text, since text in a ticket or in output can lead a model to write one.
 - **After a restart of Spawn** a command that was cut off is marked "not known whether this ran" and never offered again. A command that only waited still waits.
 - **Access is checked again before every command:** a turn can outlast the token it began with.
 - **The page asks for news** every 0.7 seconds while the assistant works, with the refresh that every page has. **Rejected:** a stream of its own, which would be a second way to do the same.

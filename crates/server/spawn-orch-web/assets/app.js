@@ -32,6 +32,17 @@ for (const box of document.querySelectorAll("[data-enter-sends]")) {
   });
 }
 
+// Questions to start with: they are put in the box, not sent.
+for (const ideas of document.querySelectorAll("[data-ideas]")) {
+  ideas.hidden = false;
+  ideas.addEventListener("click", (event) => {
+    const box = document.getElementById("text");
+    if (event.target.localName !== "button" || !box) return;
+    box.value = event.target.textContent;
+    box.focus();
+  });
+}
+
 // A second click must not send a form twice (downloads may be repeated).
 for (const form of document.querySelectorAll("form")) {
   form.addEventListener("submit", (event) => {
@@ -88,18 +99,36 @@ for (const region of document.querySelectorAll("[data-live]")) seen.set(region.i
 
 // A conversation follows what is new at its end, unless someone reads above.
 const chat = document.querySelector("[data-follow]");
-const toEnd = () => window.scrollTo(0, document.documentElement.scrollHeight);
+// On a small screen the whole page scrolls, else only the conversation.
+const pane = document.querySelector("[data-scroll]");
+const scroller = () =>
+  pane && getComputedStyle(pane).overflowY !== "visible" ? pane : document.documentElement;
+const toEnd = () => { scroller().scrollTop = scroller().scrollHeight; };
 if (chat) {
   history.scrollRestoration = "manual";
   toEnd();
 }
 
 async function refresh() {
-  const page = document.documentElement;
-  const atEnd = chat && page.scrollHeight - window.scrollY - window.innerHeight < 80;
+  const box = scroller();
+  const atEnd = chat && box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const going = await renew();
   if (atEnd) toEnd();
   return going;
+}
+
+const told = chat ? Array.from(chat.children, (item) => item.outerHTML) : [];
+function grow(region, fresh) {
+  const items = Array.from(fresh.children);
+  items.forEach((item, at) => {
+    if (told[at] === item.outerHTML) return;
+    told[at] = item.outerHTML;
+    const copy = item.cloneNode(true);
+    if (region.children[at]) region.children[at].replaceWith(copy);
+    else region.append(copy);
+  });
+  while (region.children.length > items.length) region.lastElementChild.remove();
+  told.length = items.length;
 }
 
 async function renew() {
@@ -128,6 +157,12 @@ async function renew() {
     const region = document.getElementById(id);
     const fresh = page.getElementById(id);
     if (!region || !fresh || fresh.innerHTML === before) continue;
+    // A conversation only grows: what was opened or marked in it stays.
+    if (region === chat) {
+      grow(region, fresh);
+      seen.set(id, fresh.innerHTML);
+      continue;
+    }
     // Do not pull a link or button from under someone's keyboard focus.
     if (region.contains(document.activeElement)) continue;
     // Nor close a form that someone has open.

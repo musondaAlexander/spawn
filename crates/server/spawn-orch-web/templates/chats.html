@@ -1,0 +1,9 @@
+<aside class="chats" aria-label="Conversations">
+  <a class="button plain" href="/assistant">New conversation</a>
+  <ul>
+    {% for chat in chats %}
+    <li><a href="/assistant/{{ chat.id }}"{% if chat.open %} aria-current="page"{% endif %}><strong>{{ chat.title }}</strong> <time data-unix="{{ chat.at }}">{{ chat.when }}</time></a></li>
+    {% endfor %}
+  </ul>
+  {% if can_set_up %}<a class="models" href="/assistant/models">Models</a>{% endif %}
+</aside>
