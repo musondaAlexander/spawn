@@ -296,12 +296,20 @@ impl NodeIdentity {
             let _ = std::fs::remove_file(&tmp);
             return result;
         }
-        std::fs::rename(&tmp, path).map_err(|source| {
-            let _ = std::fs::remove_file(&tmp);
-            IdentityError::Io {
-                path: path.to_path_buf(),
-                source,
+        // A link never replaces a key that somebody else wrote meanwhile, as
+        // renaming would. Where the disk knows no links, renaming has to do.
+        let placed = match std::fs::hard_link(&tmp, path) {
+            Err(err) if err.kind() != io::ErrorKind::AlreadyExists && !path.exists() => {
+                std::fs::rename(&tmp, path)
             }
+            placed => placed,
+        };
+        let _ = std::fs::remove_file(&tmp);
+        placed.map_err(|source| match source.kind() {
+            io::ErrorKind::AlreadyExists => IdentityError::AlreadyExists {
+                path: path.to_path_buf(),
+            },
+            _ => io_err(path)(source),
         })
     }
 
@@ -351,14 +359,22 @@ impl NodeIdentity {
             return Self::load(path).map(|identity| (identity, false));
         }
         let identity = Self::generate()?;
-        identity.save(path)?;
-        Ok((identity, true))
+        match identity.save(path) {
+            Ok(()) => Ok((identity, true)),
+            // Somebody else was first: theirs is the key.
+            Err(IdentityError::AlreadyExists { .. }) => {
+                Self::load(path).map(|identity| (identity, false))
+            }
+            Err(err) => Err(err),
+        }
     }
 }
 
 fn tmp_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".tmp-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    name.push(format!(".tmp-{}-{next}", std::process::id()));
     path.with_file_name(name)
 }
 
@@ -472,6 +488,32 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The service and an admin command may both be the first to start.
+    #[test]
+    fn everyone_who_creates_the_key_at_once_gets_the_same() {
+        for round in 0..20 {
+            let name = format!("spawn-key-{}-{round}", std::process::id());
+            let dir = std::env::temp_dir().join(name);
+            let path = dir.join("a.key");
+            let start = std::sync::Barrier::new(8);
+            let keys: Vec<_> = std::thread::scope(|scope| {
+                let all: Vec<_> = (0..8)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            NodeIdentity::load_or_create(&path).unwrap().0.fingerprint()
+                        })
+                    })
+                    .collect();
+                all.into_iter().map(|one| one.join().unwrap()).collect()
+            });
+            let kept = NodeIdentity::load(&path).unwrap().fingerprint();
+            assert!(keys.iter().all(|key| *key == kept));
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
 
     #[test]
     fn signatures_verify_and_tampering_is_detected() {
