@@ -2,6 +2,10 @@
 
 What changes for people who use Spawn, newest version first. Versions follow [semantic versioning](https://semver.org); before 1.0, any version may change how things work.
 
+## 0.5.1
+
+- On a new installation, two parts of Spawn starting at the same moment could each make a key, and the server's number shown could be wrong. The first key is now always kept. Existing installations were not affected.
+
 ## 0.5.0
 
 - **Assistant:** ask about your computers in the dashboard, or say what should be done. A model answers and runs the commands. Deletes, restarts and other risky commands wait until you choose *Run*.
