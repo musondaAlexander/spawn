@@ -69,5 +69,5 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 
 ## Found on 2026-12-28
 - RUSTSEC-2026-0724 (`zbus` 5, through egui's accessibility on Linux) is allowed in `deny.toml` with the user's OK: the Spawn window is released for Windows only, so nothing we ship contains it. Remove the exception when egui moves to a corrected `zbus`, or before the window is released for Linux.
-- The assistant's check does not hold creating a user or adding one to the administrators (`net user x /add`, `New-LocalUser`, `useradd`), nor running a script that was downloaded a step before. A hostile ticket would ask for just that. The user decides whether they wait for *Run*.
+- The assistant's check does not hold running a script that was downloaded a step before.
 - Delete conversations with the assistant after a while, as job output is (30 days).

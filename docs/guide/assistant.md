@@ -27,12 +27,13 @@ Commands run by themselves, with full rights, on the computers you can reach. Th
 - deleting files, settings or users, and removing programs
 - wiping or dividing disks
 - restarting a computer or turning it off
+- adding a user, or giving somebody more rights
 - weakening the antivirus or the firewall, or stopping Spawn
 - commands that hide what they do, or that cannot be read
 
 Choose **Do not run**, or write something else, and it is not run.
 
-**Know the limits.** Spawn recognises risky commands; it cannot know what every program or script does. Creating a user account, for example, does not wait. A model can misunderstand you, and text in a ticket or in a command's output can try to lead it. Try it on a computer that is not important first.
+**Know the limits.** Spawn recognises risky commands; it cannot know what every program or script does. A model can misunderstand you, and text in a ticket or in a command's output can try to lead it. Try it on a computer that is not important first.
 
 ## Who sees what
 

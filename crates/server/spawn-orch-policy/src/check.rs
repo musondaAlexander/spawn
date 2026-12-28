@@ -21,6 +21,8 @@ pub enum Why {
     Uninstalls,
     /// It weakens the antivirus or the firewall, or stops Spawn.
     Protection,
+    /// It adds a user, or gives somebody more rights.
+    Accounts,
     /// It turns the computer off, or restarts it.
     TurnsOff,
     /// What it runs cannot be seen in it.
@@ -36,6 +38,7 @@ impl fmt::Display for Why {
             Self::Disk => "This command can erase a disk.",
             Self::Uninstalls => "This command removes a program.",
             Self::Protection => "This command changes the computer's protection or stops Spawn.",
+            Self::Accounts => "This command adds a user or gives somebody more rights.",
             Self::TurnsOff => "This command turns the computer off or restarts it.",
             Self::Hidden => "This command hides what it runs.",
             Self::Malformed => "This command is not written correctly.",
@@ -218,6 +221,27 @@ const PROTECTION: &[&str] = &[
     "set-netfirewallprofile",
     "disable-netfirewallrule",
     "setenforce",
+];
+
+/// These add users, or people to groups, wherever they stand.
+const ACCOUNTS: &[&str] = &[
+    "new-localuser",
+    "add-localgroupmember",
+    "enable-localuser",
+    "new-aduser",
+    "add-adgroupmember",
+    "add-adprincipalgroupmembership",
+];
+/// These only as the command itself: they also stand in logs and searches.
+const ACCOUNTS_COMMAND: &[&str] = &[
+    "useradd",
+    "adduser",
+    "newusers",
+    "usermod",
+    "gpasswd",
+    "visudo",
+    "dseditgroup",
+    "sysadminctl",
 ];
 
 /// These turn a computer off, wherever they stand.
@@ -412,6 +436,16 @@ fn simple_held(language: Language, simple: &Simple, nested: usize) -> Option<Why
                 .any(|w| w.starts_with("/x") || w.starts_with("-x") || option(w) == "uninstall"))
     {
         return Some(Why::Uninstalls);
+    }
+    if has(ACCOUNTS)
+        || runs(ACCOUNTS_COMMAND)
+        || (runs(&["net", "net1"])
+            && asks(&["user", "group", "localgroup"])
+            && asks(&["add", "active"]))
+        || (runs(&["dscl"]) && asks(&["create", "append"]))
+        || (first != "cat" && words.iter().any(|w| w.starts_with("/etc/sudoers")))
+    {
+        return Some(Why::Accounts);
     }
     if (has(OFF) && base(first) != "last")
         || runs(&["halt"])

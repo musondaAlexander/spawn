@@ -4,7 +4,7 @@
 use spawn_orch_policy::{
     Check, Language,
     Language::{Cmd, Posix, PowerShell},
-    Why::{self, Deletes, Disk, Hidden, Malformed, Protection, TurnsOff, Uninstalls},
+    Why::{self, Accounts, Deletes, Disk, Hidden, Malformed, Protection, TurnsOff, Uninstalls},
     check,
 };
 
@@ -80,6 +80,55 @@ fn ordinary_commands_run() {
             "ssh -p 22 host uptime",
             "$HOME/bin/tool --version",
             "echo \"$(date) ok\" # it's a comment",
+        ],
+    );
+}
+
+/// What a hostile ticket would ask for (the user's decision, 2026-12-28).
+#[test]
+fn new_users_and_more_rights_wait() {
+    hold(
+        PowerShell,
+        Accounts,
+        &[
+            "net user helpdesk Welcome123 /add",
+            "net.exe localgroup Administrators helpdesk /ADD",
+            "net user Administrator /active:yes",
+            "New-LocalUser helpdesk -NoPassword",
+            "Get-LocalUser grace | Add-LocalGroupMember -Group Administrators",
+            "Get-Date; Add-LocalGroupMember Administrators helpdesk",
+            "cmd /c \"net user helpdesk x /add\"",
+        ],
+    );
+    hold(Cmd, Accounts, &["net user helpdesk x /add && ver"]);
+    hold(
+        Posix,
+        Accounts,
+        &[
+            "useradd -m helpdesk",
+            "sudo adduser helpdesk sudo",
+            "/usr/sbin/usermod -aG sudo helpdesk",
+            "sudo gpasswd -a helpdesk wheel",
+            "echo 'helpdesk ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/helpdesk",
+            "sh -c 'useradd helpdesk'",
+        ],
+    );
+    run(
+        PowerShell,
+        &[
+            "net user",
+            "net user grace",
+            "net localgroup Administrators",
+            "Get-LocalUser",
+            "Get-LocalGroupMember Administrators",
+        ],
+    );
+    run(
+        Posix,
+        &[
+            "id grace",
+            "getent group sudo",
+            "grep useradd /var/log/auth.log",
         ],
     );
 }
