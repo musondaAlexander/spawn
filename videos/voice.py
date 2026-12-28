@@ -7,7 +7,7 @@ several takes and keeps the best paced: a pause at each comma, none where
 there is no punctuation, and an unhurried speed. Then it evens out what is
 left: short pauses at commas are lengthened, stray ones shortened, and a
 hurried sentence is slowed a little. Pauses between sentences are longer than
-vidpipe's own. vidpipe itself and its settings are not changed.
+vidpipe's own. Every scene also gets the same colour range. vidpipe itself and its settings are not changed.
 """
 
 import re
@@ -17,6 +17,7 @@ from difflib import SequenceMatcher
 
 import numpy as np
 import vidpipe.shared.config as config
+from vidpipe.compose.video import Format
 from vidpipe.tts import audio
 from vidpipe.tts.cache import TakeNote
 from vidpipe.tts.check import TakeReview, hints_for, missing_words, pcm_16k
@@ -163,9 +164,16 @@ def speak(self, sentences, voice, original=Narrator.speak):
     return done
 
 
+def one_colour_range(self, original=Format._fit_filter):
+    # Recorded pages are JPEGs, in the full range; left so, the cards after
+    # them come out pale.
+    return original(self).replace(":force_original_aspect_ratio", ":out_range=tv:force_original_aspect_ratio", 1)
+
+
 if __name__ == "__main__":
     saved = config._user_overrides
     config._user_overrides = lambda: config._deep_merge(saved(), NARRATION)
+    Format._fit_filter = one_colour_range
     Narrator._best_take, Narrator.speak = best_take, speak
     from vidpipe.cli import app
 

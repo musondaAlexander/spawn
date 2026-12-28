@@ -4,7 +4,7 @@
 
 Needs the `vidpipe` program. Each run starts the demo dashboard (see
 docs/development.md), because its sign-in link works once and a recording
-changes its computers. The video about the three editions has a demo of its own,
+changes its computers. The videos in WITH_SERVER have a demo of their own,
 with a server and a controller. Title cards are drawn here, in the website's colours
 and type (needs Playwright). Everything it makes goes to target/videos/.
 """
@@ -48,14 +48,15 @@ class SignIn(http.server.BaseHTTPRequestHandler):
 
 TITLE_FONT = "barlow-semi-condensed-600.woff2"
 START = ["cargo", "test", "-p", "spawn-orchestrator", "--test", "dashboard", "demo", "--", "--ignored"]
-EDITIONS = "three-editions"
+# These use the demo with a server and a controller, and moving cards.
+WITH_SERVER = {"three-editions", "tickets-and-updates"}
 
 
 def start_demo(name):
     link = DEMO / "link"
     if link.exists():  # running already (for the Claude video): use it, leave it running
         return None, link.read_text(), (DEMO / "code").read_text()
-    demo = subprocess.Popen(["server_edition" if name == EDITIONS and part == "dashboard" else part for part in START], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    demo = subprocess.Popen(["server_edition" if name in WITH_SERVER and part == "dashboard" else part for part in START], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     while not link.exists() or not link.read_text():
         if demo.poll() is not None:
             sys.exit("the demo did not start; run it by hand to see why")
@@ -125,7 +126,7 @@ def cards(name, board):
             if scene["type"] != "title":
                 continue
             stem = OUT / f"{name}-card-{i}"
-            if name == EDITIONS:
+            if name in WITH_SERVER:
                 moving_card(page, scene, stem, site)
                 board["scenes"][i] = {"type": "clip", "file": f"{stem.name}.mp4", "narration": scene["narration"]}
                 continue
@@ -151,7 +152,7 @@ def main():
     text = (ROOT / "videos" / f"{name}.yaml").read_text(encoding="utf-8")
     OUT.mkdir(parents=True, exist_ok=True)
     demo, link, code = None, "http://127.0.0.1:1/", "000000000"
-    if action != "check" and "login: support" in text:
+    if action != "check" and "login: " in text:
         demo, link, code = start_demo(name)
     try:
         if demo and name == "claude":
@@ -159,13 +160,13 @@ def main():
         parts = urlsplit(link)
         text = text.replace("{{CODE}}", code)
         server = "http://127.0.0.1:1"
-        if name == EDITIONS and action != "check":
+        if name in WITH_SERVER and action != "check":
             text = text.replace("{{NUMBER}}", (DEMO / "number").read_text())
             to = urlsplit((DEMO / "server-link").read_text())
             server = f"{to.scheme}://{to.netloc}"
         board = yaml.safe_load(text.replace("{{SERVER}}", server))
         board["project"] = ROOT.as_posix()
-        if "login: support" in text:
+        if "login: " in text:
             board["app"] = {"url": f"{parts.scheme}://{parts.netloc}"}
             door = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SignIn)
             threading.Thread(target=door.serve_forever, daemon=True).start()

@@ -1,0 +1,73 @@
+title: What is new in Spawn 0.4
+slug: spawn-tickets-and-updates
+voice: ryan
+scenes:
+  - type: title
+    heading: "“Nothing prints.”\nNow they can\njust ask."
+    subheading: New in Spawn, up to version 0.4
+    window: help
+    narration:
+      - Something breaks, and the person at the computer does not know who to ask.
+      - Now they can ask right there, in Spawn.
+  - type: title
+    heading: "Ask for help"
+    subheading: In the Spawn window on their computer
+    window: help-pressed
+    narration:
+      - They press ask for help, write what is wrong, and send it.
+      - That is a ticket, and it goes straight to you or to your team's server.
+  - type: browser
+    login: server
+    url: "{{SERVER}}/"
+    narration:
+      - This is the new dashboard, where every computer is shown as a screen.
+      - A lit screen is online, and a flag means that someone there asks for help.
+      - Find a computer by its name, its person or its code.
+    actions:
+      - {at: 0, delay: 0.8, do: highlight, selector: "section[aria-labelledby=computers-title]"}
+      - {at: 1, delay: 1.5, do: highlight, selector: "a.tile:has(.flag) >> nth=0"}
+      - {at: 2, do: type, selector: "input[name=find]", value: "grace"}
+  - type: browser
+    login: server
+    url: "{{SERVER}}/tickets"
+    narration:
+      - Tickets shows who is waiting, and the longest wait comes first.
+      - Open one to read what happened.
+      - Then write your answer, and send it to their screen.
+      - When it is solved, you or they can close it.
+    actions:
+      - {at: 0, delay: 0.8, do: highlight, selector: "#live-tickets"}
+      - {at: 1, do: click, selector: "a.row:has-text('prints')"}
+      - {at: 2, do: fill, selector: "#text", value: "The print service had stopped. Please try again now."}
+      - {at: 2, delay: 2.2, do: click, selector: "form.run button"}
+      - {at: 3, do: hover, selector: "button:has-text('Close ticket')"}
+  - type: title
+    heading: "They read\nyour answer here"
+    subheading: And write back, or press Solved
+    window: answered-pressed
+    narration:
+      - They read your answer in the same window, and they can write back.
+      - That window can now be made larger too, up to the full screen.
+  - type: title
+    heading: "Ask Claude Code:\n“Are there any tickets?”"
+    subheading: "Or in a terminal: spawn ticket ls, show, reply and close"
+    narration:
+      - Tickets also work in a terminal, and with Claude Code.
+      - Claude can read them and look into the problem, and it is told to show you its answer before sending it.
+  - type: title
+    heading: "Updates from\ninside Spawn"
+    subheading: On your computer, and on the ones you help
+    window: update
+    narration:
+      - And from now on, Spawn tells you when there is a new version.
+      - Press update, and it installs itself.
+      - You can also update the computers you help, from the dashboard.
+      - Every download is checked against Spawn's own release key before it runs.
+  - type: title
+    heading: "Free and\nopen source"
+    subheading: musondaalexander.github.io/spawn
+    window: alone
+    narration:
+      - Install this version by hand once on every computer, and the next ones come from inside Spawn.
+      - It is free and open source, for Windows and Linux.
+      - It is still an early release, so use it only on computers you own or are trusted with.
