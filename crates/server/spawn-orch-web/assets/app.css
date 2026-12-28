@@ -220,6 +220,29 @@ main > .asks { margin: 0; max-width: none; padding-inline: 1rem; overflow: hidde
 .run textarea.words { font-family: var(--text); }
 .run:has(.words) { max-width: 44rem; }
 
+/* The assistant. A command is a strip of its computer's screen; one that waits
+   for a person takes the display. */
+.talk.wide { max-width: 52rem; }
+.talk.wide li { max-width: 100%; }
+.talk .ours { max-width: 85%; }
+.talk .looked { color: var(--soft); }
+.talk .ran, .now { width: 100%; justify-self: stretch; }
+.ran .bar { padding: .625rem 1rem; background: var(--well); color: var(--well-ink); border-radius: .375rem; }
+.ran .bar + pre { margin-top: -.5rem; border-top: 1px solid #344038; }
+.ran .bar:has(+ pre) { border-radius: .375rem .375rem 0 0; }
+.ran .cmd { flex: 1 1 20rem; font-family: var(--code); font-size: .9375rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ran pre { margin: 0; padding: .75rem 1rem; max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .875rem/1.5 var(--code); background: var(--well); color: var(--well-ink); border-radius: 0 0 .375rem .375rem; }
+.ran pre + pre { margin-top: -.25rem; border-radius: 0; border-left: 4px solid #f0917f; }
+.now { display: grid; gap: .75rem; max-width: 52rem; }
+#live-now { gap: 1rem; max-width: 52rem; }
+#live-now:not(:has(*)) { display: none; }
+.held .cmd { margin: 0; padding: .75rem 1rem; background: var(--lcd-well); border-radius: .25rem; font: 1.0625rem/1.5 var(--code); white-space: pre-wrap; overflow-wrap: anywhere; }
+.held button { color: #fff; background: var(--lcd-ink); border-color: var(--lcd-ink); }
+.held button.plain { background: transparent; color: var(--lcd-ink); }
+.run.compose { max-width: 52rem; }
+main > .compose { position: sticky; bottom: 0; padding-block: .75rem 1rem; background: var(--ground); }
+.compose .options .field { flex: 1 1 18rem; max-width: 26rem; }
+
 /* Adding one */
 .steps { display: grid; gap: 2rem; margin: 0; padding: 0; list-style: none; counter-reset: step; }
 .steps li { counter-increment: step; display: grid; gap: .625rem; padding-left: 3.5rem; position: relative; }
@@ -248,5 +271,6 @@ code { font-family: var(--code); font-size: .9375em; }
   .row .what { flex-basis: 100%; }
   .dial button { flex: 1; }
   .pair { grid-template-columns: 1fr; }
+  main > .compose { position: static; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

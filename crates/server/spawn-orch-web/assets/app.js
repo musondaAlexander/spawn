@@ -4,6 +4,7 @@
 "use strict";
 
 const REFRESH_MS = 2500;
+const BUSY_MS = 700; // while the assistant writes
 const MAX_SHOWN = 2000000; // characters of output kept in the page
 
 // A computer's code, or a server's number: digits only, in groups.
@@ -85,7 +86,23 @@ function say(text) {
 const seen = new Map();
 for (const region of document.querySelectorAll("[data-live]")) seen.set(region.id, region.innerHTML);
 
+// A conversation follows what is new at its end, unless someone reads above.
+const chat = document.querySelector("[data-follow]");
+const toEnd = () => window.scrollTo(0, document.documentElement.scrollHeight);
+if (chat) {
+  history.scrollRestoration = "manual";
+  toEnd();
+}
+
 async function refresh() {
+  const page = document.documentElement;
+  const atEnd = chat && page.scrollHeight - window.scrollY - window.innerHeight < 80;
+  const going = await renew();
+  if (atEnd) toEnd();
+  return going;
+}
+
+async function renew() {
   let response;
   try {
     response = await fetch(location.href, { headers: { "X-Spawn-Refresh": "1" } });
@@ -123,10 +140,11 @@ async function refresh() {
 }
 
 if (seen.size > 0) {
+  const pause = () => (document.querySelector("[data-busy]") ? BUSY_MS : REFRESH_MS);
   const loop = async () => {
-    if (document.hidden || (await refresh())) setTimeout(loop, REFRESH_MS);
+    if (document.hidden || (await refresh())) setTimeout(loop, pause());
   };
-  setTimeout(loop, REFRESH_MS);
+  setTimeout(loop, pause());
 }
 
 // Output: shown as it is printed, until the command ends.

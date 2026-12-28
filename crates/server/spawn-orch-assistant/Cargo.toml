@@ -21,7 +21,7 @@ spawn-orch-scheduler.workspace = true
 spawn-orch-tickets.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true
 webpki-roots.workspace = true
 zeroize.workspace = true

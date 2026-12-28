@@ -652,7 +652,7 @@ async fn the_assistant_works_through_the_scheduler_and_its_delete_waits() {
     let mut f = fixture().await;
     f.add_node("Studio PC").await;
     let tickets = Tickets::new(f.db.clone(), Arc::new(SystemClock), EventBus::new());
-    let hands = SpawnHands::new(f.scheduler.clone(), tickets);
+    let hands = SpawnHands::new(f.registry.clone(), f.scheduler.clone(), tickets);
     let assistant = Assistant::new(Arc::new(hands), f.db.clone(), Arc::new(SystemClock));
     let file = f.dir.path().join("old.txt");
     std::fs::write(&file, "x").unwrap();

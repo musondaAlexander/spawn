@@ -302,6 +302,8 @@ pub(super) struct Frame {
     pub(super) controllers: bool,
     /// Tickets that are not closed; `None` hides the page.
     pub(super) tickets: Option<i64>,
+    /// Offer the assistant.
+    pub(super) assistant: bool,
     /// A new version of Spawn, for whoever may install it.
     pub(super) update: Option<String>,
 }
@@ -318,6 +320,7 @@ impl Frame {
             can_join: person && signed.can_join,
             controllers: person && signed.place.is_some(),
             tickets: signed.tickets,
+            assistant: signed.assistant,
             update: signed.update.clone().filter(|_| person),
         }
     }

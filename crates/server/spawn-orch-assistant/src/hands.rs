@@ -3,7 +3,7 @@
 use std::{future::Future, pin::Pin, time::Duration};
 
 use serde_json::{Value, json};
-use spawn_orch_registry::{NodeFilter, Principal};
+use spawn_orch_registry::{AuthError, NodeFilter, Principal, Registry};
 use spawn_orch_scheduler::{
     ExecSpec, ExecUpdate, OutputSelect, OutputStream, Scheduler, SchedulerError, Shell,
 };
@@ -57,6 +57,7 @@ pub trait Hands: Send + Sync {
 /// [`Hands`] on this control machine's computers.
 #[derive(Clone)]
 pub struct SpawnHands {
+    registry: Registry,
     scheduler: Scheduler,
     tickets: Tickets,
 }
@@ -64,8 +65,12 @@ pub struct SpawnHands {
 impl SpawnHands {
     /// Through the scheduler, which records every command, and the tickets.
     #[must_use]
-    pub fn new(scheduler: Scheduler, tickets: Tickets) -> Self {
-        Self { scheduler, tickets }
+    pub fn new(registry: Registry, scheduler: Scheduler, tickets: Tickets) -> Self {
+        Self {
+            registry,
+            scheduler,
+            tickets,
+        }
     }
 
     async fn name_of(&self, by: &Principal, node_id: &str) -> String {
@@ -141,6 +146,15 @@ impl Hands for SpawnHands {
         stop: &'a Stop,
     ) -> Trying<'a> {
         Box::pin(async move {
+            // A turn can take long: whoever lost their access meanwhile runs
+            // nothing more.
+            let by = &self.registry.renew(by).await.map_err(|err| match err {
+                AuthError::Invalid => "the person's access has ended".to_owned(),
+                AuthError::Store(err) => {
+                    tracing::error!(%err, "cannot check the person's access");
+                    "Spawn had an error".to_owned()
+                }
+            })?;
             let spec = ExecSpec {
                 selector: cleared.computer().node_id.clone(),
                 command: cleared.command().to_owned(),

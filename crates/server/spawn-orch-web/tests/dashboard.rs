@@ -27,6 +27,7 @@ use axum::{
 };
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use spawn_core::identity::NodeIdentity;
+use spawn_orch_assistant::{Assistant, Chats, Models, SpawnHands};
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::{
     Enrolment, IssueApiToken, NewInstallerToken, NodeStatus, Principal, Registry, Role, Scope,
@@ -181,6 +182,7 @@ async fn app_with(calls: Option<(Caller, String)>) -> App {
         spawn_orch_registry::migrator(),
         spawn_orch_scheduler::migrator(),
         spawn_orch_tickets::migrator(),
+        spawn_orch_assistant::migrator(),
     ])
     .await
     .unwrap();
@@ -196,6 +198,14 @@ async fn app_with(calls: Option<(Caller, String)>) -> App {
         Arc::new(Sessions::default()),
         dir.path().to_path_buf(),
     );
+    let tickets = Tickets::new(db.clone(), Arc::new(SystemClock), events);
+    let hands = SpawnHands::new(registry.clone(), scheduler.clone(), tickets.clone());
+    let chats = Chats::new(
+        Assistant::new(Arc::new(hands), db.clone(), Arc::new(SystemClock)),
+        Models::new(db.clone(), Arc::new(SystemClock)),
+        db.clone(),
+        Arc::new(SystemClock),
+    );
     let updates = Arc::new(NewVersion::default());
     let dashboard = Dashboard::new(
         registry.clone(),
@@ -204,7 +214,8 @@ async fn app_with(calls: Option<(Caller, String)>) -> App {
         Arc::new(Setup),
         calls,
     )
-    .with_tickets(Tickets::new(db.clone(), Arc::new(SystemClock), events))
+    .with_tickets(tickets)
+    .with_assistant(chats)
     .with_updates(updates.clone());
     let (api, _upkeep) = router(
         WebState::new(metrics_handle(), Vec::new(), registry.clone())
@@ -503,6 +514,9 @@ async fn every_page_and_form_needs_a_session() {
         "/add".into(),
         "/tickets".into(),
         "/tickets/k_1".into(),
+        "/assistant".into(),
+        "/assistant/models".into(),
+        "/assistant/a_1".into(),
         format!("/connect/{id}"),
         format!("/computers/{id}"),
         "/calls/c_1".into(),
@@ -545,14 +559,21 @@ fn forms(id: &str) -> Vec<String> {
         "/tickets/k_1/reply".into(),
         "/tickets/k_1/take".into(),
         "/tickets/k_1/close".into(),
+        "/assistant".into(),
+        "/assistant/models".into(),
+        "/assistant/models/m_1/remove".into(),
+        "/assistant/a_1/say".into(),
+        "/assistant/a_1/run".into(),
+        "/assistant/a_1/refuse".into(),
+        "/assistant/a_1/stop".into(),
+        "/assistant/a_1/delete".into(),
         "/update".into(),
         "/update/look".into(),
         "/logout".into(),
     ]
 }
 
-const FIELDS: &str =
-    "text=hello&name=PC&device_type=laptop&purpose=support&reason=r&command=whoami&code=1";
+const FIELDS: &str = "held=0-0-n_1&model=m_1&address=http://127.0.0.1:9&text=hello&name=PC&device_type=laptop&purpose=support&reason=r&command=whoami&code=1";
 
 /// Another website open in the same browser cannot use the dashboard, even
 /// if the browser sent the cookie.
@@ -649,6 +670,8 @@ async fn permissions_are_the_tokens() {
         format!("/connect/{id}/refuse"),
         format!("/computers/{active}/remove"),
         format!("/computers/{active}/rename"),
+        "/assistant/models".into(),
+        "/assistant/models/m_1/remove".into(),
     ] {
         let answer = app.submit(&tech, &path, FIELDS).await;
         assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
@@ -671,6 +694,14 @@ async fn permissions_are_the_tokens() {
         "/tickets/k_1/reply".into(),
         "/tickets/k_1/take".into(),
         "/tickets/k_1/close".into(),
+        "/assistant".into(),
+        "/assistant/models".into(),
+        "/assistant/models/m_1/remove".into(),
+        "/assistant/a_1/say".into(),
+        "/assistant/a_1/run".into(),
+        "/assistant/a_1/refuse".into(),
+        "/assistant/a_1/stop".into(),
+        "/assistant/a_1/delete".into(),
     ] {
         let answer = app.submit(&viewer, &path, FIELDS).await;
         assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
@@ -683,6 +714,9 @@ async fn permissions_are_the_tokens() {
         "/add",
         "/tickets",
         "/tickets/k_1",
+        "/assistant",
+        "/assistant/models",
+        "/assistant/a_1",
     ] {
         let answer = app.open(path, Some(&viewer.cookie)).await;
         assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
@@ -693,6 +727,10 @@ async fn permissions_are_the_tokens() {
     assert_eq!(page.status, StatusCode::OK);
     assert!(!page.text.contains("Run a command") && !page.text.contains("Remove this"));
     assert!(!page.text.contains("href=\"/tickets\""), "nor tickets");
+    assert!(
+        !page.text.contains("href=\"/assistant\""),
+        "nor the assistant"
+    );
 
     assert_eq!(app.status(&id).await, NodeStatus::Pending);
     assert_eq!(app.status(&active).await, NodeStatus::Active);
@@ -926,4 +964,74 @@ async fn only_those_who_may_approve_can_call() {
         .await;
     assert!(answer.location().starts_with("/calls/"));
     assert_eq!(app.audited("node.ask").await.len(), 2);
+}
+
+/// Models are set up on their own page. A key is taken, never shown.
+#[tokio::test]
+async fn models_are_set_up_and_a_key_is_never_shown() {
+    let app = app().await;
+    let admin = owner(&app).await;
+    let home = app.open("/assistant", Some(&admin.cookie)).await;
+    assert!(
+        home.text.contains("href=\"/assistant/models\""),
+        "it says what is missing"
+    );
+
+    let path = "/assistant/models";
+    let wrong = "name=Far&address=http://192.168.1.5:8080&key=sk-secret-4711";
+    let answer = app.submit(&admin, path, wrong).await;
+    assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(answer.text.contains("use https") && answer.text.contains("192.168.1.5"));
+    assert!(!answer.text.contains("sk-secret"));
+    for fields in [
+        "name=<b>Far&address=https://api.example.com/v1&model=big&key=sk-secret-4711",
+        "name=Near&address=http://127.0.0.1:9",
+    ] {
+        let answer = app.submit(&admin, path, fields).await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.text);
+    }
+    let page = app.open(path, Some(&admin.cookie)).await;
+    assert!(page.text.contains("big, with a key") && !page.text.contains("<b>Far"));
+    let home = app.open("/assistant", Some(&admin.cookie)).await;
+    assert!(
+        home.text.contains("sent to api.example.com"),
+        "{}",
+        home.text
+    );
+    assert!(home.text.contains("Near, on this computer"));
+    for text in [&page.text, &home.text] {
+        assert!(!text.contains("sk-secret"));
+    }
+
+    // A model that does not answer is explained in the conversation, and a
+    // message that cannot be sent is not lost.
+    let near = home.text.split("Near, on").next().unwrap();
+    let near = near.rsplit("value=\"").next().unwrap();
+    let near = near.split('"').next().unwrap();
+    let answer = app
+        .submit(&admin, "/assistant", "model=m_gone&text=who is there")
+        .await;
+    assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(answer.text.contains("who is there") && answer.text.contains("No such model"));
+    let fields = format!("model={near}&text=<i>hello");
+    let answer = app.submit(&admin, "/assistant", &fields).await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.text);
+    let chat = answer.headers[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let page = loop {
+        let page = app.open(&chat, Some(&admin.cookie)).await;
+        assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+        if !page.text.contains("data-busy") {
+            break page.text;
+        }
+        assert!(std::time::Instant::now() < deadline, "{}", page.text);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(
+        page.contains("cannot be reached") && !page.contains("<i>hello"),
+        "{page}"
+    );
 }

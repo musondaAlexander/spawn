@@ -20,6 +20,7 @@ use spawn_core::{
     paths,
     update::{Source, run_setup},
 };
+use spawn_orch_assistant::{Assistant, Chats, Models, SpawnHands};
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::Registry;
 use spawn_orch_relay::{CodeDirectory, Relay, RelayConfig, Relays, server_number};
@@ -432,6 +433,15 @@ pub async fn serve(
         })
     };
 
+    let hands = SpawnHands::new(registry.clone(), scheduler.clone(), tickets.clone());
+    let chats = Chats::new(
+        Assistant::new(Arc::new(hands), db.clone(), Arc::new(SystemClock)),
+        Models::new(db.clone(), Arc::new(SystemClock)),
+        db.clone(),
+        Arc::new(SystemClock),
+    );
+    chats.recover().await.context("recovering conversations")?;
+
     let checks: Vec<Arc<dyn ReadinessCheck>> = vec![
         Arc::new(DatabaseReachable(db_reachable)),
         Arc::new(RelayAccepting(relay.accepting())),
@@ -463,6 +473,7 @@ pub async fn serve(
                     calls,
                 )
                 .with_tickets(tickets.clone())
+                .with_assistant(chats.clone())
             };
             let mut dashboard = new(Some((relay.caller(), machine_name().unwrap_or_default())));
             if config.server {

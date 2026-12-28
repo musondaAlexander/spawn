@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Assistant</h1>
+<p class="intro">Ask about your computers, or say what should be done on them. The assistant runs commands by itself. Deletes, restarts and other risky ones wait for you.</p>
+{% if models.is_empty() %}
+<p class="empty">{% if can_set_up %}It needs a model first: one that runs on this computer, or one from a provider.{% else %}No model is set up yet. Ask an administrator to add one.{% endif %}</p>
+{% if can_set_up %}<p><a class="button" href="/assistant/models">Add a model</a></p>{% endif %}
+{% else %}
+<form class="run compose" method="post" action="/assistant">
+  <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+  <h2><label for="text">What do you need?</label></h2>
+  <textarea class="words" id="text" name="text" rows="3" maxlength="8000" required autofocus data-enter-sends{% if error.is_some() %} aria-describedby="text-wrong"{% endif %}>
+{{ text }}</textarea>
+  {% if let Some(error) = error %}<p class="wrong" id="text-wrong" role="alert">{{ error }}</p>{% endif %}
+  <div class="options">
+    <p class="field"><label for="model">Model</label>
+    <select id="model" name="model">{% for model in models %}<option value="{{ model.id }}"{% if model.chosen %} selected{% endif %}>{{ model.words }}</option>{% endfor %}</select></p>
+    <button>Ask</button>
+  </div>
+</form>
+{% endif %}
+{% if !chats.is_empty() %}
+<section aria-labelledby="chats-title">
+  <h2 id="chats-title">Your conversations</h2>
+  <ul class="rows">
+    {% for chat in chats %}
+    <li><a class="row" href="/assistant/{{ chat.id }}">
+      <span class="what"><strong>{{ chat.title }}</strong> <span><time data-unix="{{ chat.at }}">{{ chat.when }}</time></span></span>
+    </a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% if can_set_up && !models.is_empty() %}<p><a href="/assistant/models">Set up models</a></p>{% endif %}
+{% endblock %}

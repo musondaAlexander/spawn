@@ -5485,6 +5485,7 @@ dependencies = [
  "sha2",
  "spawn-api",
  "spawn-core",
+ "spawn-orch-assistant",
  "spawn-orch-audit",
  "spawn-orch-kernel",
  "spawn-orch-registry",

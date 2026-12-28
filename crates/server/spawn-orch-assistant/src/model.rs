@@ -2,6 +2,7 @@
 
 use std::{fmt, future::Future, pin::Pin};
 
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
@@ -31,7 +32,7 @@ impl fmt::Debug for Key {
 }
 
 /// One part of a conversation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Message {
     /// Spawn's instructions.
     Instructions(String),
@@ -60,7 +61,7 @@ pub struct Tool {
 }
 
 /// The model asks for a tool. Nothing has been checked yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
     /// Names it in the conversation.
     pub id: String,
@@ -71,7 +72,7 @@ pub struct Call {
 }
 
 /// What a model answers: words, tools it asks for, or both.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
     /// Its words.
     pub text: String,

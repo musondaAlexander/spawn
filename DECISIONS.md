@@ -254,3 +254,11 @@ The plan said that commands run as a user `assistant`. They run as the person in
 - **The whole name of one computer, or nothing runs.** A name that only sounds like a computer's is refused, with the list.
 - **What waits is not stored apart:** it is the first tool call in the conversation without a result. Writing something else instead of deciding means that it is not run.
 - **Accepted:** the model reads what computers print and what people write in tickets, and text there may try to lead it. The instructions tell it not to follow such text, which is no protection; the check is.
+
+### 2026-12-28: Conversations with the assistant are saved, and belong to one person
+They hold what commands printed, so nobody else sees them, administrators included; the person can delete them for good. What ran stays in the job history and the audit log.
+- **A turn goes on in the service** when the page is closed. One turn at a time for each conversation, eight in all.
+- **After a restart of Spawn** a command that was cut off is marked "not known whether this ran" and never offered again. A command that only waited still waits.
+- **Access is checked again before every command:** a turn can outlast the token it began with.
+- **The page asks for news** every 0.7 seconds while the assistant works, with the refresh that every page has. **Rejected:** a stream of its own, which would be a second way to do the same.
+- **No setting to keep conversations for a limited time yet** (BACKLOG).

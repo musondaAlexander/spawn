@@ -1,0 +1,548 @@
+//! The assistant's pages: conversations, the command that waits for a
+//! person, and the models. HUMAN-EYES PATH (AGENT.md §3.3): *Run* is here.
+//! The rules are the assistant module's; what models write and computers
+//! print is untrusted and only ever shown as text.
+
+use askama::Template;
+use axum::{
+    Extension,
+    extract::{Path, State as Shared},
+    http::StatusCode,
+    response::Response,
+};
+use serde::Deserialize;
+use spawn_orch_assistant::{
+    Chats, ChatsError, Decision, Did, Entry, Key, ModelsError, NewModel, Saved, View, WorkError,
+    Working,
+};
+use spawn_orch_registry::Scope;
+use spawn_orch_scheduler::JobStatus;
+
+use super::{
+    Checked, Dashboard, Nothing, Signed,
+    pages::{Frame, Problem, now, page, see_other},
+    view::{self, State},
+};
+
+const NO_ACCESS: &str = "Your account cannot run commands, so it cannot use the assistant. Ask an administrator for \
+     access.";
+
+impl From<ModelsError> for Problem {
+    fn from(err: ModelsError) -> Self {
+        match err {
+            ModelsError::Forbidden(Scope::NodeApprove) => {
+                Self::forbidden("Only an administrator can set up models.")
+            }
+            ModelsError::Forbidden(_) => Self::forbidden(NO_ACCESS),
+            ModelsError::NotFound => Self::not_found("model"),
+            ModelsError::Store(_) | ModelsError::Audit(_) => {
+                tracing::error!(%err, "dashboard: a model could not be read or changed");
+                Self::internal()
+            }
+            _ => Self::invalid(words(&err)),
+        }
+    }
+}
+
+impl From<ChatsError> for Problem {
+    fn from(err: ChatsError) -> Self {
+        match err {
+            ChatsError::NotFound => Self::not_found("conversation"),
+            ChatsError::Model(err) => err.into(),
+            ChatsError::Work(WorkError::Forbidden(_)) => Self::forbidden(NO_ACCESS),
+            ChatsError::Store(_)
+            | ChatsError::Audit(_)
+            | ChatsError::Work(WorkError::Store(_) | WorkError::Audit(_)) => {
+                tracing::error!(%err, "dashboard: a conversation could not be read or changed");
+                Self::internal()
+            }
+            _ => Self::invalid(words(&err)),
+        }
+    }
+}
+
+/// An error as a sentence.
+fn words(err: &impl std::fmt::Display) -> String {
+    let text = err.to_string();
+    let mut chars = text.chars();
+    let first: String = chars
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .collect();
+    format!("{first}{}.", chars.as_str())
+}
+
+/// What the person can put right on the page they are on.
+fn on_the_page(err: ChatsError) -> Result<String, Problem> {
+    match err {
+        ChatsError::Working
+        | ChatsError::Busy
+        | ChatsError::Full
+        | ChatsError::Work(WorkError::Text)
+        | ChatsError::Model(ModelsError::NotFound) => Ok(words(&err)),
+        other => Err(other.into()),
+    }
+}
+
+fn service(dashboard: &Dashboard) -> Result<&Chats, Problem> {
+    let chats = dashboard.0.chats.as_ref();
+    chats.ok_or_else(|| Problem::not_found("page"))
+}
+
+/// A model to choose, with where the conversation goes.
+struct Choice {
+    id: String,
+    words: String,
+    chosen: bool,
+}
+
+async fn choices(
+    chats: &Chats,
+    signed: &Signed,
+    chosen: Option<&str>,
+) -> Result<Vec<Choice>, Problem> {
+    let place = signed.place.as_deref().unwrap_or("this computer");
+    let models = chats.models().list(&signed.principal).await?;
+    Ok(models
+        .into_iter()
+        .map(|model| Choice {
+            words: if model.address.is_here() {
+                format!("{}, on {place}", model.name)
+            } else {
+                format!("{}, sent to {}", model.name, model.address.host())
+            },
+            chosen: chosen == Some(model.model_id.as_str()),
+            id: model.model_id,
+        })
+        .collect())
+}
+
+struct Row {
+    id: String,
+    title: String,
+    when: String,
+    at: i64,
+}
+
+#[derive(Template)]
+#[template(path = "assistant.html")]
+struct HomePage {
+    frame: Frame,
+    models: Vec<Choice>,
+    chats: Vec<Row>,
+    can_set_up: bool,
+    text: String,
+    error: Option<String>,
+}
+
+async fn home_page(
+    dashboard: &Dashboard,
+    signed: &Signed,
+    model: Option<&str>,
+    text: String,
+    error: Option<String>,
+) -> Result<Response, Problem> {
+    let chats = service(dashboard)?;
+    let list = chats.list(&signed.principal).await?;
+    let last = model.or_else(|| list.first().map(|chat| chat.model_id.as_str()));
+    let models = choices(chats, signed, last).await?;
+    let now = now();
+    let status = if error.is_some() {
+        StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        StatusCode::OK
+    };
+    page(
+        status,
+        &HomePage {
+            frame: Frame::new("Assistant", "assistant", signed),
+            models,
+            chats: list
+                .into_iter()
+                .map(|chat| Row {
+                    id: chat.chat_id,
+                    title: chat.title,
+                    when: view::ago(chat.updated_at.0, now),
+                    at: chat.updated_at.0,
+                })
+                .collect(),
+            can_set_up: signed.principal.has(Scope::NodeApprove),
+            text,
+            error,
+        },
+    )
+}
+
+pub(super) async fn home(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+) -> Result<Response, Problem> {
+    home_page(&dashboard, &signed, None, String::new(), None).await
+}
+
+#[derive(Deserialize)]
+pub(super) struct SayForm {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    model: String,
+}
+
+pub(super) async fn start(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Checked(form): Checked<SayForm>,
+) -> Result<Response, Problem> {
+    let chats = service(&dashboard)?;
+    match chats
+        .start(&signed.principal, &form.model, &form.text)
+        .await
+    {
+        Ok(id) => Ok(see_other(&format!("/assistant/{id}"))),
+        Err(err) => {
+            let error = Some(on_the_page(err)?);
+            home_page(&dashboard, &signed, Some(&form.model), form.text, error).await
+        }
+    }
+}
+
+enum Part {
+    Person(String),
+    Model(String),
+    Looked(String),
+    Command {
+        computer: String,
+        command: String,
+        state: State,
+        note: String,
+        job: Option<String>,
+        output: String,
+        errors: String,
+    },
+}
+
+impl From<Entry> for Part {
+    fn from(entry: Entry) -> Self {
+        let (computer, command, did) = match entry {
+            Entry::Person(text) => return Self::Person(text),
+            Entry::Model(text) => return Self::Model(text),
+            Entry::Looked(text) => return Self::Looked(text),
+            Entry::Command {
+                computer,
+                command,
+                did,
+            } => (computer, command, did),
+        };
+        match did {
+            Did::Ran {
+                job_id,
+                status,
+                exit_code,
+                output,
+                errors,
+            } => Self::Command {
+                computer,
+                command,
+                state: JobStatus::parse(&status).map_or_else(
+                    || State {
+                        words: "It is not known how it ended".into(),
+                        class: "bad",
+                    },
+                    |status| view::ended(status, exit_code.and_then(|code| code.try_into().ok())),
+                ),
+                note: String::new(),
+                job: Some(job_id),
+                output: output.trim_end().to_owned(),
+                errors: errors.trim_end().to_owned(),
+            },
+            Did::Not(why) => Self::Command {
+                computer,
+                command,
+                state: State {
+                    words: "Not run".into(),
+                    class: "off",
+                },
+                note: why,
+                job: None,
+                output: String::new(),
+                errors: String::new(),
+            },
+        }
+    }
+}
+
+struct Waits {
+    id: String,
+    computer: String,
+    command: String,
+    why: String,
+}
+
+#[derive(Template)]
+#[template(path = "chat.html")]
+struct ChatPage {
+    frame: Frame,
+    id: String,
+    title: String,
+    parts: Vec<Part>,
+    working: Option<Working>,
+    held: Option<Waits>,
+    note: Option<String>,
+    models: Vec<Choice>,
+    text: String,
+    error: Option<String>,
+}
+
+async fn chat_page(
+    dashboard: &Dashboard,
+    signed: &Signed,
+    id: &str,
+    model: Option<&str>,
+    text: String,
+    error: Option<String>,
+) -> Result<Response, Problem> {
+    let chats = service(dashboard)?;
+    let View {
+        chat,
+        entries,
+        working,
+        held,
+    } = chats.get(&signed.principal, id).await?;
+    let models = choices(chats, signed, model.or(Some(&chat.model_id))).await?;
+    let status = if error.is_some() {
+        StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        StatusCode::OK
+    };
+    page(
+        status,
+        &ChatPage {
+            frame: Frame::new(chat.title.clone(), "assistant", signed),
+            id: chat.chat_id,
+            title: chat.title,
+            parts: entries.into_iter().map(Part::from).collect(),
+            note: chat.note.filter(|_| working.is_none()),
+            working,
+            held: held.map(|held| Waits {
+                id: held.id,
+                computer: held.computer.name,
+                command: held.command,
+                why: held.why.to_string(),
+            }),
+            models,
+            text,
+            error,
+        },
+    )
+}
+
+pub(super) async fn chat(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+) -> Result<Response, Problem> {
+    chat_page(&dashboard, &signed, &id, None, String::new(), None).await
+}
+
+pub(super) async fn say(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(form): Checked<SayForm>,
+) -> Result<Response, Problem> {
+    let said = service(&dashboard)?
+        .say(&signed.principal, &id, &form.model, &form.text)
+        .await;
+    match said {
+        Ok(()) => Ok(see_other(&format!("/assistant/{id}"))),
+        Err(err) => {
+            let error = Some(on_the_page(err)?);
+            chat_page(
+                &dashboard,
+                &signed,
+                &id,
+                Some(&form.model),
+                form.text,
+                error,
+            )
+            .await
+        }
+    }
+}
+
+/// Names the command that was on the page, so no other is decided.
+#[derive(Deserialize)]
+pub(super) struct HeldForm {
+    held: String,
+}
+
+async fn decide(
+    dashboard: &Dashboard,
+    signed: &Signed,
+    id: &str,
+    held: &str,
+    decision: Decision,
+) -> Result<Response, Problem> {
+    service(dashboard)?
+        .decide(&signed.principal, id, held, decision)
+        .await?;
+    Ok(see_other(&format!("/assistant/{id}")))
+}
+
+pub(super) async fn run(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(form): Checked<HeldForm>,
+) -> Result<Response, Problem> {
+    decide(&dashboard, &signed, &id, &form.held, Decision::Run).await
+}
+
+pub(super) async fn refuse(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(form): Checked<HeldForm>,
+) -> Result<Response, Problem> {
+    decide(&dashboard, &signed, &id, &form.held, Decision::DoNotRun).await
+}
+
+pub(super) async fn stop(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(Nothing {}): Checked<Nothing>,
+) -> Result<Response, Problem> {
+    service(&dashboard)?.stop(&signed.principal, &id).await?;
+    Ok(see_other(&format!("/assistant/{id}")))
+}
+
+pub(super) async fn delete(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(Nothing {}): Checked<Nothing>,
+) -> Result<Response, Problem> {
+    service(&dashboard)?.delete(&signed.principal, &id).await?;
+    Ok(see_other("/assistant"))
+}
+
+struct ModelRow {
+    id: String,
+    name: String,
+    address: String,
+    model: String,
+    has_key: bool,
+}
+
+impl From<Saved> for ModelRow {
+    fn from(model: Saved) -> Self {
+        Self {
+            id: model.model_id,
+            name: model.name,
+            address: model.address.to_string(),
+            model: model.model,
+            has_key: model.has_key,
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "models.html")]
+struct ModelsPage {
+    frame: Frame,
+    models: Vec<ModelRow>,
+    name: String,
+    address: String,
+    model: String,
+    error: Option<String>,
+}
+
+/// No `Debug`: it holds a key.
+#[derive(Default, Deserialize)]
+pub(super) struct ModelForm {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    address: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    key: String,
+}
+
+async fn models_page(
+    dashboard: &Dashboard,
+    signed: &Signed,
+    form: ModelForm,
+    error: Option<String>,
+) -> Result<Response, Problem> {
+    if !signed.principal.has(Scope::NodeApprove) {
+        return Err(ModelsError::Forbidden(Scope::NodeApprove).into());
+    }
+    let models = service(dashboard)?.models().list(&signed.principal).await?;
+    let status = if error.is_some() {
+        StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        StatusCode::OK
+    };
+    page(
+        status,
+        &ModelsPage {
+            frame: Frame::new("Models", "assistant", signed),
+            models: models.into_iter().map(ModelRow::from).collect(),
+            name: form.name,
+            address: form.address,
+            model: form.model,
+            error,
+        },
+    )
+}
+
+pub(super) async fn models(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+) -> Result<Response, Problem> {
+    models_page(&dashboard, &signed, ModelForm::default(), None).await
+}
+
+pub(super) async fn add_model(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Checked(form): Checked<ModelForm>,
+) -> Result<Response, Problem> {
+    let models = service(&dashboard)?.models();
+    let key = Key::new(&form.key);
+    if key.is_none() && !form.key.trim().is_empty() {
+        let error = "That is no API key: it has spaces or unusual characters in it.".to_owned();
+        return models_page(&dashboard, &signed, form, Some(error)).await;
+    }
+    let new = NewModel {
+        name: &form.name,
+        address: &form.address,
+        model: &form.model,
+        key,
+    };
+    match models.add(&signed.principal, new).await {
+        Ok(_) => Ok(see_other("/assistant/models")),
+        Err(
+            err @ (ModelsError::Name
+            | ModelsError::Model
+            | ModelsError::Address(_)
+            | ModelsError::TooMany),
+        ) => models_page(&dashboard, &signed, form, Some(words(&err))).await,
+        Err(err) => Err(err.into()),
+    }
+}
+
+pub(super) async fn remove_model(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(Nothing {}): Checked<Nothing>,
+) -> Result<Response, Problem> {
+    let models = service(&dashboard)?.models();
+    models.remove(&signed.principal, &id).await?;
+    Ok(see_other("/assistant/models"))
+}

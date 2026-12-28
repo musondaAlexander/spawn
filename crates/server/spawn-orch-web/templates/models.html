@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<p class="back"><a href="/assistant">Assistant</a></p>
+<h1>Models</h1>
+<p class="intro">The assistant works with any model that offers the OpenAI-style API: llama.cpp, Ollama and LM Studio on your own computer, or a provider on the internet.</p>
+{% if !models.is_empty() %}
+<ul class="rows">
+  {% for model in models %}
+  <li class="row">
+    <span class="what"><strong>{{ model.name }}</strong> <span>{{ model.address }}{% if !model.model.is_empty() %}, {{ model.model }}{% endif %}{% if model.has_key %}, with a key{% endif %}</span></span>
+    <form method="post" action="/assistant/models/{{ model.id }}/remove"><input type="hidden" name="csrf" value="{{ frame.csrf }}"><button class="danger" aria-label="Remove {{ model.name }}">Remove</button></form>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+<section aria-labelledby="add-title">
+  <h2 id="add-title">Add a model</h2>
+  <form class="sheet" method="post" action="/assistant/models">
+    <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+    {% if let Some(error) = error %}<p class="wrong" role="alert">{{ error }}</p>{% endif %}
+    <p class="field"><label for="name">Name</label><input id="name" name="name" maxlength="60" value="{{ name }}" required></p>
+    <p class="field"><label for="address">Address</label><input id="address" name="address" class="mono" value="{{ address }}" placeholder="http://127.0.0.1:8080" required aria-describedby="address-help"></p>
+    <p class="help" id="address-help">A model on the computer that runs Spawn Control starts with http://127.0.0.1. Any other needs https, and is sent the conversation with everything the commands in it print.</p>
+    <p class="field"><label for="model">Model <span>(as the provider calls it; llama.cpp needs none)</span></label><input id="model" name="model" class="mono" maxlength="200" value="{{ model }}"></p>
+    <p class="field"><label for="key">API key <span>(if it needs one)</span></label><input id="key" name="key" type="password" autocomplete="off" aria-describedby="key-help"></p>
+    <p class="help" id="key-help">Spawn does not show it again.</p>
+    <p class="actions"><button>Add model</button></p>
+  </form>
+</section>
+{% endblock %}

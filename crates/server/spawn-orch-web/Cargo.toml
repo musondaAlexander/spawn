@@ -18,6 +18,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 spawn-api.workspace = true
+spawn-orch-assistant.workspace = true
 spawn-orch-registry.workspace = true
 spawn-orch-relay.workspace = true
 spawn-orch-scheduler.workspace = true

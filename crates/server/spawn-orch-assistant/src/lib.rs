@@ -10,11 +10,14 @@
 //! - [`Assistant`]: the loop between a person, a model and the tools. A
 //!   command reaches a computer only as [`Cleared`]: the check let it run, or
 //!   a person did.
+//! - [`Chats`]: saved conversations, each of one person, and the turns that
+//!   work on them in the background.
 //! - [`Hands`]: what the tools do. [`SpawnHands`] works through the scheduler
 //!   and the tickets, with the rights of the person who asks.
 
 mod address;
 mod chat_api;
+mod chats;
 mod clear;
 mod hands;
 mod model;
@@ -23,6 +26,7 @@ mod work;
 
 pub use address::{Address, AddressError};
 pub use chat_api::ChatApi;
+pub use chats::{Chat, Chats, ChatsError, Did, Entry, View, Working};
 pub use clear::{Cleared, Computer};
 pub use hands::{Hands, Part, SpawnHands, Trying};
 pub use model::{Answer, Answering, Call, Key, Message, Model, ModelError, Request, Tool};

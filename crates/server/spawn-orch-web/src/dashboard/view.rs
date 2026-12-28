@@ -106,11 +106,16 @@ fn first_connection_due(approved: Option<i64>, seen: Option<i64>, now: i64) -> b
 
 /// What became of a command on a computer.
 pub(super) fn outcome(run: &NodeRun) -> State {
-    match run.status {
+    ended(run.status, run.exit_code)
+}
+
+/// How a command stands, or ended.
+pub(super) fn ended(status: JobStatus, exit_code: Option<i32>) -> State {
+    match status {
         JobStatus::Running => state("Running", "busy"),
         JobStatus::Ok => state("Finished", "live"),
         JobStatus::Failed => state(
-            run.exit_code.map_or_else(
+            exit_code.map_or_else(
                 || "Could not start".to_owned(),
                 |code| format!("Finished with an error (code {code})"),
             ),

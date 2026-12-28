@@ -16,6 +16,7 @@
 //! - **Hostile names and output:** templates escape everything, output is
 //!   added as text, and the content security policy allows no inline script.
 
+mod assistant;
 mod pages;
 mod server;
 mod sessions;
@@ -40,6 +41,7 @@ use axum::{
 };
 use serde::Deserialize;
 use spawn_api::{ApiError, ErrorCode, dashboard::DashboardLink};
+use spawn_orch_assistant::Chats;
 use spawn_orch_registry::{AuthError, Principal, Registry};
 use spawn_orch_relay::{Caller, Uplink};
 use spawn_orch_scheduler::Scheduler;
@@ -125,6 +127,7 @@ struct Inner {
     /// This machine's own connect code, for a server to compare.
     own_code: String,
     tickets: Option<Tickets>,
+    chats: Option<Chats>,
     updates: Option<Arc<dyn Updates>>,
     /// A controller's link to a server, and where that server's dashboard
     /// opens on this computer.
@@ -174,6 +177,7 @@ impl Dashboard {
             store: Mutex::new(Store::default()),
             own_code,
             tickets: None,
+            chats: None,
             updates: None,
             uplink: None,
             server: None,
@@ -194,6 +198,12 @@ impl Dashboard {
     #[must_use]
     pub fn with_tickets(self, tickets: Tickets) -> Self {
         self.set(|inner| inner.tickets = Some(tickets))
+    }
+
+    /// Adds the assistant, for those who may run commands.
+    #[must_use]
+    pub fn with_assistant(self, chats: Chats) -> Self {
+        self.set(|inner| inner.chats = Some(chats))
     }
 
     /// Lets an administrator update this control machine.
@@ -278,6 +288,8 @@ struct Signed {
     can_join: bool,
     /// Tickets that are not closed, for those who may read them.
     tickets: Option<i64>,
+    /// May work with the assistant.
+    assistant: bool,
     /// A new version of Spawn that can be installed here.
     update: Option<String>,
 }
@@ -383,6 +395,7 @@ async fn signed_in(
                 None => None,
             };
             request.extensions_mut().insert(Signed {
+                assistant: dashboard.0.chats.is_some() && Chats::allows(&principal),
                 principal,
                 csrf: session.csrf,
                 place: dashboard.0.server.as_ref().map(|(_, name)| name.clone()),
@@ -568,6 +581,21 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
         .route("/tickets/{id}/reply", post(tickets::reply))
         .route("/tickets/{id}/take", post(tickets::take))
         .route("/tickets/{id}/close", post(tickets::close))
+        .route("/assistant", get(assistant::home).post(assistant::start))
+        .route(
+            "/assistant/models",
+            get(assistant::models).post(assistant::add_model),
+        )
+        .route(
+            "/assistant/models/{id}/remove",
+            post(assistant::remove_model),
+        )
+        .route("/assistant/{id}", get(assistant::chat))
+        .route("/assistant/{id}/say", post(assistant::say))
+        .route("/assistant/{id}/run", post(assistant::run))
+        .route("/assistant/{id}/refuse", post(assistant::refuse))
+        .route("/assistant/{id}/stop", post(assistant::stop))
+        .route("/assistant/{id}/delete", post(assistant::delete))
         .route("/server", get(server::server))
         .route("/server/join", post(server::join))
         .route("/server/leave", post(server::leave))
