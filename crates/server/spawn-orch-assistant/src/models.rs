@@ -9,11 +9,13 @@ use spawn_orch_registry::{Principal, Scope};
 
 use crate::{
     address::{Address, AddressError},
-    chat_api::ChatApi,
+    chat_api::{ChatApi, Offer},
     model::{Key, ModelError},
+    providers::PROVIDERS,
 };
 
 const MODEL_ADD: Action = Action::new("assistant.model_add");
+const MODEL_CHOOSE: Action = Action::new("assistant.model_choose");
 const MODEL_REMOVE: Action = Action::new("assistant.model_remove");
 
 const MAX_NAME: usize = 60;
@@ -47,6 +49,21 @@ pub enum ModelsError {
     /// There are enough.
     #[error("there are {MAX_MODELS} models already; remove one first")]
     TooMany,
+    /// The provider wants a key.
+    #[error("paste your API key; the provider gives you one on its website")]
+    NoKey,
+    /// Nothing listens where models on this computer usually do.
+    #[error(
+        "no model was found on this computer; start llama.cpp, Ollama or LM Studio first, or \
+         choose Another address"
+    )]
+    NothingHere,
+    /// The provider offers nothing that can be used.
+    #[error("there is no model here that the assistant can work with")]
+    NoModels,
+    /// The provider was added, but no model of it was chosen yet.
+    #[error("choose a model first")]
+    Unchosen,
     /// It cannot be used.
     #[error(transparent)]
     Unusable(#[from] ModelError),
@@ -65,7 +82,7 @@ pub struct NewModel<'a> {
     pub name: &'a str,
     /// Where it is, as typed.
     pub address: &'a str,
-    /// The provider's name for it; may be empty for a llama.cpp server.
+    /// The provider's name for it; empty if it is still to be chosen.
     pub model: &'a str,
     /// The provider's key, if it wants one.
     pub key: Option<Key>,
@@ -80,7 +97,7 @@ pub struct Saved {
     pub name: String,
     /// Where it is.
     pub address: Address,
-    /// The provider's name for it.
+    /// The provider's name for it; empty if it is still to be chosen.
     pub model: String,
     /// Whether it has a key.
     pub has_key: bool,
@@ -106,7 +123,131 @@ impl Models {
         Self { db, clock }
     }
 
-    /// Adds a model.
+    /// Adds a provider: `provider` is one of [`PROVIDERS`], or anything else
+    /// for the one at `address`. The provider is asked for its models, which
+    /// also shows whether the key is good. If it has only one, that is taken;
+    /// otherwise [`Models::choose`] comes next.
+    ///
+    /// # Errors
+    /// [`ModelsError`]; then nothing was saved.
+    pub async fn connect(
+        &self,
+        by: &Principal,
+        provider: &str,
+        address: &str,
+        key: Option<Key>,
+    ) -> Result<Saved, ModelsError> {
+        require(by, Scope::NodeApprove)?;
+        let known = PROVIDERS.iter().find(|one| one.id == provider);
+        if known.is_some_and(|one| one.needs_key) && key.is_none() {
+            return Err(ModelsError::NoKey);
+        }
+        let given = [address];
+        let addresses = known.map_or(&given[..], |one| one.addresses);
+        let mut found = None;
+        for address in addresses {
+            let api = ChatApi::new(Address::parse(address)?, String::new(), key.clone())?;
+            match api.offers().await {
+                Ok(offers) if !offers.is_empty() => {
+                    found = Some((*address, offers));
+                    break;
+                }
+                // Of several places, most have nothing.
+                _ if addresses.len() > 1 => {}
+                Ok(_) => return Err(ModelsError::NoModels),
+                Err(err) => return Err(err.into()),
+            }
+        }
+        let (address, offers) = found.ok_or(ModelsError::NothingHere)?;
+        let (name, model) = match offers.as_slice() {
+            [only] => (only.name.as_str(), only.id.as_str()),
+            _ => (known.map_or("Models", |one| one.name), ""),
+        };
+        let name = self.free_name(name, "").await?;
+        let new = NewModel {
+            name: &name,
+            address,
+            model,
+            key,
+        };
+        self.add(by, new).await
+    }
+
+    /// What a saved provider offers.
+    ///
+    /// # Errors
+    /// [`ModelsError`].
+    pub async fn offers(
+        &self,
+        by: &Principal,
+        model_id: &str,
+    ) -> Result<(Saved, Vec<Offer>), ModelsError> {
+        require(by, Scope::NodeApprove)?;
+        let (saved, api) = self.read(model_id).await?;
+        let offers = api.offers().await?;
+        Ok((saved, offers))
+    }
+
+    /// Takes one of the models that the provider offers, which gives this
+    /// entry its name. The address and the key stay.
+    ///
+    /// # Errors
+    /// [`ModelsError::NotFound`] if it is not offered, or another.
+    pub async fn choose(
+        &self,
+        by: &Principal,
+        model_id: &str,
+        model: &str,
+    ) -> Result<(), ModelsError> {
+        let (_, offers) = self.offers(by, model_id).await?;
+        let offer = offers
+            .into_iter()
+            .find(|offer| offer.id == model && offer.id.len() <= MAX_MODEL)
+            .ok_or(ModelsError::NotFound)?;
+        let name = self.free_name(&offer.name, model_id).await?;
+        let mut tx = self.db.writer().begin().await?;
+        let changed =
+            sqlx::query("UPDATE assistant_models SET model = ?, name = ? WHERE model_id = ?")
+                .bind(&offer.id)
+                .bind(&name)
+                .bind(model_id)
+                .execute(&mut *tx)
+                .await?;
+        if changed.rows_affected() == 0 {
+            return Err(ModelsError::NotFound);
+        }
+        let entry = Entry {
+            action: MODEL_CHOOSE,
+            actor: by.user_id(),
+            subject: model_id,
+            node_id: None,
+            reason: None,
+            detail: json!({ "name": name, "model": offer.id }),
+        };
+        append(&mut tx, self.clock.now(), &entry).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// `name`, with a number if another entry than `own` has it.
+    async fn free_name(&self, name: &str, own: &str) -> Result<String, ModelsError> {
+        let taken: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM assistant_models WHERE model_id <> ?")
+                .bind(own)
+                .fetch_all(self.db.reader())
+                .await?;
+        let plain: String = name.chars().filter(|c| !c.is_control()).collect();
+        // Room for the number.
+        let name: String = plain.trim().chars().take(MAX_NAME - 5).collect();
+        let is_free = |name: &str| !taken.iter().any(|one| one.eq_ignore_ascii_case(name));
+        if is_free(&name) {
+            return Ok(name);
+        }
+        let mut numbered = (2..=MAX_MODELS + 1).map(|number| format!("{name} ({number})"));
+        numbered.find(|name| is_free(name)).ok_or(ModelsError::Name)
+    }
+
+    /// Adds a model whose details are known.
     ///
     /// # Errors
     /// [`ModelsError`].
@@ -225,6 +366,14 @@ impl Models {
         model_id: &str,
     ) -> Result<(Saved, ChatApi), ModelsError> {
         require(by, Scope::NodeExec)?;
+        let (saved, api) = self.read(model_id).await?;
+        if saved.model.is_empty() {
+            return Err(ModelsError::Unchosen);
+        }
+        Ok((saved, api))
+    }
+
+    async fn read(&self, model_id: &str) -> Result<(Saved, ChatApi), ModelsError> {
         let row: Option<(String, String, String, String, Option<String>)> = sqlx::query_as(
             "SELECT model_id, name, address, model, api_key \
              FROM assistant_models WHERE model_id = ?",

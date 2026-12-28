@@ -6,14 +6,14 @@
 use askama::Template;
 use axum::{
     Extension,
-    extract::{Path, State as Shared},
+    extract::{Path, Query, State as Shared},
     http::StatusCode,
     response::Response,
 };
 use serde::Deserialize;
 use spawn_orch_assistant::{
-    Chats, ChatsError, Decision, Did, Entry, Key, ModelsError, NewModel, Saved, View, WorkError,
-    Working,
+    Chats, ChatsError, Decision, Did, Entry, Key, ModelsError, Offer, PROVIDERS, Provider, Saved,
+    View, WorkError, Working,
 };
 use spawn_orch_registry::Scope;
 use spawn_orch_scheduler::JobStatus;
@@ -106,6 +106,7 @@ async fn choices(
     let models = chats.models().list(&signed.principal).await?;
     Ok(models
         .into_iter()
+        .filter(|model| !model.model.is_empty())
         .map(|model| Choice {
             words: if model.address.is_here() {
                 format!("{}, on {place}", model.name)
@@ -174,11 +175,25 @@ async fn home_page(
     )
 }
 
+/// A model to offer first: the one just added.
+#[derive(Deserialize)]
+pub(super) struct Asked {
+    model: Option<String>,
+}
+
 pub(super) async fn home(
     Shared(dashboard): Shared<Dashboard>,
     Extension(signed): Extension<Signed>,
+    Query(asked): Query<Asked>,
 ) -> Result<Response, Problem> {
-    home_page(&dashboard, &signed, None, String::new(), None).await
+    home_page(
+        &dashboard,
+        &signed,
+        asked.model.as_deref(),
+        String::new(),
+        None,
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -453,9 +468,9 @@ impl From<Saved> for ModelRow {
 struct ModelsPage {
     frame: Frame,
     models: Vec<ModelRow>,
-    name: String,
+    providers: &'static [Provider],
+    provider: String,
     address: String,
-    model: String,
     error: Option<String>,
 }
 
@@ -463,13 +478,19 @@ struct ModelsPage {
 #[derive(Default, Deserialize)]
 pub(super) struct ModelForm {
     #[serde(default)]
-    name: String,
+    provider: String,
     #[serde(default)]
     address: String,
     #[serde(default)]
-    model: String,
-    #[serde(default)]
     key: String,
+}
+
+fn administrators(signed: &Signed) -> Result<(), Problem> {
+    if signed.principal.has(Scope::NodeApprove) {
+        Ok(())
+    } else {
+        Err(ModelsError::Forbidden(Scope::NodeApprove).into())
+    }
 }
 
 async fn models_page(
@@ -478,9 +499,7 @@ async fn models_page(
     form: ModelForm,
     error: Option<String>,
 ) -> Result<Response, Problem> {
-    if !signed.principal.has(Scope::NodeApprove) {
-        return Err(ModelsError::Forbidden(Scope::NodeApprove).into());
-    }
+    administrators(signed)?;
     let models = service(dashboard)?.models().list(&signed.principal).await?;
     let status = if error.is_some() {
         StatusCode::UNPROCESSABLE_ENTITY
@@ -492,9 +511,9 @@ async fn models_page(
         &ModelsPage {
             frame: Frame::new("Models", "assistant", signed),
             models: models.into_iter().map(ModelRow::from).collect(),
-            name: form.name,
+            providers: PROVIDERS,
+            provider: form.provider,
             address: form.address,
-            model: form.model,
             error,
         },
     )
@@ -518,22 +537,70 @@ pub(super) async fn add_model(
         let error = "That is no API key: it has spaces or unusual characters in it.".to_owned();
         return models_page(&dashboard, &signed, form, Some(error)).await;
     }
-    let new = NewModel {
-        name: &form.name,
-        address: &form.address,
-        model: &form.model,
-        key,
-    };
-    match models.add(&signed.principal, new).await {
-        Ok(_) => Ok(see_other("/assistant/models")),
-        Err(
-            err @ (ModelsError::Name
-            | ModelsError::Model
-            | ModelsError::Address(_)
-            | ModelsError::TooMany),
-        ) => models_page(&dashboard, &signed, form, Some(words(&err))).await,
-        Err(err) => Err(err.into()),
+    let added = models
+        .connect(&signed.principal, &form.provider, &form.address, key)
+        .await;
+    match added {
+        Ok(saved) if saved.model.is_empty() => {
+            Ok(see_other(&format!("/assistant/models/{}", saved.model_id)))
+        }
+        Ok(saved) => Ok(see_other(&format!("/assistant?model={}", saved.model_id))),
+        Err(err @ (ModelsError::Forbidden(_) | ModelsError::Store(_) | ModelsError::Audit(_))) => {
+            Err(err.into())
+        }
+        Err(err) => models_page(&dashboard, &signed, form, Some(words(&err))).await,
     }
+}
+
+#[derive(Template)]
+#[template(path = "choose.html")]
+struct ChoosePage {
+    frame: Frame,
+    id: String,
+    host: String,
+    chosen: String,
+    offers: Vec<Offer>,
+}
+
+pub(super) async fn offers(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+) -> Result<Response, Problem> {
+    administrators(&signed)?;
+    let models = service(&dashboard)?.models();
+    let (saved, mut offers) = models.offers(&signed.principal, &id).await?;
+    // A short list keeps the provider's order, often newest first.
+    if offers.len() > 20 {
+        offers.sort_by_cached_key(|offer| offer.name.to_lowercase());
+    }
+    page(
+        StatusCode::OK,
+        &ChoosePage {
+            frame: Frame::new("Choose a model", "assistant", &signed),
+            id: saved.model_id,
+            host: saved.address.host().to_owned(),
+            chosen: saved.model,
+            offers,
+        },
+    )
+}
+
+#[derive(Deserialize)]
+pub(super) struct ChooseForm {
+    #[serde(default)]
+    model: String,
+}
+
+pub(super) async fn choose(
+    Shared(dashboard): Shared<Dashboard>,
+    Extension(signed): Extension<Signed>,
+    Path(id): Path<String>,
+    Checked(form): Checked<ChooseForm>,
+) -> Result<Response, Problem> {
+    let models = service(&dashboard)?.models();
+    models.choose(&signed.principal, &id, &form.model).await?;
+    Ok(see_other(&format!("/assistant?model={id}")))
 }
 
 pub(super) async fn remove_model(

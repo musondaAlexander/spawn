@@ -156,6 +156,7 @@ async fn words_come_as_they_are_said_and_the_request_is_as_the_api_wants() {
         Message::Model(Answer {
             text: String::new(),
             calls: vec![call],
+            thinking: Some("I should look.".into()),
         }),
         Message::Result {
             call_id: "c1".into(),
@@ -184,7 +185,8 @@ async fn words_come_as_they_are_said_and_the_request_is_as_the_api_wants() {
             {"role": "system", "content": "rules"},
             {"role": "user", "content": "who is there?"},
             {"role": "assistant", "content": "", "tool_calls": [
-                {"id": "c1", "type": "function", "function": {"name": "list_computers", "arguments": "{}"}}]},
+                {"id": "c1", "type": "function", "function": {"name": "list_computers", "arguments": "{}"}}],
+                "reasoning_content": "I should look."},
             {"role": "tool", "tool_call_id": "c1", "content": "FRONT DESK"},
         ])
     );
@@ -225,6 +227,28 @@ async fn calls_are_joined_from_their_pieces() {
     assert_eq!(ids, ["x", "call_1"]);
 }
 
+/// DeepSeek refuses the next request if it does not get its thinking back.
+#[tokio::test]
+async fn thinking_is_kept_and_not_taken_for_words() {
+    let thinks =
+        |text: Value| json!({"choices": [{"delta": {"content": null, "reasoning_content": text}}]});
+    let chunks = [
+        thinks(json!("Who ")),
+        thinks(json!("asks?")),
+        said("You."),
+        finished("stop"),
+    ];
+    let (address, _asked) = pretend("200 OK", stream(&chunks)).await;
+    let model = ChatApi::new(address, "m".into(), None).unwrap();
+    let (answer, heard) = ask(&model, &[Message::Person("hi".into())]).await;
+    let answer = answer.unwrap();
+    assert_eq!(answer.thinking.as_deref(), Some("Who asks?"));
+    assert_eq!((&*answer.text, &*heard), ("You.", "You."));
+    // Conversations saved without it can still be read.
+    let old: Answer = serde_json::from_value(json!({"text": "a", "calls": []})).unwrap();
+    assert_eq!(old.thinking, None);
+}
+
 #[tokio::test]
 async fn an_answer_that_is_not_whole_is_no_answer() {
     let half = json!({"choices": [{"delta": {"tool_calls": [
@@ -238,6 +262,12 @@ async fn an_answer_that_is_not_whole_is_no_answer() {
         Err(ModelError::TooLong)
     );
     assert_eq!(answers(&[finished("stop")]).await, Err(ModelError::Broken));
+    for why in ["insufficient_system_resource", "content_filter", "aborted"] {
+        assert_eq!(
+            answers(&[said("a"), finished(why)]).await,
+            Err(ModelError::Failed)
+        );
+    }
     assert_eq!(
         answers(&[said("a"), json!("nonsense")]).await,
         Err(ModelError::Broken)

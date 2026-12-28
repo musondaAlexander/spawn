@@ -631,6 +631,7 @@ impl Model for Wants {
         Box::pin(async move {
             Ok(match next {
                 Some((name, given)) => Answer {
+                    thinking: None,
                     text: String::new(),
                     calls: vec![Call {
                         id: "c".into(),
@@ -640,7 +641,7 @@ impl Model for Wants {
                 },
                 None => Answer {
                     text: "Done.".into(),
-                    calls: vec![],
+                    ..Answer::default()
                 },
             })
         })

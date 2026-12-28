@@ -243,9 +243,11 @@ The user asked for a professional look with computers shown as in AnyDesk. Each 
 ### 2026-12-28: Models of the assistant are data, reached through the OpenAI-style API
 A model is a row (name, address, the provider's own name for it, perhaps a key), not code. One connector covers llama.cpp, Ollama, LM Studio and most providers. It is a crate of its own, `spawn-orch-assistant`; guard G1 got its edges with the user's sign-off (2026-12-28): it reaches computers only through the scheduler.
 - **Keys** are in the control database, whose folder only the service and administrators can open, like the control machine's other secrets. Listings say only whether there is a key; it is never logged, audited or shown. **Rejected:** a file of its own (nothing gained), and the person's own credential store (the service cannot read it).
+- **What a model thought is saved and sent back to it, not shown.** DeepSeek thinks unless told not to, and refuses the next step of a conversation with tools without its earlier thinking.
 - **An address cannot be changed**, only removed and added again, so a saved key is never sent to another computer. Redirects are not followed, for the same reason.
 - **HTTPS, unless the model is on this computer.** A model elsewhere in the home or office network needs HTTPS too.
-- **Only whole answers count.** If the connection ends early or the answer is cut for its length, nothing in it is used: half a command must never run.
+- **Only whole answers count.** If the connection ends early, or the answer is cut for its length or stops for any reason but being finished, nothing in it is used: half a command must never run.
+- **A key is enough (the user asked for it, 2026-12-28).** The person picks a provider, pastes the key and picks a model from the provider's own list. Spawn knows the addresses (`providers.rs`), and looks at the usual ports of llama.cpp, Ollama and LM Studio on this computer. Nothing is saved until the provider has sent its list. OpenRouter gives its list to anyone, so a wrong key for it shows only at the first question.
 - Setting models up needs `node:approve`, as other settings of the control machine do; using them needs `node:exec`. No new scope.
 
 ### 2026-12-28: The assistant works with the rights of the person who asks

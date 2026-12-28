@@ -164,7 +164,7 @@ impl World {
         let new = NewModel {
             name: "Pretend",
             address: &address,
-            model: "",
+            model: "pretend",
             key: None,
         };
         let model = chats.models().add(&alex, new).await.unwrap().model_id;

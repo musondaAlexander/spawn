@@ -240,6 +240,8 @@ main > .asks { margin: 0; max-width: none; padding-inline: 1rem; overflow: hidde
 .held button { color: #fff; background: var(--lcd-ink); border-color: var(--lcd-ink); }
 .held button.plain { background: transparent; color: var(--lcd-ink); }
 .run.compose { max-width: 52rem; }
+.sheet:has([data-other]) .other, .sheet:has([value=here]:checked) .key { display: none; }
+.sheet:has([data-other]:checked) .other { display: grid; }
 main > .compose { position: sticky; bottom: 0; padding-block: .75rem 1rem; background: var(--ground); }
 .compose .options .field { flex: 1 1 18rem; max-width: 26rem; }
 

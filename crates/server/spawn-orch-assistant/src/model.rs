@@ -78,6 +78,10 @@ pub struct Answer {
     pub text: String,
     /// The tools it asks for, in order.
     pub calls: Vec<Call>,
+    /// What it thought before, if the provider says so. People do not see it;
+    /// some providers (DeepSeek) refuse to go on without getting it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
 }
 
 /// What a model is asked.

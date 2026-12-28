@@ -516,6 +516,7 @@ async fn every_page_and_form_needs_a_session() {
         "/tickets/k_1".into(),
         "/assistant".into(),
         "/assistant/models".into(),
+        "/assistant/models/m_1".into(),
         "/assistant/a_1".into(),
         format!("/connect/{id}"),
         format!("/computers/{id}"),
@@ -561,6 +562,7 @@ fn forms(id: &str) -> Vec<String> {
         "/tickets/k_1/close".into(),
         "/assistant".into(),
         "/assistant/models".into(),
+        "/assistant/models/m_1".into(),
         "/assistant/models/m_1/remove".into(),
         "/assistant/a_1/say".into(),
         "/assistant/a_1/run".into(),
@@ -671,6 +673,7 @@ async fn permissions_are_the_tokens() {
         format!("/computers/{active}/remove"),
         format!("/computers/{active}/rename"),
         "/assistant/models".into(),
+        "/assistant/models/m_1".into(),
         "/assistant/models/m_1/remove".into(),
     ] {
         let answer = app.submit(&tech, &path, FIELDS).await;
@@ -696,6 +699,7 @@ async fn permissions_are_the_tokens() {
         "/tickets/k_1/close".into(),
         "/assistant".into(),
         "/assistant/models".into(),
+        "/assistant/models/m_1".into(),
         "/assistant/models/m_1/remove".into(),
         "/assistant/a_1/say".into(),
         "/assistant/a_1/run".into(),
@@ -716,6 +720,7 @@ async fn permissions_are_the_tokens() {
         "/tickets/k_1",
         "/assistant",
         "/assistant/models",
+        "/assistant/models/m_1",
         "/assistant/a_1",
     ] {
         let answer = app.open(path, Some(&viewer.cookie)).await;
@@ -966,6 +971,27 @@ async fn only_those_who_may_approve_can_call() {
     assert_eq!(app.audited("node.ask").await.len(), 2);
 }
 
+/// A provider of models, until it is stopped.
+fn provider(models: &'static str) -> (String, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+    let task = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(stream.read_u8().await.unwrap());
+            }
+            let answer = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{models}");
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    (address, task)
+}
+
 /// Models are set up on their own page. A key is taken, never shown.
 #[tokio::test]
 async fn models_are_set_up_and_a_key_is_never_shown() {
@@ -978,36 +1004,49 @@ async fn models_are_set_up_and_a_key_is_never_shown() {
     );
 
     let path = "/assistant/models";
-    let wrong = "name=Far&address=http://192.168.1.5:8080&key=sk-secret-4711";
-    let answer = app.submit(&admin, path, wrong).await;
-    assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(answer.text.contains("use https") && answer.text.contains("192.168.1.5"));
-    assert!(!answer.text.contains("sk-secret"));
-    for fields in [
-        "name=<b>Far&address=https://api.example.com/v1&model=big&key=sk-secret-4711",
-        "name=Near&address=http://127.0.0.1:9",
-    ] {
-        let answer = app.submit(&admin, path, fields).await;
-        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.text);
-    }
     let page = app.open(path, Some(&admin.cookie)).await;
-    assert!(page.text.contains("big, with a key") && !page.text.contains("<b>Far"));
+    assert!(page.text.contains("Anthropic (Claude)"));
+    for (wrong, says) in [
+        ("provider=anthropic", "Paste your API key"),
+        (
+            "provider=other&address=http://192.168.1.5:8080&key=sk-secret-4711",
+            "use https",
+        ),
+        (
+            "provider=other&address=http://127.0.0.1:9&key=sk-secret-4711",
+            "cannot be reached",
+        ),
+    ] {
+        let answer = app.submit(&admin, path, wrong).await;
+        assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(answer.text.contains(says), "{}", answer.text);
+        assert!(!answer.text.contains("sk-secret"));
+    }
+
+    // The provider's list, then one of it.
+    let (address, stop) = provider(r#"{"data":[{"id":"big","name":"<b>Big"},{"id":"near"}]}"#);
+    let fields = format!("provider=other&address={address}&key=sk-secret-4711");
+    let answer = app.submit(&admin, path, &fields).await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.text);
+    let choose = answer.location().to_owned();
     let home = app.open("/assistant", Some(&admin.cookie)).await;
-    assert!(
-        home.text.contains("sent to api.example.com"),
-        "{}",
-        home.text
-    );
-    assert!(home.text.contains("Near, on this computer"));
-    for text in [&page.text, &home.text] {
+    assert!(!home.text.contains("name=\"model\""), "none is chosen yet");
+    let page = app.open(&choose, Some(&admin.cookie)).await;
+    assert!(page.text.contains("value=\"near\"") && !page.text.contains("<b>Big"));
+    let answer = app.submit(&admin, &choose, "model=near").await;
+    let near = choose.rsplit('/').next().unwrap();
+    assert_eq!(answer.location(), format!("/assistant?model={near}"));
+    stop.abort();
+    let listed = app.open(path, Some(&admin.cookie)).await;
+    assert!(listed.text.contains("with a key"));
+    let home = app.open(answer.location(), Some(&admin.cookie)).await;
+    assert!(home.text.contains("near, on this computer"));
+    for text in [&page.text, &listed.text, &home.text] {
         assert!(!text.contains("sk-secret"));
     }
 
     // A model that does not answer is explained in the conversation, and a
     // message that cannot be sent is not lost.
-    let near = home.text.split("Near, on").next().unwrap();
-    let near = near.rsplit("value=\"").next().unwrap();
-    let near = near.split('"').next().unwrap();
     let answer = app
         .submit(&admin, "/assistant", "model=m_gone&text=who is there")
         .await;

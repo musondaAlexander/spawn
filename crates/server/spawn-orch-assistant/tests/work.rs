@@ -55,12 +55,13 @@ impl Model for Script {
 fn says(text: &str) -> Answer {
     Answer {
         text: text.into(),
-        calls: vec![],
+        ..Answer::default()
     }
 }
 
 fn wants(calls: &[(&str, Value)]) -> Answer {
     Answer {
+        thinking: None,
         text: String::new(),
         calls: calls
             .iter()

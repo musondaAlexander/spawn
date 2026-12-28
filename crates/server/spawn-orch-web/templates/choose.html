@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<p class="back"><a href="/assistant/models">Models</a></p>
+<h1>Choose a model</h1>
+<p class="intro">{{ offers.len() }} models at {{ host }} can work with the assistant.</p>
+<form class="sheet" method="post" action="/assistant/models/{{ id }}">
+  <input type="hidden" name="csrf" value="{{ frame.csrf }}">
+  <p class="field"><label for="model">Model</label>
+  <select id="model" name="model" autofocus>{% for offer in offers %}<option value="{{ offer.id }}"{% if offer.id == chosen %} selected{% endif %}>{{ offer.name }}</option>{% endfor %}</select></p>
+  <p class="actions"><button>Use this model</button></p>
+</form>
+{% endblock %}

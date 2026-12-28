@@ -17,6 +17,8 @@ const CONNECT: Duration = Duration::from_secs(15);
 const SILENCE: Duration = Duration::from_secs(300);
 /// Most bytes of one answer, with everything around it.
 const MAX_ANSWER: usize = 8 * 1024 * 1024;
+/// A list of models comes at once, or not at all.
+const LISTING: Duration = Duration::from_secs(20);
 /// Most tools asked for at once.
 const MAX_CALLS: usize = 16;
 
@@ -64,6 +66,41 @@ impl ChatApi {
             model,
             key,
         })
+    }
+
+    /// The models that can be asked here, as the provider lists them.
+    ///
+    /// # Errors
+    /// [`ModelError`]; `Key` if the provider does not accept the key.
+    pub async fn offers(&self) -> Result<Vec<Offer>, ModelError> {
+        let mut get = self.client.get(self.address.models());
+        if let Some(key) = &self.key {
+            get = get.bearer_auth(key.expose());
+        }
+        let listing = async {
+            let mut response = get.send().await.map_err(|_| ModelError::Unreachable)?;
+            let status = response.status();
+            if !status.is_success() {
+                tracing::info!(%status, host = self.address.host(), "no list of models");
+                return Err(match refusal(status) {
+                    // Google's answer to a wrong key.
+                    ModelError::Refused if self.key.is_some() => ModelError::Key,
+                    other => other,
+                });
+            }
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|_| ModelError::Broken)? {
+                body.extend_from_slice(&chunk);
+                if body.len() > MAX_ANSWER {
+                    return Err(ModelError::TooLong);
+                }
+            }
+            let list: Listing = serde_json::from_slice(&body).map_err(|_| ModelError::Broken)?;
+            Ok(list.data.into_iter().filter_map(Listed::offer).collect())
+        };
+        tokio::time::timeout(LISTING, listing)
+            .await
+            .map_err(|_| ModelError::Unreachable)?
     }
 
     fn body(&self, request: Request<'_>) -> Value {
@@ -169,6 +206,9 @@ fn message(message: &Message) -> Value {
                     })
                     .collect();
             }
+            if let Some(thinking) = &answer.thinking {
+                said["reasoning_content"] = json!(thinking);
+            }
             said
         }
     }
@@ -182,6 +222,66 @@ fn refusal(status: StatusCode) -> ModelError {
         400..=499 => ModelError::Refused,
         500..=599 => ModelError::Failed,
         _ => ModelError::Unreachable,
+    }
+}
+
+/// A model a provider offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// The provider's id for it.
+    pub id: String,
+    /// Its name for people.
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+struct Listing {
+    data: Vec<Listed>,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    id: String,
+    #[serde(alias = "name")]
+    display_name: Option<String>,
+    supported_parameters: Option<Vec<String>>,
+}
+
+/// In the names of models that hear, draw or measure text, but do not chat.
+/// Providers list them all together.
+const NOT_CHAT: &[&str] = &[
+    "embed",
+    "whisper",
+    "tts",
+    "dall-e",
+    "image",
+    "audio",
+    "realtime",
+    "moderation",
+    "transcribe",
+    "ocr",
+    "sora",
+    "veo",
+    "imagen",
+    "aqa",
+];
+
+impl Listed {
+    /// Leaves out what cannot work with tools, as far as that is known.
+    fn offer(self) -> Option<Offer> {
+        let no_tools = self
+            .supported_parameters
+            .is_some_and(|all| !all.iter().any(|one| one == "tools"));
+        let id = self.id.to_lowercase();
+        if no_tools || self.id.is_empty() || NOT_CHAT.iter().any(|word| id.contains(word)) {
+            return None;
+        }
+        let short = self.id.rsplit(['/', '\\']).next().unwrap_or(&self.id);
+        let name = self
+            .display_name
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| short.trim_end_matches(".gguf").to_owned());
+        Some(Offer { id: self.id, name })
     }
 }
 
@@ -202,6 +302,7 @@ struct Choice {
 #[derive(Default, Deserialize)]
 struct Delta {
     content: Option<String>,
+    reasoning_content: Option<String>,
     tool_calls: Option<Vec<CallDelta>>,
 }
 
@@ -249,6 +350,10 @@ impl Reading {
         for (place, delta) in choice.delta.tool_calls.into_iter().flatten().enumerate() {
             self.call(place, delta)?;
         }
+        if let Some(thought) = choice.delta.reasoning_content {
+            let thinking = self.answer.thinking.get_or_insert_default();
+            thinking.push_str(&thought);
+        }
         let said = choice.delta.content.filter(|text| !text.is_empty());
         if let Some(said) = &said {
             self.answer.text.push_str(said);
@@ -292,7 +397,12 @@ impl Reading {
             // The connection ended early: half a command must never run.
             None => return Err(ModelError::Broken),
             Some("length") => return Err(ModelError::TooLong),
-            Some(_) => {}
+            Some("stop" | "tool_calls" | "function_call") => {}
+            // Cut off by a filter, or because the provider had no room.
+            Some(why) => {
+                tracing::info!(why, "the model stopped before the end");
+                return Err(ModelError::Failed);
+            }
         }
         for (at, call) in self.answer.calls.iter_mut().enumerate() {
             if call.name.is_empty() {

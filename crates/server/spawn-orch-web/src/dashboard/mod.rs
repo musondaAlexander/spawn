@@ -587,6 +587,10 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
             get(assistant::models).post(assistant::add_model),
         )
         .route(
+            "/assistant/models/{id}",
+            get(assistant::offers).post(assistant::choose),
+        )
+        .route(
             "/assistant/models/{id}/remove",
             post(assistant::remove_model),
         )

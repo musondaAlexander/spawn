@@ -62,6 +62,18 @@ impl Address {
         self.0.host_str().unwrap_or_default()
     }
 
+    /// Where it lists its models.
+    pub(crate) fn models(&self) -> String {
+        // Anthropic gives 20 at a time unless asked for more; others may
+        // refuse a field they do not know.
+        let all = if self.host() == "api.anthropic.com" {
+            "?limit=1000"
+        } else {
+            ""
+        };
+        format!("{self}/models{all}")
+    }
+
     pub(crate) fn completions(&self) -> String {
         format!("{self}/chat/completions")
     }

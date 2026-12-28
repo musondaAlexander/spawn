@@ -7,10 +7,17 @@
 
 use std::sync::Arc;
 
-use spawn_orch_assistant::{AddressError, Key, Models, ModelsError, NewModel, migrator};
+use serde_json::json;
+use spawn_orch_assistant::{
+    Address, AddressError, Key, ModelError, Models, ModelsError, NewModel, PROVIDERS, migrator,
+};
 use spawn_orch_audit::rows_after;
 use spawn_orch_kernel::{Db, EventBus, ManualClock, Timestamp};
 use spawn_orch_registry::{IssueApiToken, Principal, Registry, Role, Scope};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+};
 
 const KEY: &str = "sk-very-secret-4711";
 
@@ -39,6 +46,32 @@ fn local(name: &str) -> NewModel<'_> {
         model: "",
         key: None,
     }
+}
+
+/// A provider that lists `models` to whoever has [`KEY`].
+async fn provider(models: serde_json::Value) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(stream.read_u8().await.unwrap());
+            }
+            let head = String::from_utf8(head).unwrap();
+            let (status, body) = if !head.starts_with("GET /v1/models HTTP") {
+                ("404 Not Found", String::new())
+            } else if head.contains(&format!("Bearer {KEY}\r\n")) {
+                ("200 OK", models.to_string())
+            } else {
+                ("401 Unauthorized", String::new())
+            };
+            let answer = format!("HTTP/1.1 {status}\r\nConnection: close\r\n\r\n{body}");
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    address
 }
 
 #[tokio::test]
@@ -136,4 +169,122 @@ async fn models_are_set_up_by_administrators_and_keys_stay_hidden() {
     );
     let everything = format!("{rows:?} {list:?} {saved:?} {api:?}");
     assert!(!everything.contains(KEY), "a key is never shown");
+}
+
+#[test]
+fn every_known_address_can_be_used() {
+    for provider in PROVIDERS {
+        for address in provider.addresses {
+            let read = Address::parse(address).unwrap();
+            assert_eq!(read.to_string(), *address);
+            assert_eq!(read.is_here(), !provider.needs_key);
+        }
+    }
+}
+
+/// A key is enough: the provider says which models there are.
+#[tokio::test]
+async fn a_key_and_a_choice_are_enough() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(&dir.path().join("spawn.db")).await.unwrap();
+    db.migrate([
+        spawn_orch_audit::migrator(),
+        spawn_orch_registry::migrator(),
+        migrator(),
+    ])
+    .await
+    .unwrap();
+    let clock = Arc::new(ManualClock::new(Timestamp(1_800_000_000)));
+    let registry = Registry::new(db.clone(), clock.clone(), EventBus::new());
+    let models = Models::new(db.clone(), clock);
+    let admin = user(&registry, "alex", Role::Admin, Some(Scope::ALL.to_vec())).await;
+    let tech = user(&registry, "grace", Role::Technician, None).await;
+    let many = provider(json!({"data": [
+        {"id": "big-1", "display_name": "Big One"},
+        {"id": "maker/small-1"},
+        {"id": "text-embedding-3"},
+        {"id": "no-hands", "supported_parameters": ["temperature"]},
+        {"id": "hands", "name": "Hands", "supported_parameters": ["tools"]},
+    ]}))
+    .await;
+
+    // Nothing is saved until the provider takes the key.
+    let refused = models.connect(&tech, "other", &many, Key::new(KEY)).await;
+    assert!(matches!(refused, Err(ModelsError::Forbidden(_))));
+    let refused = models.connect(&admin, "anthropic", "", None).await;
+    assert!(matches!(refused, Err(ModelsError::NoKey)));
+    let refused = models
+        .connect(&admin, "other", &many, Key::new("sk-wrong"))
+        .await;
+    assert!(matches!(
+        refused,
+        Err(ModelsError::Unusable(ModelError::Key))
+    ));
+    let nothing = provider(json!({"data": [{"id": "whisper-1"}]})).await;
+    let refused = models
+        .connect(&admin, "other", &nothing, Key::new(KEY))
+        .await;
+    assert!(matches!(refused, Err(ModelsError::NoModels)));
+    assert!(models.list(&admin).await.unwrap().is_empty());
+
+    // Of several, a person chooses; until then it cannot be used.
+    let saved = models
+        .connect(&admin, "other", &many, Key::new(KEY))
+        .await
+        .unwrap();
+    let id = saved.model_id;
+    assert!(saved.model.is_empty() && saved.has_key);
+    assert!(matches!(
+        models.open(&tech, &id).await,
+        Err(ModelsError::Unchosen)
+    ));
+    let (_, offers) = models.offers(&admin, &id).await.unwrap();
+    let offers: Vec<_> = offers
+        .iter()
+        .map(|offer| (offer.id.as_str(), offer.name.as_str()))
+        .collect();
+    assert_eq!(
+        offers,
+        [
+            ("big-1", "Big One"),
+            ("maker/small-1", "small-1"),
+            ("hands", "Hands"),
+        ]
+    );
+    assert!(matches!(
+        models.choose(&tech, &id, "big-1").await,
+        Err(ModelsError::Forbidden(_))
+    ));
+    assert!(matches!(
+        models.choose(&admin, &id, "made-up").await,
+        Err(ModelsError::NotFound)
+    ));
+    models.choose(&admin, &id, "big-1").await.unwrap();
+    let (saved, _) = models.open(&tech, &id).await.unwrap();
+    assert_eq!((&*saved.name, &*saved.model), ("Big One", "big-1"));
+
+    // The only one is taken at once, and names stay apart.
+    let one = provider(json!({"data": [{"id": "D:\\models\\Big One.gguf"}]})).await;
+    let saved = models
+        .connect(&admin, "other", &one, Key::new(KEY))
+        .await
+        .unwrap();
+    assert_eq!(saved.name, "Big One (2)");
+    assert_eq!(saved.model, "D:\\models\\Big One.gguf");
+
+    let rows = rows_after(db.reader(), 0, 100).await.unwrap();
+    let ours: Vec<_> = rows
+        .iter()
+        .map(|row| row.action.as_str())
+        .filter(|action| action.starts_with("assistant."))
+        .collect();
+    assert_eq!(
+        ours,
+        [
+            "assistant.model_add",
+            "assistant.model_choose",
+            "assistant.model_add"
+        ]
+    );
+    assert!(!format!("{rows:?}").contains(KEY));
 }
