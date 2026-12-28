@@ -56,6 +56,11 @@ impl Address {
                 .is_ok_and(|ip| ip.is_loopback())
     }
 
+    /// Whether a connection to it is encrypted.
+    pub(crate) fn is_encrypted(&self) -> bool {
+        self.0.scheme() == "https"
+    }
+
     /// The computer it names, to show where a conversation goes.
     #[must_use]
     pub fn host(&self) -> &str {

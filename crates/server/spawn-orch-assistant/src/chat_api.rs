@@ -1,8 +1,12 @@
 //! The OpenAI-style chat API (`/chat/completions`, streamed).
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    net::{IpAddr, Ipv4Addr},
+    sync::Arc,
+    time::Duration,
+};
 
-use reqwest::{Client, StatusCode, redirect::Policy};
+use reqwest::{Client, RequestBuilder, Response, StatusCode, redirect::Policy};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -13,6 +17,8 @@ use crate::{
 };
 
 const CONNECT: Duration = Duration::from_secs(15);
+/// Tries at a secure connection. Some networks cut them, often only over IPv6.
+const TRIES: usize = 4;
 /// A model on this computer may read for minutes before its first word.
 const SILENCE: Duration = Duration::from_secs(300);
 /// Most bytes of one answer, with everything around it.
@@ -26,6 +32,8 @@ const MAX_CALLS: usize = 16;
 #[derive(Debug, Clone)]
 pub struct ChatApi {
     client: Client,
+    /// The same, over IPv4 only.
+    over_v4: Client,
     address: Address,
     model: String,
     key: Option<Key>,
@@ -50,22 +58,58 @@ impl ChatApi {
             .map_err(|_| ModelError::Unreachable)?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        let mut client = Client::builder()
-            .tls_backend_preconfigured(tls)
-            .user_agent("spawn")
-            // Nobody leads the key and the conversation elsewhere.
-            .redirect(Policy::none())
-            .connect_timeout(CONNECT)
-            .read_timeout(SILENCE);
-        if address.is_here() {
-            client = client.no_proxy();
-        }
+        let client = |from: Option<IpAddr>| {
+            let mut client = Client::builder()
+                .tls_backend_preconfigured(tls.clone())
+                .user_agent("spawn")
+                // Nobody leads the key and the conversation elsewhere.
+                .redirect(Policy::none())
+                .local_address(from)
+                .connect_timeout(CONNECT)
+                .read_timeout(SILENCE);
+            if address.is_here() {
+                client = client.no_proxy();
+            }
+            client.build().map_err(|_| ModelError::Unreachable)
+        };
         Ok(Self {
-            client: client.build().map_err(|_| ModelError::Unreachable)?,
+            client: client(None)?,
+            over_v4: client(Some(Ipv4Addr::UNSPECIFIED.into()))?,
             address,
             model,
             key,
         })
+    }
+
+    /// Sends what `ask` makes, with the key. Tries again only if there was no
+    /// connection: then nothing was sent, so nothing is asked twice.
+    async fn send(&self, ask: impl Fn(&Client) -> RequestBuilder) -> Result<Response, ModelError> {
+        let tries = if self.address.is_encrypted() {
+            TRIES
+        } else {
+            1
+        };
+        for number in 1..=tries {
+            let client = if number % 2 == 1 {
+                &self.client
+            } else {
+                &self.over_v4
+            };
+            let mut request = ask(client);
+            if let Some(key) = &self.key {
+                request = request.bearer_auth(key.expose());
+            }
+            match request.send().await {
+                Ok(response) => return Ok(response),
+                Err(err) => {
+                    tracing::info!(%err, number, host = self.address.host(), "the model cannot be reached");
+                    if !err.is_connect() {
+                        break;
+                    }
+                }
+            }
+        }
+        Err(ModelError::Unreachable)
     }
 
     /// The models that can be asked here, as the provider lists them.
@@ -73,12 +117,10 @@ impl ChatApi {
     /// # Errors
     /// [`ModelError`]; `Key` if the provider does not accept the key.
     pub async fn offers(&self) -> Result<Vec<Offer>, ModelError> {
-        let mut get = self.client.get(self.address.models());
-        if let Some(key) = &self.key {
-            get = get.bearer_auth(key.expose());
-        }
         let listing = async {
-            let mut response = get.send().await.map_err(|_| ModelError::Unreachable)?;
+            let mut response = self
+                .send(|client| client.get(self.address.models()))
+                .await?;
             let status = response.status();
             if !status.is_success() {
                 tracing::info!(%status, host = self.address.host(), "no list of models");
@@ -135,17 +177,10 @@ impl ChatApi {
         request: Request<'_>,
         words: &mpsc::UnboundedSender<String>,
     ) -> Result<Answer, ModelError> {
-        let mut post = self
-            .client
-            .post(self.address.completions())
-            .json(&self.body(request));
-        if let Some(key) = &self.key {
-            post = post.bearer_auth(key.expose());
-        }
-        let mut response = post.send().await.map_err(|err| {
-            tracing::debug!(%err, "the model cannot be reached");
-            ModelError::Unreachable
-        })?;
+        let body = self.body(request);
+        let mut response = self
+            .send(|client| client.post(self.address.completions()).json(&body))
+            .await?;
         let status = response.status();
         if !status.is_success() {
             tracing::info!(%status, host = self.address.host(), "the model gave no answer");

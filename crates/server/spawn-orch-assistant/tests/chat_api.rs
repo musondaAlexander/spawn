@@ -303,6 +303,24 @@ async fn refusals_say_what_is_wrong_and_nobody_is_followed_elsewhere() {
     );
 }
 
+/// Some networks cut secure connections while they are set up.
+#[tokio::test]
+async fn a_connection_that_is_cut_is_tried_again() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("https://{}", listener.local_addr().unwrap());
+    let cut = tokio::spawn(async move {
+        for _ in 0..4 {
+            drop(listener.accept().await.unwrap());
+        }
+    });
+    let address = Address::parse(&address).unwrap();
+    let model = ChatApi::new(address, "m".into(), Key::new(KEY)).unwrap();
+    let (answer, _) = ask(&model, &[Message::Person("hi".into())]).await;
+    assert_eq!(answer, Err(ModelError::Unreachable));
+    let four = tokio::time::timeout(Duration::from_secs(5), cut).await;
+    assert!(four.is_ok(), "it was tried four times");
+}
+
 #[test]
 fn only_this_computer_is_reached_without_https() {
     let shown = |text: &str| Address::parse(text).map(|a| (a.to_string(), a.is_here()));
@@ -351,11 +369,15 @@ fn only_this_computer_is_reached_without_https() {
 /// llama-server -m Qwen3-4B-Q4_K_M.gguf --jinja -ngl 99 -fa on -c 8192 --port 8080
 /// SPAWN_TEST_MODEL=http://127.0.0.1:8080 cargo test -p spawn-orch-assistant --test chat_api real -- --ignored
 /// ```
+///
+/// A provider's model needs `SPAWN_TEST_NAME` and `SPAWN_TEST_KEY` too.
 #[tokio::test]
 #[ignore = "needs a llama.cpp server"]
 async fn a_real_model_uses_the_tools() {
-    let address = std::env::var("SPAWN_TEST_MODEL").unwrap();
-    let model = ChatApi::new(Address::parse(&address).unwrap(), String::new(), None).unwrap();
+    let given = |name| std::env::var(name).unwrap_or_default();
+    let address = Address::parse(&given("SPAWN_TEST_MODEL")).unwrap();
+    let key = Key::new(&given("SPAWN_TEST_KEY"));
+    let model = ChatApi::new(address, given("SPAWN_TEST_NAME"), key).unwrap();
     let mut talk = vec![
         Message::Instructions("You look after computers with the tools.".into()),
         Message::Person("Is the print service running on FRONT DESK?".into()),
