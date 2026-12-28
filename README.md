@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/musondaAlexander/spawn/releases/latest"><img src="https://img.shields.io/github/v/release/musondaAlexander/spawn?label=version&color=1c2a20&labelColor=55635a" alt="Newest version"></a>
   <a href="https://github.com/musondaAlexander/spawn/actions/workflows/ci.yml"><img src="https://github.com/musondaAlexander/spawn/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="https://musondaalexander.github.io/spawn/downloads.html"><img src="https://img.shields.io/github/downloads/musondaAlexander/spawn/total?color=1c2a20&labelColor=55635a" alt="Downloads"></a>
+  <a href="https://musondaalexander.github.io/spawn/downloads.html"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FmusondaAlexander%2Fspawn%2Fstats%2Fdownloads.json&color=1c2a20&labelColor=55635a" alt="Downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-1c2a20?labelColor=55635a" alt="Apache 2.0 licence"></a>
 </p>
 

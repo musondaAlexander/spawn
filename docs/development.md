@@ -39,4 +39,4 @@ For screenshots and videos, a demo dashboard shows made-up computers: `cargo tes
 
 The release workflow builds the client, controller and server setup files for Windows and Linux, the last two carrying the agents for both, and publishes them with checksums and attestations. The website's download buttons always point to the newest release.
 
-`downloads.yml` records every release's download counts once a day in `downloads.csv` on the `stats` branch, because GitHub only shows running totals. The site's *Download numbers* page reads both.
+`downloads.yml` records every release's download counts in `downloads.csv` on the `stats` branch, one set a day, because GitHub only shows running totals. The site's *Download numbers* page reads both. Every three hours it also writes the number of setup files downloaded to `downloads.json`, for the badge in the README.

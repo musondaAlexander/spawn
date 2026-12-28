@@ -1,11 +1,16 @@
 name: Record downloads
 
-# GitHub only shows running totals. Once a day this adds them to
-# downloads.csv on the `stats` branch, so growth over time can be seen.
+# GitHub only shows running totals. This keeps each day's in downloads.csv on
+# the `stats` branch, so growth over time can be seen, and writes the total
+# for the README's badge to downloads.json. Like the website, the badge counts
+# only setup files: installed Spawns fetch the update files again and again.
 on:
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "17 */3 * * *"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/downloads.yml]
 
 permissions:
   contents: write
@@ -39,8 +44,10 @@ jobs:
           # Run twice in a day, the later totals replace the earlier ones.
           grep -v "^$today," downloads.csv > kept.csv
           cat kept.csv today.csv > downloads.csv
+          total=$(awk -F, 'tolower($3) ~ /windows|linux/ { n += $4 } END { print n + 0 }' today.csv)
+          printf '{"schemaVersion":1,"label":"downloads","message":"%s"}\n' "$total" > downloads.json
           rm kept.csv today.csv
-          git add downloads.csv
+          git add downloads.csv downloads.json
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
