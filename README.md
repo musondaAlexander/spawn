@@ -61,7 +61,7 @@ flowchart LR
 
 ## Guide
 
-[Install, update and remove](docs/guide/install.md) | [Connect a computer](docs/guide/connect.md) | [Set up a server](docs/guide/server.md) | [Tickets](docs/guide/tickets.md) | [Commands](docs/guide/commands.md) | [Claude Code](docs/guide/claude-code.md) | [Settings and files](docs/guide/settings.md) | [Troubleshooting](docs/guide/troubleshooting.md)
+[Install, update and remove](docs/guide/install.md) | [Connect a computer](docs/guide/connect.md) | [Set up a server](docs/guide/server.md) | [Tickets](docs/guide/tickets.md) | [Assistant](docs/guide/assistant.md) | [Commands](docs/guide/commands.md) | [Claude Code](docs/guide/claude-code.md) | [Settings and files](docs/guide/settings.md) | [Troubleshooting](docs/guide/troubleshooting.md)
 
 For developers: [building and testing](docs/development.md), the [HTTPS API](docs/api.md), the [agent protocol](docs/protocol.md) and the [audit log](docs/audit.md).
 
