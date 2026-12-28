@@ -18,6 +18,7 @@ members = [
   "crates/server/spawn-orch-scheduler",
   "crates/server/spawn-orch-artifacts",
   "crates/server/spawn-orch-tickets",
+  "crates/server/spawn-orch-assistant",
   "crates/server/spawn-orch-web",
   "crates/controller/spawn-orchestrator",
   # Tooling and release-blocking guards (G1: tests/architecture, G2: xtask size-check)
@@ -47,6 +48,7 @@ spawn-orch-relay     = { path = "crates/server/spawn-orch-relay" }
 spawn-orch-scheduler = { path = "crates/server/spawn-orch-scheduler" }
 spawn-orch-artifacts = { path = "crates/server/spawn-orch-artifacts" }
 spawn-orch-tickets   = { path = "crates/server/spawn-orch-tickets" }
+spawn-orch-assistant = { path = "crates/server/spawn-orch-assistant" }
 spawn-orch-web       = { path = "crates/server/spawn-orch-web" }
 # Test-only edges: end-to-end tests run a real agent, and the CLI's tests
 # run against an in-process orchestrator.

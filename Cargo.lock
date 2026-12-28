@@ -5355,6 +5355,26 @@ name = "spawn-orch-artifacts"
 version = "0.4.0"
 
 [[package]]
+name = "spawn-orch-assistant"
+version = "0.4.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "spawn-orch-audit",
+ "spawn-orch-kernel",
+ "spawn-orch-registry",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "webpki-roots",
+ "zeroize",
+]
+
+[[package]]
 name = "spawn-orch-audit"
 version = "0.4.0"
 dependencies = [

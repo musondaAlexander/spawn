@@ -58,6 +58,19 @@ const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
             "spawn-orch-registry",
         ],
     ),
+    // The assistant (user sign-off 2026-12-28): it reaches computers only
+    // through the scheduler.
+    (
+        "spawn-orch-assistant",
+        &[
+            "spawn-orch-kernel",
+            "spawn-orch-audit",
+            "spawn-orch-registry",
+            "spawn-orch-policy",
+            "spawn-orch-scheduler",
+            "spawn-orch-tickets",
+        ],
+    ),
     (
         "spawn-orch-web",
         &[
@@ -70,6 +83,7 @@ const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
             "spawn-orch-scheduler",
             "spawn-orch-artifacts",
             "spawn-orch-tickets",
+            "spawn-orch-assistant",
         ],
     ),
     (
@@ -88,6 +102,7 @@ const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
             "spawn-orch-scheduler",
             "spawn-orch-artifacts",
             "spawn-orch-tickets",
+            "spawn-orch-assistant",
             "spawn-orch-web",
         ],
     ),
@@ -135,6 +150,7 @@ const RESTRICTED_DIRECT: &[(&str, &[&str])] = &[
             "spawn-orch-scheduler",
             "spawn-orch-artifacts",
             "spawn-orch-tickets",
+            "spawn-orch-assistant",
         ],
     ),
     ("eframe", &["spawn-tray"]),

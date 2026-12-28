@@ -66,3 +66,6 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - Update all computers at once from the dashboard (needs fan-out, S6), a few at a time.
 - Refresh Claude's skill and permissions after an update, the next time the person runs `spawn`.
 - `spawn-agent disconnect` for the window's *End access* on Linux.
+
+## Found on 2026-12-28
+- `cargo deny` fails on RUSTSEC-2026-0724 (`zbus` 5, through egui's accessibility on Linux). The Spawn window is built for Windows only, so nothing we ship contains it, but CI will fail. Wait for an egui with `zbus` 6, or allow this advisory with that reason in `deny.toml`: the user decides.
