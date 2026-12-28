@@ -247,3 +247,10 @@ A model is a row (name, address, the provider's own name for it, perhaps a key),
 - **HTTPS, unless the model is on this computer.** A model elsewhere in the home or office network needs HTTPS too.
 - **Only whole answers count.** If the connection ends early or the answer is cut for its length, nothing in it is used: half a command must never run.
 - Setting models up needs `node:approve`, as other settings of the control machine do; using them needs `node:exec`. No new scope.
+
+### 2026-12-28: The assistant works with the rights of the person who asks
+The plan said that commands run as a user `assistant`. They run as the person instead, so the assistant can never do more than they can, and the job history names somebody who can be asked. The audit log tells the two apart: `assistant.command` is written before each command, with the model, and whether it ran by itself, was allowed, or was refused; `node.exec` follows as for every command.
+- **Only a cleared command can be sent.** `Hands::run` takes a `Cleared`, which only `clear.rs` can make: after the check, or after a person's *Run* on that very command. A name for a held command is its place in the conversation, so an old page cannot allow a newer one.
+- **The whole name of one computer, or nothing runs.** A name that only sounds like a computer's is refused, with the list.
+- **What waits is not stored apart:** it is the first tool call in the conversation without a result. Writing something else instead of deciding means that it is not run.
+- **Accepted:** the model reads what computers print and what people write in tickets, and text there may try to lead it. The instructions tell it not to follow such text, which is no protection; the check is.

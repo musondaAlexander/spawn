@@ -18,6 +18,10 @@ use std::{
 
 use spawn_agent::{AgentConfig, Status};
 use spawn_core::identity::NodeIdentity;
+use spawn_orch_assistant::{
+    Answer, Answering, Assistant, Call, Decision, Message, Model, Outcome, Request, SpawnHands,
+    Stop, Turn,
+};
 use spawn_orch_kernel::{Db, EventBus, SystemClock};
 use spawn_orch_registry::{
     IssueApiToken, NewEnrollToken, NodeFilter, Prefill, Principal, Registry, RegistryError, Role,
@@ -28,8 +32,9 @@ use spawn_orch_scheduler::{
     ExecSpec, ExecUpdate, FollowFrom, FollowUpdate, JobQuery, JobResult, JobStatus, NodeRun,
     OutputSelect, Scheduler, SchedulerError, StartedJob,
 };
+use spawn_orch_tickets::Tickets;
 use spawn_orchestrator::{RegistryDirectory, migrations};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -615,4 +620,109 @@ async fn running_jobs_can_be_followed_to_the_end() {
     assert_eq!(whole, "first\nsecond\n");
     let (last, _) = follow_to_end(&f, &job_id, FollowFrom::Tail(1)).await;
     assert_eq!(last, "second\n");
+}
+
+/// Asks for the next command each time, then is done.
+struct Wants(std::sync::Mutex<Vec<(&'static str, serde_json::Value)>>);
+
+impl Model for Wants {
+    fn answer<'a>(&'a self, _: Request<'a>, _: mpsc::UnboundedSender<String>) -> Answering<'a> {
+        let next = self.0.lock().unwrap().pop();
+        Box::pin(async move {
+            Ok(match next {
+                Some((name, given)) => Answer {
+                    text: String::new(),
+                    calls: vec![Call {
+                        id: "c".into(),
+                        name: name.into(),
+                        arguments: given.to_string(),
+                    }],
+                },
+                None => Answer {
+                    text: "Done.".into(),
+                    calls: vec![],
+                },
+            })
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_assistant_works_through_the_scheduler_and_its_delete_waits() {
+    let mut f = fixture().await;
+    f.add_node("Studio PC").await;
+    let tickets = Tickets::new(f.db.clone(), Arc::new(SystemClock), EventBus::new());
+    let hands = SpawnHands::new(f.scheduler.clone(), tickets);
+    let assistant = Assistant::new(Arc::new(hands), f.db.clone(), Arc::new(SystemClock));
+    let file = f.dir.path().join("old.txt");
+    std::fs::write(&file, "x").unwrap();
+    let delete = if cfg!(windows) {
+        format!("Remove-Item '{}'", file.display())
+    } else {
+        format!("rm '{}'", file.display())
+    };
+    let run = |command: &str| serde_json::json!({"computer": "Studio PC", "command": command});
+    let model = Wants(std::sync::Mutex::new(vec![
+        ("run_command", run(cmd::SLEEP)),
+        ("run_command", run(&delete)),
+        ("list_tickets", serde_json::json!({})),
+        (
+            "computer_health",
+            serde_json::json!({"computer": "studio pc"}),
+        ),
+        ("run_command", run("echo hello; exit 3")),
+    ]));
+    let (news, _) = mpsc::unbounded_channel();
+    let stop = Stop::default();
+    let turn = Turn {
+        by: &f.admin,
+        model: &model,
+        model_name: "Pretend",
+        stop: &stop,
+        news: &news,
+    };
+    let mut talk = vec![];
+    let outcome = assistant.say(&turn, &mut talk, "go").await.unwrap();
+    let Outcome::Waits(held) = outcome else {
+        panic!("the delete should wait: {outcome:?} {talk:?}");
+    };
+    let results: Vec<serde_json::Value> = talk
+        .iter()
+        .filter_map(|message| match message {
+            Message::Result { text, .. } => Some(serde_json::from_str(text).unwrap()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results[0]["status"], "failed");
+    assert_eq!(results[0]["exit_code"], 3);
+    assert_eq!(results[0]["last_lines"].as_str().unwrap().trim(), "hello");
+    assert_eq!(results[1]["name"], "Studio PC");
+    assert_eq!(results[2]["open_tickets"], serde_json::json!([]));
+    assert!(file.exists(), "nothing is deleted while it waits");
+
+    // Allowed: it is deleted. The next command is stopped while it runs.
+    let started = Instant::now();
+    let press = async {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let page = f.scheduler.jobs(&f.admin, &JobQuery::default()).await;
+            if page.unwrap().jobs.len() == 3 {
+                break stop.press();
+            }
+            assert!(Instant::now() < deadline, "the third command did not start");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let decided = assistant.decide(&turn, &mut talk, &held.id, Decision::Run);
+    let (outcome, ()) = tokio::join!(decided, press);
+    assert_eq!(outcome.unwrap(), Outcome::Stopped);
+    assert!(!file.exists());
+    assert!(
+        started.elapsed() < Duration::from_secs(40),
+        "it was stopped"
+    );
+    let Some(Message::Result { text, .. }) = talk.last() else {
+        panic!("{talk:?}");
+    };
+    assert!(text.contains("cancelled"), "{text}");
 }

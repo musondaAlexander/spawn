@@ -7,13 +7,24 @@
 //!   Ollama, LM Studio and most providers offer.
 //! - [`Models`]: which models there are. Data, not code: a name, an
 //!   [`Address`], the model's own name and perhaps a key.
+//! - [`Assistant`]: the loop between a person, a model and the tools. A
+//!   command reaches a computer only as [`Cleared`]: the check let it run, or
+//!   a person did.
+//! - [`Hands`]: what the tools do. [`SpawnHands`] works through the scheduler
+//!   and the tickets, with the rights of the person who asks.
 
 mod address;
 mod chat_api;
+mod clear;
+mod hands;
 mod model;
 mod models;
+mod work;
 
 pub use address::{Address, AddressError};
 pub use chat_api::ChatApi;
-pub use model::{Answer, Call, Key, Message, Model, ModelError, Request, Tool};
+pub use clear::{Cleared, Computer};
+pub use hands::{Hands, Part, SpawnHands, Trying};
+pub use model::{Answer, Answering, Call, Key, Message, Model, ModelError, Request, Tool};
 pub use models::{Models, ModelsError, NewModel, Saved, migrator};
+pub use work::{Assistant, Decision, Held, News, Outcome, Stop, Turn, WorkError};
