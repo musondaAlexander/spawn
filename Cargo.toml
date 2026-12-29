@@ -59,7 +59,7 @@ spawn-orchestrator   = { path = "crates/controller/spawn-orchestrator" }
 anyhow             = "1.0.105"
 # Dashboard pages: compiled templates that escape everything they print.
 askama             = { version = "0.16.1", default-features = false, features = ["derive", "std", "config"] }
-axum               = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "form", "matched-path"] }
+axum               = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "form", "matched-path", "ws"] }
 clap               = { version = "4.6.10", features = ["derive", "env"] }
 # Ctrl-C in `spawn exec` (stops the job on the node). Catching it needs
 # platform calls; this keeps them out of our code (no `unsafe`).
@@ -108,6 +108,8 @@ eframe             = { version = "0.38.1", default-features = false, features = 
 tray-icon          = { version = "0.28.0", default-features = false }
 wgpu               = { version = "30", default-features = false, features = ["dx12", "std", "wgsl"] }
 winit              = { version = "0.30.13", default-features = false }
+# The window's screen capture, video and input; the version wgpu brings anyway.
+windows            = { version = "0.62.2", default-features = false, features = ["std", "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_StationsAndDesktops", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 winresource        = { version = "0.1.31", default-features = false }
 
 # Test-only

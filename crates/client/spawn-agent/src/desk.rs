@@ -16,6 +16,10 @@
 //!   means commands with full rights. Declining and ending access are open
 //!   to anyone signed in at the computer.
 //! - One question at a time, and only a few in ten minutes.
+//! - **Seeing the screen** is asked for every time, of whoever is in front
+//!   of it, and one control machine sees it at a time. They need not be an
+//!   administrator: who asks can run commands here already. Only an
+//!   administrator can turn the asking off.
 //! - Ending access closes the connection, which stops what is running, and
 //!   lasts until someone here allows it again.
 
@@ -37,8 +41,10 @@ use spawn_proto::{
     close,
     ipc::{
         AgentToWindow, AskState, ClientKind, ControlState, DeskState, Help, Helper, JoinProblem,
-        JoinStage, Joining, LinkState, Update, UpdateProblem, UpdateStage, WindowToAgent,
+        JoinStage, Joining, LinkState, ScreenAnswer, ScreenAsk, Update, UpdateProblem, UpdateStage,
+        WindowToAgent,
     },
+    screen::ScreenProblem,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -52,6 +58,7 @@ use crate::{
     controls::{Control, MAX_ACCEPTED, Store},
     host,
     ipc::{self, Caller},
+    screen::{self, Screens, Verdict},
     server,
     tickets::{self, Line},
     transport::{Status, Stop, link},
@@ -62,6 +69,8 @@ use crate::{
 /// starts the count again.
 const MAX_ASKS: usize = 6;
 const ASK_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// How long the question about the screen stays there.
+const SCREEN_ANSWER: Duration = Duration::from_secs(60);
 /// How often the internet connection is looked at (no traffic).
 const ONLINE_CHECK: Duration = Duration::from_secs(3);
 /// How often tickets are looked at while someone reads them, and while a
@@ -99,6 +108,10 @@ pub(crate) enum Event {
         /// Told once the access is saved.
         saved: oneshot::Sender<()>,
     },
+    /// A control machine with access would like to see the screen.
+    Screen(screen::Ask),
+    /// It does not any more, or has stopped to see it.
+    ScreenOver(RequestId),
     /// Trying to join a server ended.
     Server {
         attempt: u32,
@@ -145,6 +158,13 @@ struct Asking {
     until: Instant,
 }
 
+/// Somebody and the screen.
+struct Watching {
+    ask: screen::Ask,
+    /// Until when the person can answer; `None` once they allowed it.
+    until: Option<Instant>,
+}
+
 /// The control machine of the setup file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Home {
@@ -177,6 +197,12 @@ struct Desk {
     asking: Option<Asking>,
     /// When recent questions were shown.
     asked: VecDeque<Instant>,
+    /// Who asks to see the screen, or sees it.
+    watching: Option<Watching>,
+    /// When questions about the screen were shown and not allowed.
+    screen_asked: VecDeque<Instant>,
+    /// Shown without asking.
+    screen_unasked: bool,
     /// Accepted questions whose control machine has not registered us yet.
     grants: HashMap<RequestId, Control>,
     clients: HashMap<ClientId, Client>,
@@ -241,6 +267,7 @@ pub(crate) async fn run(
     tokio::pin!(shutdown);
     loop {
         let until = desk.asking.as_ref().map(|asking| asking.until);
+        let screen_until = desk.watching.as_ref().and_then(|watching| watching.until);
         let stop = tokio::select! {
             () = &mut shutdown => Some(Stop::Shutdown),
             Some(event) = inbox.recv() => desk.handle(event),
@@ -249,6 +276,12 @@ pub(crate) async fn run(
             }
             () = sleep_until(until.unwrap_or_else(Instant::now)), if until.is_some() => {
                 desk.answer(AskToControl::NoAnswer);
+                None
+            }
+            () = sleep_until(screen_until.unwrap_or_else(Instant::now)),
+                if screen_until.is_some() =>
+            {
+                desk.refuse_screen(ScreenProblem::NoAnswer);
                 None
             }
             _ = online.tick() => None,
@@ -302,6 +335,9 @@ impl Desk {
                 Home::On
             },
             accepted: store.load(),
+            watching: None,
+            screen_asked: VecDeque::new(),
+            screen_unasked: store.screen_is_unasked(),
             by_code,
             online: config.relays == Relays::Disabled,
             config,
@@ -381,9 +417,13 @@ impl Desk {
             }
         });
         let (endpoint, identity) = (self.endpoint.clone(), Arc::clone(&self.identity));
+        let screens = Some(Screens {
+            desk: self.events.clone(),
+            program: self.config.screen_program.clone(),
+        });
         self.tasks.spawn(async move {
             let stopped = async { stopped.await.unwrap_or(close::NORMAL) };
-            let stop = link(endpoint, key, config, identity, status, stopped).await;
+            let stop = link(endpoint, key, config, identity, status, screens, stopped).await;
             (key, run, stop)
         });
         self.links.insert(
@@ -473,6 +513,13 @@ impl Desk {
                 Err(problem) => self.update.stage = UpdateStage::Failed(problem),
             },
             Event::Ask(ask) => self.ask(ask),
+            Event::Screen(ask) => self.ask_screen(ask),
+            Event::ScreenOver(id) => {
+                if self.watched_by(&id) {
+                    tracing::info!("the screen is not shown or asked for any more");
+                    self.watching = None;
+                }
+            }
             Event::Withdrawn(id) => {
                 self.grants.remove(&id);
                 if self
@@ -589,6 +636,88 @@ impl Desk {
         };
         control.node_id = node_id;
         self.let_in(control);
+    }
+
+    // ---- the screen ------------------------------------------------------
+
+    fn watched_by(&self, id: &RequestId) -> bool {
+        self.watching
+            .as_ref()
+            .is_some_and(|watching| watching.ask.id == *id)
+    }
+
+    /// A control machine with access would like to see the screen.
+    fn ask_screen(&mut self, ask: screen::Ask) {
+        let from = connect_code(&ask.from);
+        let now = Instant::now();
+        while self
+            .screen_asked
+            .front()
+            .is_some_and(|shown| now.duration_since(*shown) >= ASK_WINDOW)
+        {
+            self.screen_asked.pop_front();
+        }
+        let front = ipc::screen_session();
+        let somebody = self
+            .clients
+            .values()
+            .any(|client| in_front(client, front) && client.kind != ClientKind::Console);
+        let refusal = if !self.allowed(&ask.from) {
+            Some(ScreenProblem::Declined)
+        } else if self.watching.is_some() {
+            Some(ScreenProblem::Busy)
+        } else if self.screen_unasked {
+            None
+        } else if !somebody {
+            Some(ScreenProblem::NobodyThere)
+        } else if self.screen_asked.len() >= MAX_ASKS {
+            Some(ScreenProblem::Busy)
+        } else {
+            None
+        };
+        if let Some(problem) = refusal {
+            tracing::info!(%from, who = %ask.who, ?problem, "the screen was not shown");
+            let _ = ask.answer.try_send(Verdict::No(problem));
+            return;
+        }
+        let until = if self.screen_unasked {
+            tracing::info!(%from, who = %ask.who, "the screen is shown without asking, as set here");
+            let _ = ask.answer.try_send(Verdict::Yes { control: true });
+            None
+        } else {
+            tracing::info!(%from, who = %ask.who, "asked to see the screen");
+            self.screen_asked.push_back(now);
+            let seconds = u32::try_from(SCREEN_ANSWER.as_secs()).unwrap_or(0);
+            let _ = ask.answer.try_send(Verdict::Asking(seconds));
+            Some(now + SCREEN_ANSWER)
+        };
+        self.watching = Some(Watching { ask, until });
+    }
+
+    /// Ends the question about the screen, if there is one.
+    fn refuse_screen(&mut self, problem: ScreenProblem) {
+        if let Some(watching) = self.watching.take_if(|watching| watching.until.is_some()) {
+            tracing::info!(?problem, "the screen was not shown");
+            let _ = watching.ask.answer.try_send(Verdict::No(problem));
+        }
+    }
+
+    fn answer_screen(&mut self, id: &RequestId, answer: ScreenAnswer) {
+        if !self.watched_by(id) {
+            return;
+        }
+        let control = match answer {
+            ScreenAnswer::No => return self.refuse_screen(ScreenProblem::Declined),
+            ScreenAnswer::Look => false,
+            ScreenAnswer::Control => true,
+        };
+        if let Some(watching) = &mut self.watching
+            && watching.until.take().is_some()
+        {
+            tracing::info!(control, "seeing the screen was allowed at this computer");
+            self.screen_asked.clear();
+            let _ = watching.ask.answer.try_send(Verdict::Yes { control });
+        }
     }
 
     // ---- new versions ---------------------------------------------------
@@ -907,13 +1036,28 @@ impl Desk {
                 WindowToAgent::Answer { accept: true, .. }
                     | WindowToAgent::NewCode
                     | WindowToAgent::JoinServer { .. }
+                    | WindowToAgent::ScreenUnasked(true)
             )
         {
             let _ = from.out.try_send(AgentToWindow::AdminNeeded);
             return None;
         }
+        let in_front = in_front(from, ipc::screen_session());
         match message {
             WindowToAgent::Hello { .. } => {}
+            WindowToAgent::AnswerScreen { request_id, answer } => {
+                // It is not the screen of anybody who is signed in elsewhere.
+                if in_front || answer == ScreenAnswer::No {
+                    self.answer_screen(&request_id, answer);
+                }
+            }
+            WindowToAgent::ScreenUnasked(unasked) => {
+                tracing::info!(unasked, "showing the screen without asking was changed");
+                match self.store.set_screen_unasked(unasked) {
+                    Ok(()) => self.screen_unasked = unasked,
+                    Err(err) => tracing::error!(%err, "cannot save that"),
+                }
+            }
             WindowToAgent::Answer { request_id, accept } => {
                 // The answer to an older question answers nothing.
                 if self
@@ -1058,7 +1202,30 @@ impl Desk {
             help: self.help.clone(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             update: self.update.clone(),
+            screen_ask: self
+                .watching
+                .as_ref()
+                .filter(|watching| watching.until.is_some())
+                .map(|watching| ScreenAsk {
+                    request_id: watching.ask.id.clone(),
+                    who: watching.ask.who.clone(),
+                    seconds_left: 0,
+                }),
+            screen_seen_by: self
+                .watching
+                .as_ref()
+                .filter(|watching| watching.until.is_none())
+                .map(|watching| watching.ask.who.clone()),
+            screen_unasked: self.screen_unasked,
         };
+        let screen_seconds = self
+            .watching
+            .as_ref()
+            .and_then(|watching| watching.until)
+            .map_or(0, |until| {
+                u32::try_from(until.saturating_duration_since(now).as_secs()).unwrap_or(0)
+            });
+        let front = ipc::screen_session();
         let mut windows: HashMap<String, u32> = HashMap::new();
         for client in self.clients.values() {
             if client.kind == ClientKind::Window {
@@ -1069,6 +1236,9 @@ impl Desk {
         for (id, client) in &mut self.clients {
             let mut state = common.clone();
             state.may_accept = client.caller.may_accept;
+            if !in_front(client, front) {
+                state.screen_ask = None;
+            }
             state.windows = windows.get(&client.caller.who).copied().unwrap_or(0);
             if client.shown.as_ref() == Some(&state) {
                 continue;
@@ -1077,6 +1247,9 @@ impl Desk {
             if let Some(ask) = &mut state.ask {
                 ask.seconds_left = seconds_left;
             }
+            if let Some(ask) = &mut state.screen_ask {
+                ask.seconds_left = screen_seconds;
+            }
             // A window that does not keep up is closed.
             if client.out.try_send(AgentToWindow::State(state)).is_err() {
                 gone.insert(*id);
@@ -1084,6 +1257,12 @@ impl Desk {
         }
         self.clients.retain(|id, _| !gone.contains(id));
     }
+}
+
+/// Whether this person is the one in front of the screen: several can be
+/// signed in, and only their own screen is theirs to show.
+fn in_front(client: &Client, screen_session: Option<u32>) -> bool {
+    screen_session.is_none_or(|session| client.caller.session == session)
 }
 
 #[cfg(test)]
@@ -1119,6 +1298,7 @@ mod tests {
         let caller = Caller {
             may_accept,
             who: format!("person {id}"),
+            session: ipc::screen_session().unwrap_or(0),
         };
         desk.opened(id, ClientKind::Window, caller, out);
         Person { id, screen }
@@ -1269,5 +1449,138 @@ mod tests {
         assert_eq!(late.try_recv().unwrap(), AskToControl::Busy);
         assert!(desk.asking.is_none());
         drop(admin);
+    }
+
+    fn look(desk: &mut Desk, id: &str, key: u8) -> mpsc::Receiver<Verdict> {
+        let (answer, answers) = mpsc::channel(2);
+        desk.ask_screen(screen::Ask {
+            id: RequestId::from(id),
+            from: PublicKeyBytes::from([key; 32]),
+            who: "alex".into(),
+            answer,
+        });
+        answers
+    }
+
+    fn answer_look(id: &str, answer: ScreenAnswer) -> WindowToAgent {
+        WindowToAgent::AnswerScreen {
+            request_id: RequestId::from(id),
+            answer,
+        }
+    }
+
+    /// Proposed for the user's guards: nobody sees the screen unless the
+    /// person in front of it allows it, each time.
+    #[tokio::test]
+    async fn the_screen_is_shown_only_when_the_person_in_front_of_it_allows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = desk(dir.path()).await;
+        let nobody = |answers: &mut mpsc::Receiver<Verdict>| {
+            assert_eq!(
+                answers.try_recv().unwrap(),
+                Verdict::No(ScreenProblem::NobodyThere)
+            );
+        };
+        nobody(&mut look(&mut desk, "s_0", 1));
+
+        // Somebody signed in elsewhere is not asked, and cannot say yes.
+        if let Some(session) = ipc::screen_session() {
+            let mut away = sit_down(&mut desk, 9, true);
+            desk.clients.get_mut(&9).unwrap().caller.session = session + 1;
+            nobody(&mut look(&mut desk, "s_1", 1));
+            let person = sit_down(&mut desk, 1, false);
+            let mut asked = look(&mut desk, "s_2", 1);
+            assert_eq!(asked.try_recv().unwrap(), Verdict::Asking(60));
+            desk.show();
+            while let Ok(message) = away.screen.try_recv() {
+                assert!(
+                    matches!(message, AgentToWindow::State(state) if state.screen_ask.is_none())
+                );
+            }
+            desk.said(away.id, answer_look("s_2", ScreenAnswer::Control));
+            assert!(asked.try_recv().is_err());
+            desk.said(person.id, answer_look("s_2", ScreenAnswer::No));
+            assert_eq!(
+                asked.try_recv().unwrap(),
+                Verdict::No(ScreenProblem::Declined)
+            );
+        }
+
+        let person = sit_down(&mut desk, 1, false);
+        // A control machine without access is not even shown.
+        let mut stranger = look(&mut desk, "s_3", 7);
+        assert_eq!(
+            stranger.try_recv().unwrap(),
+            Verdict::No(ScreenProblem::Declined)
+        );
+        for (id, answer, control) in [
+            ("s_4", ScreenAnswer::Look, false),
+            ("s_5", ScreenAnswer::Control, true),
+        ] {
+            let mut asked = look(&mut desk, id, 1);
+            assert_eq!(asked.try_recv().unwrap(), Verdict::Asking(60));
+            // An answer to an older question is none.
+            desk.said(person.id, answer_look("s_0", ScreenAnswer::Control));
+            assert!(asked.try_recv().is_err());
+            desk.said(person.id, answer_look(id, answer));
+            assert_eq!(asked.try_recv().unwrap(), Verdict::Yes { control });
+            // Answering again gives nothing more.
+            desk.said(person.id, answer_look(id, ScreenAnswer::Control));
+            assert!(asked.try_recv().is_err());
+            let mut second = look(&mut desk, "s_6", 1);
+            assert_eq!(second.try_recv().unwrap(), Verdict::No(ScreenProblem::Busy));
+            desk.handle(Event::ScreenOver(RequestId::from(id)));
+            assert!(desk.watching.is_none(), "and next time it asks again");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_an_administrator_turns_the_asking_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = desk(dir.path()).await;
+        let mut person = sit_down(&mut desk, 1, false);
+        desk.said(person.id, WindowToAgent::ScreenUnasked(true));
+        assert_eq!(
+            person.screen.try_recv().unwrap(),
+            AgentToWindow::AdminNeeded
+        );
+        assert!(!desk.screen_unasked && !desk.store.screen_is_unasked());
+
+        let admin = sit_down(&mut desk, 2, true);
+        desk.said(admin.id, WindowToAgent::ScreenUnasked(true));
+        assert!(desk.store.screen_is_unasked());
+        let mut shown = look(&mut desk, "s_1", 1);
+        assert_eq!(shown.try_recv().unwrap(), Verdict::Yes { control: true });
+        // Still only for those with access.
+        desk.handle(Event::ScreenOver(RequestId::from("s_1")));
+        let mut stranger = look(&mut desk, "s_2", 7);
+        assert_eq!(
+            stranger.try_recv().unwrap(),
+            Verdict::No(ScreenProblem::Declined)
+        );
+        // Anybody may turn the asking on again, and a new code does too.
+        desk.said(person.id, WindowToAgent::ScreenUnasked(false));
+        assert!(!desk.store.screen_is_unasked() && !desk.screen_unasked);
+        desk.store.set_screen_unasked(true).unwrap();
+        desk.store.clear().unwrap();
+        assert!(!desk.store.screen_is_unasked());
+    }
+
+    #[tokio::test]
+    async fn questions_about_the_screen_are_few() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = desk(dir.path()).await;
+        let _person = sit_down(&mut desk, 1, false);
+        for number in 0..MAX_ASKS {
+            let mut asked = look(&mut desk, &format!("s_{number}"), 1);
+            assert_eq!(asked.try_recv().unwrap(), Verdict::Asking(60));
+            desk.refuse_screen(ScreenProblem::NoAnswer);
+            assert_eq!(
+                asked.try_recv().unwrap(),
+                Verdict::No(ScreenProblem::NoAnswer)
+            );
+        }
+        let mut late = look(&mut desk, "s_late", 1);
+        assert_eq!(late.try_recv().unwrap(), Verdict::No(ScreenProblem::Busy));
     }
 }

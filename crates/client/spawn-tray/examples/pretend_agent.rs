@@ -10,7 +10,7 @@
 fn state(name: &str) -> spawn_proto::ipc::DeskState {
     use spawn_proto::{
         PublicKeyBytes, RequestId,
-        ipc::{AskState, ControlState, DeskState, LinkState},
+        ipc::{AskState, ControlState, DeskState, LinkState, ScreenAsk},
     };
     let control = |id: u8, who: &str, machine: &str, link, running| ControlState {
         key: PublicKeyBytes::from([id; 32]),
@@ -84,6 +84,14 @@ fn state(name: &str) -> spawn_proto::ipc::DeskState {
         }
         "removed" => state.controls = vec![control(1, "", "", LinkState::Removed, 0)],
         "asked" | "unseen" => state.ask = Some(ask),
+        "asked-screen" => {
+            state.controls = vec![control(2, "alex", "ALEX-PC", LinkState::Connected, 0)];
+            state.screen_ask = Some(ScreenAsk {
+                request_id: RequestId("s_1".into()),
+                who: "alex".into(),
+                seconds_left: 58,
+            });
+        }
         "asked-user" => {
             state.may_accept = false;
             state.ask = Some(ask);

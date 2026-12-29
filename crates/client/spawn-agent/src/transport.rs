@@ -27,12 +27,14 @@ use spawn_core::{
     identity::{NodeIdentity, connect_code},
     net::{
         self, Accepts, Connection, ConnectionError, Endpoint, NetConfig, NetError, RecvStream,
-        Relays, Route, VarInt,
+        Relays, Route, SendStream, VarInt,
     },
 };
 use spawn_proto::{
     Arch, Digest, EnrollToken, FrameError, NodeId, NodeToServer, Os, PROTO_VER, PublicKeyBytes,
-    ServerToNode, close, read_frame, write_frame,
+    ServerToNode, close, read_frame,
+    screen::{self, read_opening},
+    write_frame,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -46,11 +48,14 @@ use crate::{
     exec::{self, JobSlots},
     health::HealthProbe,
     host,
+    screen::Screens,
     tickets::Line,
 };
 
 /// Time allowed for the orchestrator to answer `Hello` or `Enroll`.
 const WELCOME_TIMEOUT: Duration = Duration::from_secs(10);
+/// Time a stream of the control machine has to say what it is for.
+const OPENING_TIMEOUT: Duration = Duration::from_secs(10);
 /// Time allowed to reach the control machine (direct or through a relay)
 /// and complete the handshake.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -181,7 +186,16 @@ pub async fn run(
         let Some(key) = config.orchestrator_key else {
             return Err(AgentError::Nobody);
         };
-        link(endpoint.clone(), key, config, identity, status, shutdown).await
+        link(
+            endpoint.clone(),
+            key,
+            config,
+            identity,
+            status,
+            None,
+            shutdown,
+        )
+        .await
     };
     endpoint.close().await;
     Ok(stop)
@@ -197,6 +211,7 @@ pub(crate) async fn link(
     mut config: AgentConfig,
     identity: Arc<NodeIdentity>,
     status: watch::Sender<Status>,
+    screens: Option<Screens>,
     shutdown: impl Future<Output = u32>,
 ) -> Stop {
     let end_code = Arc::new(AtomicU32::new(close::NORMAL));
@@ -241,7 +256,7 @@ pub(crate) async fn link(
             None => Opening::Hello(&config.node_id),
         };
         let attempt = session(
-            &endpoint, &control, &config, &facts, opening, &mut probe, &status, &end_code,
+            &endpoint, &control, &config, &facts, opening, &mut probe, &status, &screens, &end_code,
         );
         let end = tokio::select! {
             () = &mut shutdown => return Stop::Shutdown,
@@ -405,6 +420,7 @@ async fn session(
     opening: Opening<'_>,
     probe: &mut HealthProbe,
     status: &watch::Sender<Status>,
+    screens: &Option<Screens>,
     end_code: &Arc<AtomicU32>,
 ) -> SessionEnd {
     let direct = resolve_hints(&config.orchestrator).await;
@@ -433,7 +449,10 @@ async fn session(
     let first = first_message(&opening, facts);
     match opening {
         Opening::Enroll(_) => enrol(&connection, &first).await,
-        Opening::Hello(_) => control(config, &connection, &first, probe, status).await,
+        Opening::Hello(_) => {
+            let screens = (*control_key, screens.clone());
+            control(config, &connection, &first, probe, status, screens).await
+        }
     }
 }
 
@@ -475,12 +494,31 @@ async fn enrol(connection: &Connection, request: &NodeToServer) -> SessionEnd {
     }
 }
 
+/// A stream the control machine opened: a job, or a look at the screen.
+async fn serve_stream(
+    send: SendStream,
+    mut recv: RecvStream,
+    slots: JobSlots,
+    (from, screens): (PublicKeyBytes, Option<Screens>),
+) {
+    match timeout(OPENING_TIMEOUT, read_opening(&mut recv)).await {
+        Ok(Ok(Some(screen::Opening::Job(first)))) => {
+            exec::serve_job(first, send, recv, slots).await;
+        }
+        Ok(Ok(Some(screen::Opening::Screen))) => {
+            crate::screen::serve(send, recv, from, screens).await;
+        }
+        _ => tracing::warn!("a stream did not say what it is for; ignored"),
+    }
+}
+
 async fn control(
     config: &AgentConfig,
     connection: &Connection,
     hello: &NodeToServer,
     probe: &mut HealthProbe,
     status: &watch::Sender<Status>,
+    screens: (PublicKeyBytes, Option<Screens>),
 ) -> SessionEnd {
     let Ok((mut send, recv)) = connection.open_bi().await else {
         return closed(connection);
@@ -528,7 +566,7 @@ async fn control(
         tokio::select! {
             incoming = connection.accept_bi() => match incoming {
                 Ok((job_send, job_recv)) => {
-                    tokio::spawn(exec::serve_job(job_send, job_recv, slots.clone()));
+                    tokio::spawn(serve_stream(job_send, job_recv, slots.clone(), screens.clone()));
                 }
                 Err(_) => break closed(connection),
             },

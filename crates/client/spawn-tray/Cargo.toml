@@ -19,6 +19,7 @@ spawn-proto.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tray-icon.workspace = true
 wgpu.workspace = true
+windows.workspace = true
 winit.workspace = true
 
 [build-dependencies]

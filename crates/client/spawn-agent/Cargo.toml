@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 getrandom.workspace = true
+serde.workspace = true
 sha2.workspace = true
 spawn-core = { workspace = true, features = ["install", "ipc", "transport", "update"] }
 spawn-proto.workspace = true
@@ -26,7 +27,7 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_RemoteDesktop", "Win32_System_Threading"] }
 
 [dev-dependencies]
 spawn-orch-relay.workspace = true

@@ -190,6 +190,8 @@ pub(crate) enum Act {
     NewCode,
     /// Join the server with this number.
     JoinServer(String),
+    /// Show the screen without asking.
+    ScreenUnasked,
 }
 
 /// Does `act` through Windows' administrator prompt, for a person who is not
@@ -202,6 +204,7 @@ pub(crate) fn ask_administrator(act: Act) {
         }
         Act::Accept(_) => return,
         Act::NewCode => vec!["new-code".to_owned()],
+        Act::ScreenUnasked => vec!["screen-unasked".to_owned()],
         Act::JoinServer(number) => match codes_digits(&number) {
             Some(digits) => vec!["join-server".to_owned(), digits],
             None => return,
@@ -233,6 +236,7 @@ pub(crate) fn act_as_administrator(address: &Address, act: Act) -> i32 {
     else {
         return 1;
     };
+    let unasked = act == Act::ScreenUnasked;
     let done = runtime.block_on(timeout(ACT_TIME, async {
         let mut stream = ipc::connect(address).await.ok()?;
         write_frame(&mut stream, &hello(ClientKind::Console))
@@ -244,6 +248,7 @@ pub(crate) fn act_as_administrator(address: &Address, act: Act) -> i32 {
                 accept: true,
             },
             Act::NewCode => WindowToAgent::NewCode,
+            Act::ScreenUnasked => WindowToAgent::ScreenUnasked(true),
             Act::JoinServer(number) => {
                 return join_server(&mut stream, number).await;
             }
@@ -252,7 +257,11 @@ pub(crate) fn act_as_administrator(address: &Address, act: Act) -> i32 {
         // Until the agent has acted on it: the state changes, or it leaves.
         loop {
             match read_frame::<_, AgentToWindow>(&mut stream).await {
-                Ok(Some(AgentToWindow::State(state))) if state.ask.is_none() => return Some(()),
+                Ok(Some(AgentToWindow::State(state)))
+                    if state.ask.is_none() && (state.screen_unasked || !unasked) =>
+                {
+                    return Some(());
+                }
                 Ok(Some(AgentToWindow::State(_))) => {}
                 Ok(Some(_)) => return None,
                 Ok(None) | Err(_) => return Some(()),

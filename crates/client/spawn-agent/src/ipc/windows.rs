@@ -34,6 +34,7 @@ use windows_sys::Win32::{
     },
     System::{
         Pipes::ImpersonateNamedPipeClient,
+        RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId},
         Threading::{GetCurrentThread, OpenThreadToken},
     },
 };
@@ -62,14 +63,14 @@ pub(super) struct Listener {
 impl Listener {
     pub(super) fn open(address: &Address) -> io::Result<Self> {
         let path = address.path().to_owned();
-        let waiting = pipe_end(&path, true)?;
+        let waiting = pipe_end(&path, ACCESS, true, MAX_CLIENTS + 4)?;
         Ok(Self { path, waiting })
     }
 
     pub(super) async fn next(&mut self) -> io::Result<ServerStream> {
         loop {
             let connected = self.waiting.connect().await;
-            let next = pipe_end(&self.path, false)?;
+            let next = pipe_end(&self.path, ACCESS, false, MAX_CLIENTS + 4)?;
             let stream = std::mem::replace(&mut self.waiting, next);
             // An error here is a caller that has already gone.
             if connected.is_ok() {
@@ -79,8 +80,33 @@ impl Listener {
     }
 }
 
-fn pipe_end(path: &Path, first: bool) -> io::Result<NamedPipeServer> {
-    let sddl: Vec<u16> = ACCESS.encode_utf16().chain([0]).collect();
+/// A pipe for one program, open to whoever `access` (SDDL) names.
+pub(crate) fn private_pipe(path: &Path, access: &str) -> io::Result<NamedPipeServer> {
+    pipe_end(path, access, true, 1)
+}
+
+/// The session at the monitor; `None` while Windows switches between two.
+pub(super) fn screen_session() -> Option<u32> {
+    // SAFETY: takes nothing and only returns a number.
+    let session = unsafe { WTSGetActiveConsoleSessionId() };
+    (session != u32::MAX).then_some(session)
+}
+
+/// The session this program runs in; 0 is the one of services.
+pub(crate) fn own_session() -> Option<u32> {
+    let mut session = 0_u32;
+    // SAFETY: `session` outlives the call.
+    let known = unsafe { ProcessIdToSessionId(std::process::id(), &raw mut session) };
+    (known != 0).then_some(session)
+}
+
+fn pipe_end(
+    path: &Path,
+    access: &str,
+    first: bool,
+    instances: usize,
+) -> io::Result<NamedPipeServer> {
+    let sddl: Vec<u16> = access.encode_utf16().chain([0]).collect();
     let mut descriptor: *mut c_void = null_mut();
     // SAFETY: `sddl` is a NUL-terminated string that outlives the call, and
     // `descriptor` receives an allocation freed below.
@@ -106,7 +132,7 @@ fn pipe_end(path: &Path, first: bool) -> io::Result<NamedPipeServer> {
         ServerOptions::new()
             .first_pipe_instance(first)
             .reject_remote_clients(true)
-            .max_instances(MAX_CLIENTS + 4)
+            .max_instances(instances)
             .create_with_security_attributes_raw(path, (&raw mut attributes).cast())
     };
     // SAFETY: `descriptor` was allocated by the conversion above, is not
@@ -152,7 +178,11 @@ pub(super) fn identify(stream: &ServerStream) -> io::Result<Caller> {
                     && IsWellKnownSid(group.Sid, WinBuiltinAdministratorsSid) != 0
             })
     };
-    Ok(Caller { may_accept, who })
+    Ok(Caller {
+        may_accept,
+        who,
+        session: u32::try_from(session).unwrap_or(0),
+    })
 }
 
 /// The caller's token, taken by briefly acting as them. There is no `await`

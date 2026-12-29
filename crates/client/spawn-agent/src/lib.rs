@@ -11,6 +11,7 @@ pub mod exec;
 mod health;
 pub mod host;
 mod ipc;
+mod screen;
 mod server;
 pub mod setup;
 mod tickets;

@@ -13,7 +13,7 @@ use crate::{
 
 /// Version of these messages. Agent and window are installed together; one
 /// that is still running after an update is told to restart.
-pub const IPC_VER: u16 = 4;
+pub const IPC_VER: u16 = 5;
 
 /// What kind of program is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +79,28 @@ pub enum WindowToAgent {
     /// Install the new version that was found. Anyone at the computer may:
     /// it can only be the newest release, checked by its signature.
     Update,
+    /// The person answered whether somebody may see the screen. Anyone in
+    /// front of it may: whoever asks can run commands here already.
+    AnswerScreen {
+        /// The question.
+        request_id: RequestId,
+        /// What they allow.
+        answer: ScreenAnswer,
+    },
+    /// Show the screen from now on without asking, or ask again. Turning it
+    /// on needs an administrator.
+    ScreenUnasked(bool),
+}
+
+/// What a person allows somebody who asks to see the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScreenAnswer {
+    /// Nothing.
+    No,
+    /// Seeing it.
+    Look,
+    /// Seeing it, and using the mouse and keyboard.
+    Control,
 }
 
 /// Sent by the agent.
@@ -123,6 +145,23 @@ pub struct DeskState {
     pub version: String,
     /// A new version, or why there is none to be had.
     pub update: Update,
+    /// Someone asks to see the screen of the person this is sent to.
+    pub screen_ask: Option<ScreenAsk>,
+    /// Who sees the screen now.
+    pub screen_seen_by: Option<String>,
+    /// The screen is shown without asking.
+    pub screen_unasked: bool,
+}
+
+/// Someone asking to see the screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenAsk {
+    /// For the answer.
+    pub request_id: RequestId,
+    /// The name they gave.
+    pub who: String,
+    /// Seconds left to answer when this was sent.
+    pub seconds_left: u32,
 }
 
 /// Keeping Spawn up to date, as a window shows it.

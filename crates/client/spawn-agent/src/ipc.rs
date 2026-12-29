@@ -51,7 +51,17 @@ pub(crate) struct Caller {
     /// The person and their session, to tell windows of one person from
     /// another's.
     pub who: String,
+    /// The session they are signed in to (0 where there are none), to tell
+    /// who is in front of the screen.
+    pub session: u32,
 }
+
+/// The session at the monitor, if this system has such a thing.
+pub(crate) fn screen_session() -> Option<u32> {
+    platform::screen_session()
+}
+#[cfg(windows)]
+pub(crate) use windows::{own_session, private_pipe};
 
 /// Serves the channel for as long as the agent runs. Failing to open it is
 /// not fatal: support that has access already must keep working.

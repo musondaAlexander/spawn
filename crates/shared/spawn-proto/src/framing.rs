@@ -90,6 +90,17 @@ where
     R: AsyncRead + Unpin,
     T: DeserializeOwned,
 {
+    match read_body(reader).await? {
+        Some(body) => decode(&body).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Reads one frame's body, not decoded; `None` on a clean end of stream.
+pub(crate) async fn read_body<R>(reader: &mut R) -> Result<Option<Vec<u8>>, FrameError>
+where
+    R: AsyncRead + Unpin,
+{
     let mut prefix = [0_u8; PREFIX_LEN];
     let mut filled = 0;
     while filled < PREFIX_LEN {
@@ -112,5 +123,5 @@ where
             FrameError::Io(err)
         }
     })?;
-    decode(&body).map(Some)
+    Ok(Some(body))
 }

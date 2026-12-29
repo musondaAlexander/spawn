@@ -9,7 +9,7 @@ use spawn_proto::{
     RequestId, Ticket, TicketProblem, TicketStatus,
     ipc::{
         AskState, ClientKind, ControlState, DeskState, Help, JoinProblem, JoinStage, LinkState,
-        Update, UpdateProblem, UpdateStage, WindowToAgent,
+        ScreenAnswer, ScreenAsk, Update, UpdateProblem, UpdateStage, WindowToAgent,
     },
 };
 
@@ -123,6 +123,8 @@ enum Did {
     AskForServer,
     Join(String),
     NoServer,
+    AskForScreen,
+    KeepScreen,
     AskForHelp,
     NoHelp,
     Send(String),
@@ -136,6 +138,8 @@ struct Window {
     question: Option<(RequestId, Instant)>,
     /// Asked whether they really want a new code.
     confirming: bool,
+    /// Looking at whether the screen is shown without asking.
+    screen: bool,
     /// Typing a server's number.
     server: Option<Typing>,
     /// Asking for help, or reading the answers.
@@ -169,7 +173,7 @@ impl eframe::App for Window {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             View::State(state, _) => {
-                self.follow_question(ctx, state.ask.as_ref());
+                self.follow_question(ctx, asked(&state));
                 // Joined: the server is on the list of the everyday screen.
                 if state.joining.stage == JoinStage::Joined
                     && let Some(Typing {
@@ -208,6 +212,7 @@ impl Window {
             copied: None,
             question: None,
             confirming: false,
+            screen: false,
             server: None,
             help: None,
             read: 0,
@@ -215,14 +220,15 @@ impl Window {
     }
 
     /// Comes to the front with a new question, and steps back after it.
-    fn follow_question(&mut self, ctx: &egui::Context, ask: Option<&AskState>) {
+    fn follow_question(&mut self, ctx: &egui::Context, ask: Option<&RequestId>) {
         let shown = self.question.as_ref().map(|(id, _)| id);
-        if shown == ask.map(|ask| &ask.request_id) {
+        if shown == ask {
             return;
         }
         let level = if let Some(ask) = ask {
-            self.question = Some((ask.request_id.clone(), Instant::now()));
+            self.question = Some((ask.clone(), Instant::now()));
             self.confirming = false;
+            self.screen = false;
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
             ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
@@ -252,17 +258,22 @@ impl Window {
                 }
             }
             Did::Say(message) => {
-                if message == WindowToAgent::NewCode {
-                    self.confirming = false;
+                match message {
+                    WindowToAgent::NewCode => self.confirming = false,
+                    WindowToAgent::ScreenUnasked(_) => self.screen = false,
+                    _ => {}
                 }
                 self.link.say(message);
             }
             Did::AsAdministrator(act) => {
                 self.confirming = false;
+                self.screen = false;
                 agent::ask_administrator(act);
             }
             Did::AskForNewCode => self.confirming = true,
             Did::KeepCode => self.confirming = false,
+            Did::AskForScreen => self.screen = true,
+            Did::KeepScreen => self.screen = false,
             Did::AskForServer => self.server = Some(Typing::default()),
             Did::NoServer => self.server = None,
             Did::AskForHelp => {
@@ -301,6 +312,10 @@ impl Window {
             View::State(state, at) => {
                 if let (Some(ask), Some((_, since))) = (&state.ask, &self.question) {
                     question(ui, state, ask, *at, *since)
+                } else if let (Some(ask), Some((_, since))) = (&state.screen_ask, &self.question) {
+                    screen_question(ui, ask, *at, *since)
+                } else if self.screen {
+                    screen_setting(ui, state)
                 } else if self.confirming {
                     new_code(ui, state)
                 } else if let Some(typing) = &mut self.server {
@@ -371,6 +386,9 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool, new: usize) -> Option<
         }
         let (words, more) = summary(state);
         look::heading(ui, &words);
+        if let Some(who) = &state.screen_seen_by {
+            look::text(ui, &format!("{} sees your screen now.", someone(who)));
+        }
         if let Some(more) = more {
             look::text(ui, more);
         }
@@ -402,6 +420,9 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool, new: usize) -> Option<
                     && look::button(ui, Kind::Quiet, "Join a server", 0.0, true).clicked()
                 {
                     did = Some(Did::AskForServer);
+                }
+                if look::button(ui, Kind::Quiet, "Your screen", 0.0, true).clicked() {
+                    did = Some(Did::AskForScreen);
                 }
             });
             if state.help.to.is_some() {
@@ -552,11 +573,7 @@ fn question(
     since: Instant,
 ) -> Option<Did> {
     let mut did = None;
-    let who = if ask.who.is_empty() {
-        "Someone"
-    } else {
-        &ask.who
-    };
+    let who = someone(&ask.who);
     look::display(ui, DISPLAY, |ui| {
         look::title(ui, "Request to connect from");
         look::number(ui, &ask.number);
@@ -609,6 +626,130 @@ fn question(
             &format!("Closes by itself in {}:{:02}", left / 60, left % 60),
         );
         ui.ctx().request_repaint_after(Duration::from_secs(1));
+    });
+    did
+}
+
+/// The question that waits for an answer: connecting comes first.
+pub(crate) fn asked(state: &DeskState) -> Option<&RequestId> {
+    let screen = state.screen_ask.as_ref().map(|ask| &ask.request_id);
+    state.ask.as_ref().map(|ask| &ask.request_id).or(screen)
+}
+
+fn someone(who: &str) -> &str {
+    if who.is_empty() { "Someone" } else { who }
+}
+
+/// Someone who may connect asks to see the screen.
+fn screen_question(ui: &mut Ui, ask: &ScreenAsk, received: Instant, since: Instant) -> Option<Did> {
+    let mut did = None;
+    let who = someone(&ask.who);
+    look::display(ui, DISPLAY, |ui| {
+        look::title(ui, "Request to see your screen from");
+        look::name(ui, who);
+        look::text(ui, "They already have access to this computer.");
+    });
+    look::body(ui, |ui| {
+        look::heading(ui, &format!("Show {who} your screen?"));
+        look::text(
+            ui,
+            "They will see everything on it, so close what is private first. With control they \
+             can also use the mouse and keyboard.",
+        );
+        look::text(
+            ui,
+            "A bar at the top says so all the time. Press Stop there to end it.",
+        );
+        ui.add_space(8.0);
+        let armed = since.elapsed() >= ARMED_AFTER;
+        if !armed {
+            ui.ctx().request_repaint_after(ARMED_AFTER);
+        }
+        let mut answer = None;
+        let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+        ui.horizontal(|ui| {
+            if look::button(ui, Kind::Plain, "Only look", half, armed).clicked() {
+                answer = Some(ScreenAnswer::Look);
+            }
+            if look::button(ui, Kind::Main, "Allow control", half, armed).clicked() {
+                answer = Some(ScreenAnswer::Control);
+            }
+        });
+        ui.add_space(8.0);
+        let width = ui.available_width();
+        if look::button(ui, Kind::Plain, "Decline", width, armed).clicked() {
+            answer = Some(ScreenAnswer::No);
+        }
+        did = answer.map(|answer| {
+            Did::Say(WindowToAgent::AnswerScreen {
+                request_id: ask.request_id.clone(),
+                answer,
+            })
+        });
+        let left = u64::from(ask.seconds_left).saturating_sub(received.elapsed().as_secs());
+        look::small(
+            ui,
+            &format!("Closes by itself in {}:{:02}", left / 60, left % 60),
+        );
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+    });
+    did
+}
+
+/// Whether the screen is shown without asking, and changing that.
+fn screen_setting(ui: &mut Ui, state: &DeskState) -> Option<Did> {
+    let mut did = None;
+    let unasked = state.screen_unasked;
+    look::display(ui, DISPLAY, |ui| {
+        look::title(ui, "Your screen");
+        look::name(
+            ui,
+            if unasked {
+                "Shown without asking"
+            } else {
+                "Asks every time"
+            },
+        );
+    });
+    look::body(ui, |ui| {
+        if unasked {
+            look::heading(ui, "Ask again from now on?");
+            look::text(
+                ui,
+                "Now everyone with access to this computer can see its screen and use its mouse \
+                 and keyboard at any time.",
+            );
+        } else {
+            look::heading(ui, "Show it without asking?");
+            look::text(
+                ui,
+                "Everyone with access to this computer could then see its screen and use its \
+                 mouse and keyboard at any time, also while nobody is here.",
+            );
+            look::text(ui, "The bar at the top still shows whenever someone does.");
+            if !state.may_accept {
+                look::small(ui, "Windows will ask for an administrator.");
+            }
+        }
+        ui.add_space(8.0);
+        let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+        ui.horizontal(|ui| {
+            let (keep, change) = if unasked {
+                ("Leave it", "Ask every time")
+            } else {
+                ("Keep asking", "Stop asking")
+            };
+            if look::button(ui, Kind::Plain, keep, half, true).clicked() {
+                did = Some(Did::KeepScreen);
+            }
+            if look::button(ui, Kind::Main, change, half, true).clicked() {
+                did = Some(if unasked || state.may_accept {
+                    Did::Say(WindowToAgent::ScreenUnasked(!unasked))
+                } else {
+                    Did::AsAdministrator(Act::ScreenUnasked)
+                });
+            }
+        });
     });
     did
 }

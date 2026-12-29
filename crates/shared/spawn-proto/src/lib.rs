@@ -10,8 +10,8 @@
 //! - Guard G9 pins the byte layout of every message with golden vectors.
 //!
 //! [`AskToNode`] / [`AskToControl`] (connecting by code), [`ToServer`] /
-//! [`FromServer`] (joining a server by its number) and [`ipc`] (the
-//! window on the node) are separate conversations with their own versions.
+//! [`FromServer`] (joining a server by its number), [`screen`] (seeing a
+//! computer's screen) and [`ipc`] (the window on the node) are separate conversations with their own versions.
 
 mod ask;
 mod bytes;
@@ -21,6 +21,7 @@ mod ids;
 pub mod ipc;
 mod join;
 mod messages;
+pub mod screen;
 mod tickets;
 mod token;
 mod types;

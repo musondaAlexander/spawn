@@ -177,7 +177,7 @@ impl ApplicationHandler<Wake> for Icon {
                     events.exit();
                 }
                 View::State(state, _) => {
-                    let ask = state.ask.as_ref().map(|ask| &ask.request_id);
+                    let ask = crate::window::asked(&state);
                     if ask.is_some() && ask != self.opened_for.as_ref() && state.windows == 0 {
                         self.open_window();
                     }

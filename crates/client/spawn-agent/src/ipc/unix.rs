@@ -36,6 +36,11 @@ impl Listener {
     }
 }
 
+/// Screens are shown on Windows only so far.
+pub(super) fn screen_session() -> Option<u32> {
+    None
+}
+
 /// Root, or the user the agent itself runs as (an agent run by hand).
 pub(super) fn identify(stream: &ServerStream) -> io::Result<Caller> {
     let uid = stream.peer_cred()?.uid();
@@ -48,6 +53,7 @@ pub(super) fn identify(stream: &ServerStream) -> io::Result<Caller> {
         return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
     Ok(Caller {
+        session: 0,
         may_accept: true,
         who: uid.to_string(),
     })

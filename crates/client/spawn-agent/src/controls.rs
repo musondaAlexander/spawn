@@ -122,6 +122,7 @@ impl Control {
 pub(crate) struct Store {
     dir: PathBuf,
     home_off: PathBuf,
+    screen_unasked: PathBuf,
 }
 
 impl Store {
@@ -129,6 +130,7 @@ impl Store {
         Self {
             dir: key_file.with_file_name("controls"),
             home_off: key_file.with_file_name("home.off"),
+            screen_unasked: key_file.with_file_name("screen.unasked"),
         }
     }
 
@@ -194,12 +196,33 @@ impl Store {
         }
     }
 
+    /// Whether an administrator here lets those with access see the screen
+    /// without asking.
+    pub(crate) fn screen_is_unasked(&self) -> bool {
+        self.screen_unasked.exists()
+    }
+
+    pub(crate) fn set_screen_unasked(&self, unasked: bool) -> io::Result<()> {
+        if unasked {
+            fs::write(
+                &self.screen_unasked,
+                "The screen is shown without asking.\n",
+            )
+        } else {
+            match fs::remove_file(&self.screen_unasked) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            }
+        }
+    }
+
     /// Forgets everyone (a new key: nobody has access any more).
     pub(crate) fn clear(&self) -> io::Result<()> {
         match fs::remove_dir_all(&self.dir) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             result => result?,
         }
+        self.set_screen_unasked(false)?;
         self.set_home_off(false)
     }
 }

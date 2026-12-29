@@ -202,6 +202,11 @@ pub(crate) fn number(ui: &mut Ui, digits_shown: &str) {
     ui.label(RichText::new(digits_shown).font(digits(46.0)));
 }
 
+/// A name or a few words on the display, where a number would be.
+pub(crate) fn name(ui: &mut Ui, words: &str) {
+    ui.add(egui::Label::new(RichText::new(words).size(30.0)).truncate());
+}
+
 /// A server's number: twenty digits, so smaller than a code.
 pub(crate) fn long_number(ui: &mut Ui, digits_shown: &str) {
     ui.label(RichText::new(digits_shown).font(digits(25.0)));

@@ -84,6 +84,9 @@ pub struct AgentConfig {
     /// The local channel for the Spawn window, where people accept and end
     /// access. `None`: only the control machine above, no questions.
     pub window: Option<Address>,
+    /// The program that captures the screen, for control machines the person
+    /// lets see it: the Spawn window's.
+    pub screen_program: PathBuf,
     /// How to update the installed program; `None` leaves that to people.
     pub updates: Option<Updates>,
     /// Heartbeat interval.
@@ -123,6 +126,7 @@ impl AgentConfig {
             enroll_token_file: None,
             codes: CodeDirectory::Off,
             window: None,
+            screen_program: spawn_core::paths::agent_window_exe(),
             updates: None,
             heartbeat: Duration::from_secs(30),
             backoff_min: Duration::from_secs(1),

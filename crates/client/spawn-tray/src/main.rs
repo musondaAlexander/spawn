@@ -8,6 +8,8 @@
 //!   access, and the question when someone wants to connect;
 //! - `--background`: the **icon** near the clock, which opens the window
 //!   when someone asks;
+//! - `--screen <pipe>`: started by the agent when somebody may see the
+//!   screen, to capture it;
 //! - with an agent and a join code appended (a node setup file): the
 //!   **setup**, a window that installs both.
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -18,6 +20,8 @@ mod agent;
 mod icon;
 #[cfg(windows)]
 mod look;
+#[cfg(windows)]
+mod screen;
 #[cfg(windows)]
 mod setup;
 #[cfg(windows)]
@@ -43,6 +47,7 @@ fn main() -> std::process::ExitCode {
             }
             // Another agent's channel, for testing.
             "--channel" => address = Address::custom(&args.next().unwrap_or_default()),
+            "--screen" => return exit(screen::run(&args.next().unwrap_or_default())),
             "--elevated-request" => elevated_request = args.next().map(PathBuf::from),
             _ => words.push(arg),
         }
@@ -55,6 +60,9 @@ fn main() -> std::process::ExitCode {
             agent::act_as_administrator(&address, agent::Act::Accept(RequestId(id.clone())))
         }),
         (Some("new-code"), Some(_)) => agent::act_as_administrator(&address, agent::Act::NewCode),
+        (Some("screen-unasked"), Some(_)) => {
+            agent::act_as_administrator(&address, agent::Act::ScreenUnasked)
+        }
         (Some("join-server"), Some(_)) => words.get(1).map_or(2, |number| {
             agent::act_as_administrator(&address, agent::Act::JoinServer(number.clone()))
         }),
@@ -63,6 +71,11 @@ fn main() -> std::process::ExitCode {
         (None, _) if setup::is_setup_file() => setup::run(),
         (None, _) => window::run(address),
     };
+    exit(code)
+}
+
+#[cfg(windows)]
+fn exit(code: i32) -> std::process::ExitCode {
     std::process::ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 

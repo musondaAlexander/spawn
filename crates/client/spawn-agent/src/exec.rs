@@ -34,8 +34,6 @@ pub const CHUNK: usize = 64 * 1024;
 pub const MAX_STREAM_BYTES: u64 = 10 * 1024 * 1024;
 /// Jobs that may run at once on this node; more wait their turn.
 pub const MAX_CONCURRENT_JOBS: usize = 8;
-/// Time allowed for the control machine to send `Exec` on a new stream.
-const EXEC_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Limits concurrent jobs and counts the ones running.
 #[derive(Clone)]
@@ -233,18 +231,22 @@ enum End {
     Failed(String),
 }
 
-/// Serves one job stream: reads `Exec`, runs it, streams output, reports
-/// the exit. Waits for a free slot first.
-pub async fn serve_job(mut send: SendStream, mut recv: RecvStream, slots: JobSlots) {
-    let first = timeout(EXEC_TIMEOUT, read_frame::<_, ServerToNode>(&mut recv)).await;
-    let Ok(Ok(Some(ServerToNode::Exec {
+/// Serves one job stream: runs what `first`, its first message, says,
+/// streams output, reports the exit. Waits for a free slot first.
+pub async fn serve_job(
+    first: ServerToNode,
+    mut send: SendStream,
+    mut recv: RecvStream,
+    slots: JobSlots,
+) {
+    let ServerToNode::Exec {
         job_id,
         cmd,
         shell,
         cwd,
         env,
         timeout_s,
-    }))) = first
+    } = first
     else {
         tracing::warn!("job stream did not start with Exec; ignored");
         return;
