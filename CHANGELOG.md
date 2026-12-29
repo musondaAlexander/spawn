@@ -2,7 +2,7 @@
 
 What changes for people who use Spawn, newest version first. Versions follow [semantic versioning](https://semver.org); before 1.0, any version may change how things work.
 
-## Unreleased
+## 0.6.0
 
 - **See and control a Windows computer's screen** from its page in the dashboard: *View screen*. The person there is asked each time and chooses between only looking and control, and a bar with *Stop* stays on their screen. An administrator of a computer can turn the question off for it. The [guide](docs/guide/screen.md) says more. Both computers need this version.
 
