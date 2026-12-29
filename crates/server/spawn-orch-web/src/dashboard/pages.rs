@@ -781,6 +781,7 @@ struct ComputerPage {
     identity_flag: bool,
     vitals: Option<Vitals>,
     can_run: bool,
+    can_see: bool,
     can_call: bool,
     can_remove: bool,
     can_rename: bool,
@@ -869,6 +870,10 @@ async fn computer_page(
                 uptime: view::length(i64::try_from(health.uptime_s).unwrap_or(i64::MAX)),
             }),
             can_run: active && by.has(Scope::NodeExec),
+            can_see: active
+                && view.online
+                && node.os == "windows"
+                && spawn_orch_scheduler::may_see_screens(by),
             can_call: active
                 && !view.online
                 && dashboard.0.calls.is_some()

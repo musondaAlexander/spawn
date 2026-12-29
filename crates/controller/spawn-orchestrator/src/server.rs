@@ -12,6 +12,7 @@ use std::{
 };
 
 use anyhow::Context;
+use axum::serve::ListenerExt as _;
 use metrics_exporter_prometheus::PrometheusBuilder;
 use spawn_api::node::JoinInfo;
 use spawn_core::{
@@ -538,6 +539,10 @@ pub async fn serve(
         tracing::info!(%address, "dashboard listening (this computer only)");
         let app = spawn_orch_web::dashboard_router(dashboard);
         tokio::spawn(async move {
+            // Pictures of a screen and small messages go at once.
+            let listener = listener.tap_io(|stream| {
+                let _ = stream.set_nodelay(true);
+            });
             let served = axum::serve(
                 listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),

@@ -36,7 +36,10 @@ use spawn_core::{
 use spawn_orch_relay::{EnrollToken, Relays};
 use spawn_orchestrator::server::{self, ServeConfig};
 use spawn_proto::{
-    ipc::{AgentToWindow, AskState, ClientKind, DeskState, IPC_VER, LinkState, WindowToAgent},
+    ipc::{
+        AgentToWindow, AskState, ClientKind, DeskState, IPC_VER, LinkState, ScreenAnswer,
+        WindowToAgent,
+    },
     read_frame, write_frame,
 };
 use tokio::{
@@ -627,6 +630,10 @@ struct Stranger {
 }
 
 fn strangers_machine(dir: &Path, codes: &CodeDirectory) -> Stranger {
+    strangers_machine_with(dir, codes, PathBuf::from("no-such-program"))
+}
+
+fn strangers_machine_with(dir: &Path, codes: &CodeDirectory, screen_program: PathBuf) -> Stranger {
     let somebody_else = NodeIdentity::generate().unwrap().public_key();
     let mut agent = AgentConfig::new(somebody_else, "127.0.0.1:9".into(), dir.join("node.key"));
     agent.relays = Relays::Disabled;
@@ -638,6 +645,7 @@ fn strangers_machine(dir: &Path, codes: &CodeDirectory) -> Stranger {
         Address::custom(&dir.join(name).display().to_string())
     };
     agent.window = Some(window.clone());
+    agent.screen_program = screen_program;
     let (identity, _) = NodeIdentity::load_or_create(&agent.key_file).unwrap();
     let code = connect_code(&identity.public_key());
     let (status, _) = watch::channel(Status::default());
@@ -659,14 +667,15 @@ struct Person {
 
 impl Stranger {
     fn sits_down(&self) -> Person {
-        let window = self.runtime.block_on(async {
-            let mut window = ipc::connect(&self.window).await.unwrap();
+        let mut window = wait_for("the agent to open its window's pipe", || {
+            self.runtime.block_on(ipc::connect(&self.window)).ok()
+        });
+        self.runtime.block_on(async {
             let hello = WindowToAgent::Hello {
                 ipc_ver: IPC_VER,
                 kind: ClientKind::Window,
             };
             write_frame(&mut window, &hello).await.unwrap();
-            window
         });
         let mut person = Person {
             window,
@@ -775,6 +784,8 @@ fn call_a_strangers_machine(browser: &mut Browser, stranger: &Stranger) {
     let output = browser.request(&job.outputs()[0], None);
     assert_eq!(output.body.trim(), PRINTED);
 
+    ask_for_the_screen(browser, &computer, &mut person);
+
     // They end it. Support has to ask, and may not simply come back.
     let control = person
         .state
@@ -815,6 +826,84 @@ fn call_a_strangers_machine(browser: &mut Browser, stranger: &Stranger) {
     assert_eq!(browser.submit(&cancel, &[]).path, "/");
     person.sees("the question withdrawn", |state| state.ask.is_none());
     assert_eq!(browser.get(&call).path, "/", "a cancelled call is gone");
+}
+
+/// Support would like to see the screen of a computer they may run commands
+/// on. That needs the dashboard's own page, and the person there, who says
+/// no: nothing is captured.
+fn ask_for_the_screen(browser: &mut Browser, computer: &str, person: &mut Person) {
+    let live = format!("{computer}/screen/live");
+    let own = format!("http://{}", browser.address);
+    for origin in [None, Some("http://127.0.0.1:9")] {
+        let (head, _) = open_socket(browser, &live, origin);
+        assert!(head.starts_with("HTTP/1.1 403"), "{origin:?}: {head}");
+    }
+    let (head, _) = open_socket(&Browser::new(browser.address), &live, Some(&own));
+    assert!(!head.starts_with("HTTP/1.1 101"), "not signed in: {head}");
+
+    let (head, mut socket) = open_socket(browser, &live, Some(&own));
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+    let mut said = heard(&mut socket);
+    if said.starts_with("{\"asking\"") {
+        person.sees("the question about the screen", |state| {
+            state.screen_ask.is_some()
+        });
+        let ask = person.state.screen_ask.clone().unwrap();
+        assert_eq!(ask.who, "alex");
+        person.says(&WindowToAgent::AnswerScreen {
+            request_id: ask.request_id,
+            answer: ScreenAnswer::No,
+        });
+        said = heard(&mut socket);
+        assert!(said.contains("The person said no"), "{said}");
+    } else {
+        // Only Windows, and only where somebody is in front of the screen.
+        assert!(
+            said.contains("cannot show its screen") || said.contains("Nobody is at"),
+            "{said}"
+        );
+    }
+}
+
+/// Opens a WebSocket as a page would, and returns the answer's head.
+fn open_socket(browser: &Browser, path: &str, origin: Option<&str>) -> (String, TcpStream) {
+    let mut stream = TcpStream::connect(browser.address).unwrap();
+    stream.set_read_timeout(Some(DEADLINE)).unwrap();
+    let mut head = format!(
+        "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+        browser.address
+    );
+    for (name, value) in &browser.cookies {
+        head.push_str(&format!("Cookie: {name}={value}\r\n"));
+    }
+    if let Some(origin) = origin {
+        head.push_str(&format!("Origin: {origin}\r\n"));
+    }
+    stream.write_all(format!("{head}\r\n").as_bytes()).unwrap();
+    let mut answer = Vec::new();
+    while !answer.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream.read_exact(&mut byte).unwrap();
+        answer.push(byte[0]);
+    }
+    (String::from_utf8_lossy(&answer).into_owned(), stream)
+}
+
+/// The next short text message.
+fn heard(stream: &mut TcpStream) -> String {
+    let mut head = [0; 2];
+    stream.read_exact(&mut head).unwrap();
+    assert_eq!(head[0], 0x81, "one whole text message");
+    let mut length = usize::from(head[1]);
+    if length == 126 {
+        let mut long = [0; 2];
+        stream.read_exact(&mut long).unwrap();
+        length = usize::from(u16::from_be_bytes(long));
+    }
+    let mut text = vec![0; length];
+    stream.read_exact(&mut text).unwrap();
+    String::from_utf8(text).unwrap()
 }
 
 /// Connects the machine with `code`, starts a long command on it and follows
@@ -1056,6 +1145,71 @@ fn claude_token(data: &Path) -> String {
     assert_eq!(code, 0, "{err}");
     let issued: serde_json::Value = serde_json::from_str(&out).unwrap();
     issued["token"].as_str().unwrap().to_owned()
+}
+
+/// This computer's own screen in the dashboard, with the real capture
+/// program, to try and to measure. Whoever asks may control it, and the bar
+/// at the top says so. It writes a sign-in link and the page to open to
+/// `target/demo/screen` and runs until that file is deleted (or for ten
+/// minutes). Build the window first:
+///
+/// ```text
+/// cargo build --release -p spawn-tray
+/// cargo test -p spawn-orchestrator --test dashboard own_screen -- --ignored
+/// ```
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "captures this desktop until target/demo/screen is deleted"]
+async fn own_screen() {
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target");
+    let program = target
+        .join("release/spawn-tray.exe")
+        .canonicalize()
+        .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let codes = codes::code_directory().await;
+    let (settings, _, _service) = control(data.path(), &codes, std::future::pending()).await;
+    let stranger = strangers_machine_with(elsewhere.path(), &codes, program);
+    tokio::task::spawn_blocking(move || {
+        let mut person = stranger.sits_down();
+        let (address, path) = split_url(&dashboard_link(&settings).url);
+        let mut browser = Browser::new(address);
+        let home = browser.get(&path);
+        let page = browser.submit(&home.form("code"), &[("code", &stranger.code)]);
+        person.answers(true);
+        let computer = wait_for("the call to lead to the computer", || {
+            let page = browser.get(&page.path);
+            page.path.starts_with("/computers/").then_some(page.path)
+        });
+        let file = target.join("demo/screen");
+        std::fs::create_dir_all(target.join("demo")).unwrap();
+        let link = dashboard_link(&settings).url;
+        std::fs::write(&file, format!("{link}\n{computer}/screen\n")).unwrap();
+        let end = Instant::now() + Duration::from_secs(600);
+        let mut answered = None;
+        while file.exists() && Instant::now() < end {
+            // A tick, so that the wait for the next state can end.
+            person.says(&WindowToAgent::Reading(false));
+            let next = tokio::time::timeout(
+                Duration::from_millis(300),
+                read_frame::<_, AgentToWindow>(&mut person.window),
+            );
+            // Cancelled between messages only: the agent writes them whole.
+            if let Ok(Ok(Some(AgentToWindow::State(state)))) = person.runtime.block_on(next)
+                && let Some(ask) = state.screen_ask
+                && answered.as_ref() != Some(&ask.request_id)
+            {
+                answered = Some(ask.request_id.clone());
+                person.says(&WindowToAgent::AnswerScreen {
+                    request_id: ask.request_id,
+                    answer: ScreenAnswer::Control,
+                });
+            }
+        }
+    })
+    .await
+    .unwrap();
 }
 
 /// Writes `claude.conf` where `spawn` looks for it when `config` is the

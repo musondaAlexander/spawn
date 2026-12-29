@@ -79,6 +79,8 @@ pub async fn carry(listener: TcpListener, uplink: Uplink) {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             continue;
         };
+        // Small messages, such as a click on a screen, go at once.
+        let _ = browser.set_nodelay(true);
         let uplink = uplink.clone();
         tokio::spawn(async move {
             // Not connected: the browser is told by the closed connection.

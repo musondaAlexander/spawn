@@ -19,6 +19,7 @@
 mod assistant;
 mod pages;
 mod prose;
+mod screen;
 mod server;
 mod sessions;
 mod tickets;
@@ -535,6 +536,14 @@ async fn style() -> Response {
         .into_response()
 }
 
+async fn screen_script() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/screen.js"),
+    )
+        .into_response()
+}
+
 async fn icon() -> Response {
     (
         [(header::CONTENT_TYPE, "image/svg+xml")],
@@ -570,6 +579,8 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
         .route("/computers/{id}/run", post(pages::run))
         .route("/computers/{id}/remove", post(pages::remove))
         .route("/computers/{id}/rename", post(pages::rename))
+        .route("/computers/{id}/screen", get(screen::screen))
+        .route("/computers/{id}/screen/live", get(screen::live))
         .route("/activity", get(pages::activity))
         .route("/activity/{id}", get(pages::job))
         .route("/activity/{id}/output", get(pages::output))
@@ -618,6 +629,7 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
         .route("/login", get(login))
         .route("/assets/app.css", get(style))
         .route("/assets/app.js", get(script))
+        .route("/assets/screen.js", get(screen_script))
         .route("/assets/icon.svg", get(icon))
         .merge(signed)
         .layer(
