@@ -17,6 +17,9 @@
 pub mod history;
 mod output;
 pub mod read;
+mod screens;
+
+pub use screens::{ScreenView, may_see_screens};
 
 use std::{
     collections::HashMap,

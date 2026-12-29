@@ -25,6 +25,7 @@
 mod ask;
 mod jobs;
 mod joins;
+mod screens;
 mod sessions;
 mod tickets;
 mod uplink;
@@ -59,6 +60,7 @@ use joins::Joining;
 pub use ask::{Accepted, AskError, AskProgress, Caller, Introduction};
 pub use jobs::{ExecRequest, JobError, JobEvent, JobHandle};
 pub use joins::{JoiningNode, Standing, Tunnel};
+pub use screens::ScreenLine;
 pub use sessions::{SessionInfo, Sessions};
 pub use spawn_core::{
     codes::{CodeDirectory, FindError, server_digits},
@@ -66,6 +68,7 @@ pub use spawn_core::{
     net::Relays,
 };
 /// Protocol types that appear in the relay's interfaces.
+pub use spawn_proto::screen::{Button, FromScreen, Input, ScreenProblem, ToScreen};
 pub use spawn_proto::{
     Arch, Digest, EnrollToken, FromTickets, HealthSummary, NodeId, Os, OutputStream,
     PublicKeyBytes, Shell, SignInCode, Ticket, TicketMessage, TicketProblem, TicketStatus,
