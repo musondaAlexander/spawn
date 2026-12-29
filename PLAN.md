@@ -479,3 +479,18 @@ Goal: support staff see a Windows computer's screen in the dashboard and click t
 - **Proposed as guards, for the user's sign-off:** in `spawn-agent`, `the_screen_is_shown_only_when_the_person_in_front_of_it_allows_it` (`desk.rs`) and `looking_never_lets_input_through` (`screen.rs`).
 - **To try and measure on one computer:** `own_screen` in `spawn-orchestrator/tests/dashboard.rs`.
 - **Release 0.6.0**, asked for by the user on 2026-12-29, before SC.3 was tried and before a word on the human-eyes list; the guide says that prompts and the lock screen are little tested.
+
+### Sprint "Always allowed, and files" (2026-12-29), asked for by the user for 0.6.1
+Goal: a person can be allowed at a computer for good, so that nobody has to accept in an emergency; files go both ways by drag and drop. Reasons and limits in DECISIONS.md.
+- **Displaces:** the rest of TM.5 (acceptance run on this PC as a Windows node, a fresh Claude session), again; and SC.3 and SC.4.
+
+| Task | Delivers |
+|---|---|
+| **AF.1** ✅ Always allowed | `AlwaysAllow` for one control machine in `spawn-agent` (`desk.rs`, `controls.rs`) and the Spawn window; takes over 0.6.0's *Stop asking*; `asked` in the audit row `screen.end`. |
+| **AF.2** ✅ Files | `spawn-proto` `files.rs`, `spawn-core` `files.rs`, `spawn-agent` `files.rs`, `spawn-orch-relay` and `spawn-orch-scheduler` `files.rs`; the *Files* page and dropping on the screen's picture; *Files* in the Spawn window. Guide: `docs/guide/files.md`. |
+
+- **Tried on this PC (2026-12-29):** the Files page in Edge with real drag events (files, a folder in a folder, an empty file, 150 MB, *Stop*, download), and a drop on the screen's picture. 600 MB in the release build, both ends on this PC: sent at 55 to 60 MB/s, fetched at 69 MB/s, identical. The Spawn window's new screens with `pretend_agent`.
+- **Not tried:** *Allow without asking* on an installed Spawn, above all on a server whose screen is locked (SC.3); the administrator prompt for it; a real drop from Explorer on the Spawn window; dragging a file out of the browser; two real computers.
+- **Human-eyes for the user:** `spawn-agent` `files.rs`, and `always` in `desk.rs` and `controls.rs`; `spawn-core` `files.rs` and `net.rs` (receive window); `spawn-orch-scheduler` `files.rs`; `spawn-orch-web` `dashboard/files.rs`.
+- **Proposed as guards, for the user's sign-off:** in `spawn-agent`, `always_allowing_is_for_one_and_takes_an_administrator` (`desk.rs`) and `spawns_own_folder_is_closed` (`files.rs`); in `spawn-tray`, `allowing_for_good_is_never_a_side_effect` (`window.rs`); `spawn-orchestrator/tests/files.rs`.
+- **Next:** the user tries it between two computers, then the tag for 0.6.1.

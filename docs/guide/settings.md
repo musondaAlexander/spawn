@@ -10,6 +10,7 @@
 | Agent program | `C:\Program Files\Spawn Agent\spawn-agent.exe` | `/usr/local/bin/spawn-agent` |
 | Agent settings (`agent.conf`) | `C:\ProgramData\Spawn\node` | `/etc/spawn/agent.conf` |
 | Agent data (key, node id) and log | `C:\ProgramData\Spawn\node` | `/var/lib/spawn/node`, `journalctl -u spawn-agent` |
+| [Files](files.md) that go both ways (Spawn Files) | `C:\Users\Public\Spawn Files` | `/srv/spawn-files` |
 | The server a controller joined (`server.conf`) | in the control data | in the control data |
 | Control log | `C:\ProgramData\Spawn\control\logs\spawn.log` | `journalctl -u spawn` |
 

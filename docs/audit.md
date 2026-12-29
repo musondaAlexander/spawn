@@ -19,7 +19,10 @@ Every privileged action, and every action that touches a node, appends one row t
 The table has no foreign keys, because history must outlive the rows it describes. Triggers reject `UPDATE` and `DELETE`, so accidental changes fail loudly. Deliberate tampering with the database file is caught by the hash chain.
 
 ## Seeing a screen
-`screen.ask` is written before the computer hears of it, `screen.end` when it is over, both with the computer as the subject. The detail of `screen.end` has `shown` (whether it was allowed), `control` and `seconds`. What was seen, clicked and typed is not recorded. If Spawn Control stops during a view, there is no `screen.end`.
+`screen.ask` is written before the computer hears of it, `screen.end` when it is over, both with the computer as the subject. The detail of `screen.end` has `asked` (whether the person there was asked; if not, and it was shown, they had allowed this control machine for good), `shown` (whether it was allowed), `control` and `seconds`. What was seen, clicked and typed is not recorded. If Spawn Control stops during a view, there is no `screen.end`.
+
+## Files
+`file.list`, `file.send` and `file.fetch` are written before the computer hears of it, with the folder or path. `file.end` follows for each file, also when it was given up: `what` (`send` or `fetch`), `path`, `size`, `moved` (bytes), `whole` and `sha256`. What is in a file is not recorded.
 
 ## Hash encoding (`spawn-audit-v1`)
 ```

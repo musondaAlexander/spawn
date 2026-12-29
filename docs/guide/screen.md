@@ -12,10 +12,22 @@ While you see their screen, a bar at the top of it says so, with your name. *Sto
 - **Typing:** letters arrive as you type them, also when your keyboard has another layout than theirs. Ctrl+Alt+Home takes the keyboard back to your own page.
 - **Full screen** also sends the Windows key and Alt+Tab, in browsers that allow it (Edge and Chrome).
 - **Monitor** appears when the computer has more than one.
-- Ctrl+Alt+Del cannot be sent. Copying text or files between the two computers is not possible yet.
+- **Files:** drop them on the picture to send them. They land in *Spawn Files* there. [More about files](files.md)
+- Ctrl+Alt+Del cannot be sent. Copying text between the two computers is not possible yet.
 
 ## Without asking
-For a computer where nobody sits, an administrator of that computer can turn the question off: in its Spawn window, *Your screen*, then *Stop asking*. Everyone with access to that computer can then see and control its screen at any time. The bar still appears. *Ask every time* in the same place turns the question on again.
+For a server, or any computer where nobody sits to answer, one person can be allowed for good. Do this once, at that computer, before you need it:
+
+1. Open the Spawn window there. The person must have access already.
+2. Beside their name, choose *Allow without asking*, then *Stop asking*. Windows asks for an administrator if you are not one.
+
+You can also tick it on the question itself, when you accept them or show them your screen.
+
+- They can then see and control the screen at any time. The bar still appears, and each time is in the audit log.
+- It is for that one control machine only. If it is a **server**, it covers everyone who works through that server.
+- *Ask every time again* takes it back at once. Anyone at the computer can do that; it needs no administrator. *End access* takes it back too, and whoever is let in again is asked for again.
+- Running commands and moving files never asked each time: access is enough for those.
+- To sign in at the lock screen you still need a Windows password for that computer. Try this once while somebody is there, because the lock screen is little tested (see below).
 
 ## What to know
 - The picture goes straight from computer to computer where the networks allow it, and through a relay where they do not. It is encrypted either way, and never saved.

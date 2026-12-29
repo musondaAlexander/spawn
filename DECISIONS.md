@@ -279,3 +279,20 @@ A non-goal of SPAWN.md until now. The user wants support staff to see a Windows 
 - **The person in front of the screen answers, administrator or not:** whoever asks can already run commands there. With several people signed in, only the one in front of the screen is asked.
 - **A WebSocket has to name our page as its `Origin`**, besides the session cookie. Whether the viewer is still signed in and allowed is checked every 5 seconds.
 - **Accepted:** the viewer sees everything on the screen, also what is private; the question says so. Input goes to whatever is in front. A view does not survive a lost connection: the person is asked again.
+
+### 2026-12-29: One control machine can be allowed for good (user decision)
+Asked for by the user, for office servers where nobody is there to accept in an emergency. Access after *Accept* already lasted; what was asked each time was the screen. 0.6.0 had one switch for everyone with access.
+- **One by one:** `AlwaysAllow` belongs to one control machine and is kept with its access. It ends when anyone there takes it back, ends the access or gets a new code. Whoever is let in again starts without it.
+- **On needs an administrator of that computer, off needs nobody special.** The dashboard can never turn it on; it can only be done at the computer.
+- **The old switch is taken over once:** those with access when 0.6.1 starts keep it, each by themselves. Nobody who comes later gets it.
+- **Accepted:** it holds for a control machine's key, not for a person. Through a server it covers everyone approved there; the window says so. The bar and the audit log stay, and `screen.end` says that nobody was asked.
+- **Rejected:** a list kept by the control service (it would decide about somebody else's computer), and a limit in time (the user wants it to last until it is taken back).
+
+### 2026-12-29: Files between computers (user decision)
+Not a goal of SPAWN.md until now. Asked for by the user: drag and drop in both windows, secure and fast.
+- **The same right as commands** (`node:exec`), and no question for each file: a command can read and write the same files. **Not Claude, not the assistant**, as for screens; no API route or CLI command yet.
+- **The person's side goes through a shared folder** (*Spawn Files*, open to everyone at that computer). The Spawn window copies there with the person's own rights, and support fetches. The window never talks to a control machine, and the agent, which runs as the system, never opens a path for the person. **Rejected:** sending straight from the window to the dashboard, which would need somebody at the other end at that moment.
+- **One stream for each file**, on the node's connection. Nothing is kept on the way. The end of a download is held back until its SHA-256 is right, so the browser reports a damaged one as failed.
+- **Uploads are the body of their own request**, not a form, so they stream. The anti-forgery value is in a header, which other sites cannot set, besides the check of `Origin`.
+- **The receive window of a stream is raised to 8 MiB**, so that a fast connection over a long distance is used.
+- **Accepted:** a cut-off file starts again from the beginning, and a folder cannot be fetched whole (BACKLOG).

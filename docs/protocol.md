@@ -40,6 +40,12 @@ Wire protocol between `spawn-agent` and `spawn-orchestrator` (SPAWN.md §6). All
 - **The agent drops input** unless the person allowed control. It asks at most 6 times in 10 minutes, shows the screen to one viewer at a time, and asks only the person in front of it.
 - **On the computer**, `spawn-window.exe --screen <pipe>` captures, in the session of the person, started by the agent. The pipe has a random name, is open to the system and administrators only, and the agent checks that the program it started is the one that connected.
 
+### File streams (2026-12-29)
+- Each file, and each look into a folder, is one bidirectional stream opened by the control service, with `spawn-files/1` in its first frame. As with screens, `PROTO_VER` did not change: an older agent closes the stream, and the dashboard says so.
+- Then one `ToFiles` (`List`, `Put`, `Get`) and the answers, `FromFiles`. The messages are in `spawn-proto` `files.rs` and are append-only.
+- **Bytes** follow as frames of at most 256 KiB, then an empty frame and the SHA-256 of everything. The stream's own flow control keeps the pace; one stream may have 8 MiB on the way.
+- **The agent** writes to a file named `….spawn-part` and gives it its name only when size and SHA-256 are right. It never replaces a file. It takes only full local paths and refuses its own folders and the control data (`Private`).
+
 ### Close codes (`spawn_proto::close`)
 | Code | Name | Agent behaviour |
 |---|---|---|
@@ -74,10 +80,10 @@ How a control machine that only has a computer's connect code gets access, once 
 - A control machine that already has access is accepted without asking. These enums are separate from the node channel's and do not change `PROTO_VER`; they are append-only too, and an incompatible change gets a new ALPN.
 
 ## The local channel (agent ⇄ Spawn window)
-- **Where:** the named pipe `\\.\pipe\SpawnAgent` on Windows (SYSTEM and Administrators: full access; interactive users: read and write only), the socket `/run/spawn/agent.sock` on Linux (root only). Same framing as above; types in `spawn_proto::ipc`, version `IPC_VER` = 1.
+- **Where:** the named pipe `\\.\pipe\SpawnAgent` on Windows (SYSTEM and Administrators: full access; interactive users: read and write only), the socket `/run/spawn/agent.sock` on Linux (root only). Same framing as above; types in `spawn_proto::ipc`, version `IPC_VER` = 6.
 - **Who:** the agent reads who connected (the pipe client's token, `SO_PEERCRED`) and decides what they may do. `WindowToAgent::Hello` says what connects: `Window`, `Icon` or `Console` (`spawn-agent accept`). A newer window or icon of the same person replaces the older one (`Replaced`); another `IPC_VER` gets `Outdated`.
 - **From the agent:** `State(DeskState)` after every change: the code, whether it is online, the control machines with access and their link (`Connecting`, `Waiting` for approval, `Connected`, `Off` after the person ended it, `Removed` by that control machine) and how many commands each is running, the open question with the caller's number and the seconds left, whether this person may accept, and how many windows are open.
-- **From the window:** `Answer` (accept or decline a question), `Disconnect` / `Reconnect` (end, or allow again, a control machine's access), `NewCode`. Accepting and a new code need an administrator (`AdminNeeded` otherwise); the window then asks Windows for one and an elevated copy of itself sends the same message.
+- **From the window:** `Answer` (accept or decline a question), `Disconnect` / `Reconnect` (end, or allow again, a control machine's access), `NewCode`, `AlwaysAllow` (let one control machine see the screen without asking, or ask again). Accepting, a new code and turning `AlwaysAllow` on need an administrator (`AdminNeeded` otherwise); the window then asks Windows for one and an elevated copy of itself sends the same message.
 
 ## Compatibility rules (postcard is not self-describing)
 1. **Enum variants are append-only.** Never reorder, remove, or change the fields of an existing variant. To change a message, add a new variant and bump `PROTO_VER`.

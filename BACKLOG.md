@@ -81,3 +81,11 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - Write down the end of a view (`screen.end`) when Spawn Control itself is stopped during it.
 - The bar makes a new brush each time Windows redraws its text (`screen/bar.rs`); make it once.
 - A test in CI that drives the screen page with a real browser: artificial events missed that real clicks were cancelled.
+
+## Ideas raised with files (2026-12-29)
+- Go on with a large file after a break instead of starting again.
+- Fetch a whole folder (as a zip).
+- `spawn push` and `spawn pull`, and files for Claude, behind the policy (S9).
+- Tell the person in the Spawn window when a file from support arrives, and support when the person has dropped one.
+- Delete old files in Spawn Files by themselves.
+- Files both ways for the Spawn window on Linux, when it is released there.

@@ -55,7 +55,8 @@ spawn exec "GRACE'S LAPTOP" "Get-Service Spooler"
 ## What it does
 
 - **Reaches computers behind home routers.** Connections use [iroh](https://iroh.computer): computers find each other by public key, connect directly when they can, and otherwise through a relay that cannot read the traffic.
-- **Shows the screen of Windows computers** and lets you use it, once the person there allows it.
+- **Shows the screen of Windows computers** and lets you use it, once the person there allows it. For a server where nobody sits, they can allow you for good.
+- **Moves files by drag and drop,** both ways, checked when they arrive. [How to move files](docs/guide/files.md)
 - **Keeps what commands print,** live and for 30 days (up to 10 MB per stream), with who ran them and when.
 - **Works with Claude Code out of the box,** with a separate, limited key: Claude can run commands but never approve, add or remove a computer.
 - **Leaves the person in charge.** On Windows, a window shows who has access and ends it with one button.
@@ -75,7 +76,7 @@ flowchart LR
 
 ## Guide
 
-[Install, update and remove](docs/guide/install.md) | [Connect a computer](docs/guide/connect.md) | [Set up a server](docs/guide/server.md) | [See a screen](docs/guide/screen.md) | [Tickets](docs/guide/tickets.md) | [Assistant](docs/guide/assistant.md) | [Commands](docs/guide/commands.md) | [Claude Code](docs/guide/claude-code.md) | [Settings and files](docs/guide/settings.md) | [Troubleshooting](docs/guide/troubleshooting.md)
+[Install, update and remove](docs/guide/install.md) | [Connect a computer](docs/guide/connect.md) | [Set up a server](docs/guide/server.md) | [See a screen](docs/guide/screen.md) | [Move files](docs/guide/files.md) | [Tickets](docs/guide/tickets.md) | [Assistant](docs/guide/assistant.md) | [Commands](docs/guide/commands.md) | [Claude Code](docs/guide/claude-code.md) | [Settings and files](docs/guide/settings.md) | [Troubleshooting](docs/guide/troubleshooting.md)
 
 For developers: [building and testing](docs/development.md), the [HTTPS API](docs/api.md), the [agent protocol](docs/protocol.md) and the [audit log](docs/audit.md).
 
