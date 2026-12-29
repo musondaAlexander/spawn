@@ -23,6 +23,7 @@
 //! registry, wired in by the orchestrator binary).
 
 mod ask;
+mod files;
 mod jobs;
 mod joins;
 mod screens;
@@ -58,6 +59,7 @@ use tokio::{sync::mpsc, time::timeout};
 use joins::Joining;
 
 pub use ask::{Accepted, AskError, AskProgress, Caller, Introduction};
+pub use files::{Fetching, FilesError, Listing, Sending};
 pub use jobs::{ExecRequest, JobError, JobEvent, JobHandle};
 pub use joins::{JoiningNode, Standing, Tunnel};
 pub use screens::ScreenLine;
@@ -68,6 +70,7 @@ pub use spawn_core::{
     net::Relays,
 };
 /// Protocol types that appear in the relay's interfaces.
+pub use spawn_proto::files::{Entry, FilesProblem, Folder};
 pub use spawn_proto::screen::{Button, FromScreen, Input, ScreenProblem, ToScreen};
 pub use spawn_proto::{
     Arch, Digest, EnrollToken, FromTickets, HealthSummary, NodeId, Os, OutputStream,

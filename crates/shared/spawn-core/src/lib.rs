@@ -5,6 +5,7 @@
 //! - [`time`]: human durations (`90d`) and UTC timestamps.
 //! - [`conf`], [`paths`], [`bundle`], [`join`]: configuration files, install
 //!   locations, files appended to an executable, and node join codes.
+//! - [`files`]: saving files that come from somewhere else.
 //! - `install` (feature `install`): services, elevation, permissions,
 //!   firewall and PATH for the self-installing programs.
 //! - `tls` (feature `tls`): HTTPS configs with public-key pinning.
@@ -18,6 +19,7 @@ pub mod bundle;
 #[cfg(feature = "transport")]
 pub mod codes;
 pub mod conf;
+pub mod files;
 pub mod identity;
 #[cfg(feature = "install")]
 pub mod install;

@@ -93,7 +93,7 @@ impl IntoResponse for Problem {
 }
 
 impl Problem {
-    fn new(status: StatusCode, title: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn new(status: StatusCode, title: &'static str, message: impl Into<String>) -> Self {
         Self {
             status,
             title,
@@ -235,6 +235,11 @@ impl From<SchedulerError> for Problem {
                 "The computer is offline",
                 "The computer is offline, so nothing was run. Check that it is on and has \
                  internet access, then try again.",
+            ),
+            SchedulerError::Files(err) => Self::new(
+                StatusCode::CONFLICT,
+                "That did not work",
+                super::files::words(err),
             ),
             SchedulerError::NoSuchJob => Self::new(
                 StatusCode::CONFLICT,
@@ -782,6 +787,7 @@ struct ComputerPage {
     vitals: Option<Vitals>,
     can_run: bool,
     can_see: bool,
+    can_move: bool,
     can_call: bool,
     can_remove: bool,
     can_rename: bool,
@@ -874,6 +880,7 @@ async fn computer_page(
                 && view.online
                 && node.os == "windows"
                 && spawn_orch_scheduler::may_see_screens(by),
+            can_move: active && view.online && spawn_orch_scheduler::may_move_files(by),
             can_call: active
                 && !view.online
                 && dashboard.0.calls.is_some()

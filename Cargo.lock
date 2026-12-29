@@ -5394,6 +5394,7 @@ dependencies = [
  "rustls-webpki",
  "sha2",
  "spawn-proto",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -5485,6 +5486,7 @@ version = "0.6.0"
 dependencies = [
  "governor",
  "metrics",
+ "sha2",
  "spawn-core",
  "spawn-proto",
  "tempfile",
@@ -5607,6 +5609,7 @@ dependencies = [
  "eframe",
  "spawn-core",
  "spawn-proto",
+ "tempfile",
  "tokio",
  "tray-icon",
  "wgpu",

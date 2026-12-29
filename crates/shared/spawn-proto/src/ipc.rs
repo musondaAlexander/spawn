@@ -13,7 +13,7 @@ use crate::{
 
 /// Version of these messages. Agent and window are installed together; one
 /// that is still running after an update is told to restart.
-pub const IPC_VER: u16 = 5;
+pub const IPC_VER: u16 = 6;
 
 /// What kind of program is connected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,9 +87,16 @@ pub enum WindowToAgent {
         /// What they allow.
         answer: ScreenAnswer,
     },
-    /// Show the screen from now on without asking, or ask again. Turning it
-    /// on needs an administrator.
-    ScreenUnasked(bool),
+    /// Let this control machine see and control the screen without asking
+    /// from now on, or ask again. Turning it on needs an administrator;
+    /// anyone at the computer may turn it off. For one that is asking for
+    /// access, it counts from when it is accepted.
+    AlwaysAllow {
+        /// The control machine.
+        control: PublicKeyBytes,
+        /// Without asking.
+        on: bool,
+    },
 }
 
 /// What a person allows somebody who asks to see the screen.
@@ -149,8 +156,6 @@ pub struct DeskState {
     pub screen_ask: Option<ScreenAsk>,
     /// Who sees the screen now.
     pub screen_seen_by: Option<String>,
-    /// The screen is shown without asking.
-    pub screen_unasked: bool,
 }
 
 /// Someone asking to see the screen.
@@ -158,6 +163,8 @@ pub struct DeskState {
 pub struct ScreenAsk {
     /// For the answer.
     pub request_id: RequestId,
+    /// The control machine that asks.
+    pub control: PublicKeyBytes,
     /// The name they gave.
     pub who: String,
     /// Seconds left to answer when this was sent.
@@ -286,6 +293,8 @@ pub struct ControlState {
     pub link: LinkState,
     /// Commands it is running here now.
     pub running: u32,
+    /// It sees and controls the screen without asking.
+    pub always: bool,
 }
 
 /// The connection to a control machine.
@@ -308,6 +317,8 @@ pub enum LinkState {
 pub struct AskState {
     /// For the answer.
     pub request_id: RequestId,
+    /// The control machine that asks.
+    pub control: PublicKeyBytes,
     /// The user name they gave.
     pub who: String,
     /// The machine name they gave.

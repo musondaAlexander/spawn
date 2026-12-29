@@ -23,7 +23,7 @@ spawn-core = { workspace = true, features = ["install", "ipc", "transport", "upd
 spawn-proto.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]

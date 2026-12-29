@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block head %}<script src="/assets/files.js" defer></script>{% endblock %}
+{% block content %}
+<p class="back"><a href="/computers/{{ id }}">Back to {{ name }}</a></p>
+<h1>Files on {{ name }}</h1>
+{% if let Some(error) = error %}
+<p class="wrong" role="alert">{{ error }}</p>
+<p><a class="button plain" href="/computers/{{ id }}/files">Open Spawn Files</a></p>
+{% else %}
+<section class="display drop" data-drop="/computers/{{ id }}/files/send?folder={{ folder }}" data-csrf="{{ frame.csrf }}" aria-labelledby="drop-title">
+  <div class="aim">
+    <h2 id="drop-title">Drop files here to send them</h2>
+    <p>{% if shared %}They go to Spawn Files, which the person there opens from their Spawn window.{% else %}They go to <span class="mono">{{ path }}</span>.{% endif %} Nothing there is replaced.</p>
+  </div>
+  <p class="actions" data-choose hidden><button type="button">Choose files</button><input type="file" multiple hidden aria-label="Files to send"></p>
+  <ul class="moving" data-moving hidden></ul>
+  <p class="says" data-says role="status"></p>
+  <noscript><p class="wrong">Sending files needs JavaScript. Fetching them does not.</p></noscript>
+</section>
+
+<section id="listing" aria-labelledby="listing-title">
+  <nav class="places" aria-label="Places">
+    <a href="/computers/{{ id }}/files"{% if shared %} aria-current="page"{% endif %}>Spawn Files</a>
+    {% for place in places %}<a href="/computers/{{ id }}/files?folder={{ place.path }}"{% if place.here %} aria-current="true"{% endif %}>{{ place.name }}</a>
+    {% endfor %}
+  </nav>
+  <div class="bar">
+    <h2 id="listing-title" class="path">{% if shared %}Spawn Files{% else %}{{ path }}{% endif %}</h2>
+    {% if let Some(parent) = parent %}<a href="/computers/{{ id }}/files?folder={{ parent }}">Up one folder</a>{% endif %}
+  </div>
+  {% if rows.is_empty() %}
+  <p class="empty">{% if shared %}Nothing here yet. Files you send land here, and so do files the person drops on their Spawn window.{% else %}This folder is empty.{% endif %}</p>
+  {% else %}
+  <ul class="rows files">
+    {% for row in rows %}
+    <li>{% if row.folder %}<a class="row" href="/computers/{{ id }}/files?folder={{ row.path }}">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5h5l1.5 2h8.5v8.5h-15z"/></svg>
+      <span class="what"><strong>{{ row.name }}</strong> <span>Folder</span></span></a>
+    {% else %}<a class="row" href="/computers/{{ id }}/files/fetch?path={{ row.path }}" download="{{ row.name }}" data-file="{{ row.name }}">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5h6.5L15 6v11.5H5zM11.5 2.5V6H15"/></svg>
+      <span class="what"><strong>{{ row.name }}</strong> <span>{{ row.detail }}</span></span>
+      <span class="get">Download</span></a>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if more %}<p class="help">Only the first 5,000 are shown. Open a folder below this one, or run a command to find the rest.</p>{% endif %}
+  {% endif %}
+</section>
+<p class="help">Files go encrypted from computer to computer and are checked when they arrive. Every one is recorded with your name.</p>
+{% endif %}
+{% endblock %}

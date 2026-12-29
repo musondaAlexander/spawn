@@ -8,6 +8,7 @@
 //! | Agent configuration | `C:\ProgramData\Spawn\node\agent.conf` | `/etc/spawn/agent.conf` |
 //! | Agent connect code (readable by everyone) | `C:\Program Files\Spawn Agent\connect-code.txt` | `/etc/spawn/connect-code` |
 //! | Agent data (key, node id) | `C:\ProgramData\Spawn\node` | `/var/lib/spawn/node` |
+//! | Files that support and the person there share | `C:\Users\Public\Spawn Files` | `/srv/spawn-files` |
 //! | CLI settings (per user) | `%APPDATA%\Spawn\client.conf` | `~/.config/spawn/client.conf` |
 
 use std::path::PathBuf;
@@ -106,6 +107,19 @@ pub fn agent_data_dir() -> PathBuf {
         PathBuf::from("/Library/Application Support/Spawn")
     } else {
         PathBuf::from("/var/lib/spawn/node")
+    }
+}
+
+/// The folder for files that go between support and the person at this
+/// computer. Everybody who can sign in to the computer can read it.
+#[must_use]
+pub fn shared_files_dir() -> PathBuf {
+    if cfg!(windows) {
+        env_dir("PUBLIC", r"C:\Users\Public").join("Spawn Files")
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from("/Users/Shared/Spawn Files")
+    } else {
+        PathBuf::from("/srv/spawn-files")
     }
 }
 

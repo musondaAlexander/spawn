@@ -11,11 +11,13 @@
 //!
 //! [`AskToNode`] / [`AskToControl`] (connecting by code), [`ToServer`] /
 //! [`FromServer`] (joining a server by its number), [`screen`] (seeing a
-//! computer's screen) and [`ipc`] (the window on the node) are separate conversations with their own versions.
+//! computer's screen), [`files`] (moving files) and [`ipc`] (the window on the
+//! node) are separate conversations with their own versions.
 
 mod ask;
 mod bytes;
 pub mod close;
+pub mod files;
 mod framing;
 mod ids;
 pub mod ipc;

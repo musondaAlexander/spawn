@@ -17,6 +17,7 @@
 //!   added as text, and the content security policy allows no inline script.
 
 mod assistant;
+mod files;
 mod pages;
 mod prose;
 mod screen;
@@ -247,6 +248,24 @@ impl Dashboard {
 
     fn store<T>(&self, work: impl FnOnce(&mut Store) -> T) -> T {
         work(&mut self.0.store.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Whether somebody is still signed in and allowed, for what goes on
+    /// after its request was checked. `active` keeps the session from idling
+    /// out.
+    async fn still(
+        &self,
+        signed: &Signed,
+        session: &str,
+        active: bool,
+        allowed: fn(&Principal) -> bool,
+    ) -> bool {
+        let open = self.store(|store| store.session(session, active, Instant::now()));
+        if open.is_none() {
+            return false;
+        }
+        let renewed = self.0.registry.renew(&signed.principal).await;
+        renewed.is_ok_and(|principal| allowed(&principal))
     }
 
     fn link(&self, principal: Principal) -> Option<DashboardLink> {
@@ -544,6 +563,14 @@ async fn screen_script() -> Response {
         .into_response()
 }
 
+async fn files_script() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../../assets/files.js"),
+    )
+        .into_response()
+}
+
 async fn icon() -> Response {
     (
         [(header::CONTENT_TYPE, "image/svg+xml")],
@@ -579,6 +606,9 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
         .route("/computers/{id}/run", post(pages::run))
         .route("/computers/{id}/remove", post(pages::remove))
         .route("/computers/{id}/rename", post(pages::rename))
+        .route("/computers/{id}/files", get(files::files))
+        .route("/computers/{id}/files/send", post(files::send))
+        .route("/computers/{id}/files/fetch", get(files::fetch))
         .route("/computers/{id}/screen", get(screen::screen))
         .route("/computers/{id}/screen/live", get(screen::live))
         .route("/activity", get(pages::activity))
@@ -630,6 +660,7 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
         .route("/assets/app.css", get(style))
         .route("/assets/app.js", get(script))
         .route("/assets/screen.js", get(screen_script))
+        .route("/assets/files.js", get(files_script))
         .route("/assets/icon.svg", get(icon))
         .merge(signed)
         .layer(

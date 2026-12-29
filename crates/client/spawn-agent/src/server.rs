@@ -83,5 +83,6 @@ pub(crate) async fn join(
         addresses: clean_addresses(addresses),
         node_id: clean_node_id(node_id).ok_or(JoinProblem::Unreachable)?,
         server: true,
+        always: false,
     })
 }

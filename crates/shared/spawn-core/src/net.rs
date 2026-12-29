@@ -43,6 +43,11 @@ pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// A connection with no traffic for this long is considered dead.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Bytes of one stream that may be on their way. A file moves at most this
+/// much in the time a signal goes there and back: the default (1.25 MB)
+/// would limit it to 12 MB/s over a line with a delay of 100 ms.
+const STREAM_WINDOW: u32 = 8 * 1024 * 1024;
+
 /// Network setup failures.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NetError {
@@ -159,6 +164,7 @@ pub async fn endpoint(identity: &NodeIdentity, config: &NetConfig) -> Result<End
     let transport = QuicTransportConfig::builder()
         .keep_alive_interval(KEEP_ALIVE)
         .max_idle_timeout(Some(idle))
+        .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
         .build();
     let mut builder = match &config.relays {
         Relays::Public => Endpoint::builder(presets::N0),

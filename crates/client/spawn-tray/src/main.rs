@@ -17,6 +17,8 @@
 #[cfg(windows)]
 mod agent;
 #[cfg(windows)]
+mod give;
+#[cfg(windows)]
 mod icon;
 #[cfg(windows)]
 mod look;
@@ -60,9 +62,12 @@ fn main() -> std::process::ExitCode {
             agent::act_as_administrator(&address, agent::Act::Accept(RequestId(id.clone())))
         }),
         (Some("new-code"), Some(_)) => agent::act_as_administrator(&address, agent::Act::NewCode),
-        (Some("screen-unasked"), Some(_)) => {
-            agent::act_as_administrator(&address, agent::Act::ScreenUnasked)
-        }
+        (Some("always-allow"), Some(_)) => words
+            .get(1)
+            .and_then(|key| spawn_core::join::parse_key(key))
+            .map_or(2, |key| {
+                agent::act_as_administrator(&address, agent::Act::AlwaysAllow(key))
+            }),
         (Some("join-server"), Some(_)) => words.get(1).map_or(2, |number| {
             agent::act_as_administrator(&address, agent::Act::JoinServer(number.clone()))
         }),

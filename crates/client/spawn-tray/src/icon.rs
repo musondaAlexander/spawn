@@ -297,6 +297,7 @@ mod tests {
                 server: false,
                 link: LinkState::Connected,
                 running: 0,
+                always: false,
             });
             let state = DeskState {
                 online,

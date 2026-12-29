@@ -116,6 +116,7 @@ async fn converse(incoming: Incoming, events: &mpsc::Sender<Event>) -> Option<()
             addresses: clean_addresses(addresses),
             node_id: NodeId::from(""),
             server: false,
+            always: false,
         },
         answer,
     };

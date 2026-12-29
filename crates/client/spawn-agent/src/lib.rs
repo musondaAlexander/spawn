@@ -8,6 +8,7 @@ pub mod console;
 mod controls;
 mod desk;
 pub mod exec;
+mod files;
 mod health;
 pub mod host;
 mod ipc;

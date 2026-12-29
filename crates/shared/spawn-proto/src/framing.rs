@@ -96,6 +96,22 @@ where
     }
 }
 
+/// Writes one frame with this body, which is not encoded further.
+pub(crate) async fn write_body<W>(writer: &mut W, body: &[u8]) -> Result<(), FrameError>
+where
+    W: AsyncWrite + Unpin,
+{
+    let len = body.len();
+    let prefix = u32::try_from(len)
+        .ok()
+        .filter(|_| len <= MAX_FRAME_LEN)
+        .ok_or(FrameError::TooLarge { len })?;
+    writer.write_all(&prefix.to_be_bytes()).await?;
+    writer.write_all(body).await?;
+    writer.flush().await?;
+    Ok(())
+}
+
 /// Reads one frame's body, not decoded; `None` on a clean end of stream.
 pub(crate) async fn read_body<R>(reader: &mut R) -> Result<Option<Vec<u8>>, FrameError>
 where

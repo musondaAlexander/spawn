@@ -27,6 +27,8 @@ pub struct ScreenView {
     line: ScreenLine,
     actor: String,
     node_id: String,
+    /// The person there was asked; if not, they had allowed it for good.
+    asked: bool,
     /// Shown since (Unix seconds), and with control or not.
     shown: Option<(i64, bool)>,
 }
@@ -34,7 +36,12 @@ pub struct ScreenView {
 /// Whether this person may ask for screens at all.
 #[must_use]
 pub fn may_see_screens(by: &Principal) -> bool {
-    by.has(Scope::NodeExec) && by.user() != CLAUDE
+    by.has(Scope::NodeExec) && !is_claude(by)
+}
+
+/// Whether this is the key that setup gives Claude Code.
+pub(crate) fn is_claude(by: &Principal) -> bool {
+    by.user() == CLAUDE
 }
 
 impl Scheduler {
@@ -77,11 +84,12 @@ impl Scheduler {
             line,
             actor: by.user_id().to_owned(),
             node_id: node.node_id,
+            asked: false,
             shown: None,
         })
     }
 
-    async fn write_down(
+    pub(crate) async fn write_down(
         &self,
         action: Action,
         actor: &str,
@@ -111,8 +119,12 @@ impl ScreenView {
     /// The next message; `None` when the computer has ended it.
     pub async fn next(&mut self) -> Option<FromScreen> {
         let message = self.line.next().await?;
-        if let FromScreen::Allowed { control } = message {
-            self.shown = Some((self.scheduler.inner.clock.now().0, control));
+        match message {
+            FromScreen::Asking { .. } => self.asked = true,
+            FromScreen::Allowed { control } => {
+                self.shown = Some((self.scheduler.inner.clock.now().0, control));
+            }
+            _ => {}
         }
         Some(message)
     }
@@ -132,11 +144,13 @@ impl ScreenView {
             line,
             actor,
             node_id,
+            asked,
             shown,
         } = self;
         drop(line);
         let now = scheduler.inner.clock.now().0;
         let detail = json!({
+            "asked": asked,
             "shown": shown.is_some(),
             "control": shown.is_some_and(|(_, control)| control),
             "seconds": shown.map_or(0, |(since, _)| (now - since).max(0)),

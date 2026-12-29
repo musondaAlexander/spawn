@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align, Layout, Ui, ViewportBuilder, ViewportCommand};
 use spawn_core::{ipc::Address, paths};
 use spawn_proto::{
-    RequestId, Ticket, TicketProblem, TicketStatus,
+    PublicKeyBytes, RequestId, Ticket, TicketProblem, TicketStatus,
     ipc::{
         AskState, ClientKind, ControlState, DeskState, Help, JoinProblem, JoinStage, LinkState,
         ScreenAnswer, ScreenAsk, Update, UpdateProblem, UpdateStage, WindowToAgent,
@@ -15,6 +15,7 @@ use spawn_proto::{
 
 use crate::{
     agent::{self, Act, Link, View},
+    give::{Giving, Progress},
     look::{self, Kind},
 };
 
@@ -123,8 +124,14 @@ enum Did {
     AskForServer,
     Join(String),
     NoServer,
-    AskForScreen,
-    KeepScreen,
+    /// Allow this one without asking? And no.
+    AskForAlways(PublicKeyBytes),
+    KeepAsking,
+    /// Allows it for good, together with this answer.
+    AlwaysToo(PublicKeyBytes, WindowToAgent),
+    Files,
+    OpenFiles,
+    NoFiles,
     AskForHelp,
     NoHelp,
     Send(String),
@@ -138,8 +145,14 @@ struct Window {
     question: Option<(RequestId, Instant)>,
     /// Asked whether they really want a new code.
     confirming: bool,
-    /// Looking at whether the screen is shown without asking.
-    screen: bool,
+    /// Asked whether this one may really see the screen without asking.
+    allowing: Option<PublicKeyBytes>,
+    /// Chosen for the question on the screen: allow them from now on.
+    always: bool,
+    /// Looking at the files.
+    files: bool,
+    /// What was dropped last.
+    giving: Option<Giving>,
     /// Typing a server's number.
     server: Option<Typing>,
     /// Asking for help, or reading the answers.
@@ -174,6 +187,7 @@ impl eframe::App for Window {
             }
             View::State(state, _) => {
                 self.follow_question(ctx, asked(&state));
+                self.take_dropped(ctx);
                 // Joined: the server is on the list of the everyday screen.
                 if state.joining.stage == JoinStage::Joined
                     && let Some(Typing {
@@ -212,7 +226,10 @@ impl Window {
             copied: None,
             question: None,
             confirming: false,
-            screen: false,
+            allowing: None,
+            always: false,
+            files: false,
+            giving: None,
             server: None,
             help: None,
             read: 0,
@@ -228,7 +245,8 @@ impl Window {
         let level = if let Some(ask) = ask {
             self.question = Some((ask.clone(), Instant::now()));
             self.confirming = false;
-            self.screen = false;
+            self.allowing = None;
+            self.always = false;
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
             ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
@@ -249,6 +267,25 @@ impl Window {
         ctx.request_repaint();
     }
 
+    /// Files dropped anywhere on the window go to the shared folder. Not
+    /// while there is a question: that comes first.
+    fn take_dropped(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<std::path::PathBuf> = ctx.input(|input| {
+            let files = input.raw.dropped_files.iter();
+            files.map(|file| file.path().to_owned()).collect()
+        });
+        let busy = self.giving.as_ref().is_some_and(|g| g.progress().running);
+        if dropped.is_empty() || self.question.is_some() || busy {
+            return;
+        }
+        self.files = true;
+        let again = ctx.clone();
+        self.giving = Giving::start(dropped, paths::shared_files_dir(), move || {
+            again.request_repaint_after(Duration::from_millis(100));
+        })
+        .ok();
+    }
+
     fn act(&mut self, ctx: &egui::Context, did: Did) {
         match did {
             Did::Copy(code) => {
@@ -260,20 +297,35 @@ impl Window {
             Did::Say(message) => {
                 match message {
                     WindowToAgent::NewCode => self.confirming = false,
-                    WindowToAgent::ScreenUnasked(_) => self.screen = false,
+                    WindowToAgent::AlwaysAllow { .. } => self.allowing = None,
                     _ => {}
                 }
                 self.link.say(message);
             }
             Did::AsAdministrator(act) => {
                 self.confirming = false;
-                self.screen = false;
+                self.allowing = None;
                 agent::ask_administrator(act);
             }
             Did::AskForNewCode => self.confirming = true,
             Did::KeepCode => self.confirming = false,
-            Did::AskForScreen => self.screen = true,
-            Did::KeepScreen => self.screen = false,
+            Did::AskForAlways(key) => self.allowing = Some(key),
+            Did::KeepAsking => self.allowing = None,
+            // First, so that it counts for what the answer starts.
+            Did::AlwaysToo(control, answer) => {
+                self.link
+                    .say(WindowToAgent::AlwaysAllow { control, on: true });
+                self.link.say(answer);
+            }
+            Did::Files => self.files = true,
+            Did::OpenFiles => open_files(),
+            Did::NoFiles => {
+                self.files = false;
+                // Going on in the background is fine; an old result is not news.
+                if self.giving.as_ref().is_some_and(|g| !g.progress().running) {
+                    self.giving = None;
+                }
+            }
             Did::AskForServer => self.server = Some(Typing::default()),
             Did::NoServer => self.server = None,
             Did::AskForHelp => {
@@ -311,11 +363,17 @@ impl Window {
         match view {
             View::State(state, at) => {
                 if let (Some(ask), Some((_, since))) = (&state.ask, &self.question) {
-                    question(ui, state, ask, *at, *since)
+                    question(ui, state, ask, (*at, *since), &mut self.always)
                 } else if let (Some(ask), Some((_, since))) = (&state.screen_ask, &self.question) {
-                    screen_question(ui, ask, *at, *since)
-                } else if self.screen {
-                    screen_setting(ui, state)
+                    screen_question(ui, state, ask, (*at, *since), &mut self.always)
+                } else if let Some(control) = self
+                    .allowing
+                    .and_then(|key| state.controls.iter().find(|c| c.key == key && !c.always))
+                {
+                    allow_always(ui, state, control)
+                } else if self.files {
+                    let giving = self.giving.as_ref().map(Giving::progress);
+                    files(ui, state, giving.as_ref())
                 } else if self.confirming {
                     new_code(ui, state)
                 } else if let Some(typing) = &mut self.server {
@@ -396,13 +454,11 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool, new: usize) -> Option<
             ui.add_space(6.0);
             look::rule(ui);
             egui::ScrollArea::vertical()
-                .max_height(
-                    ui.available_height() - if state.help.to.is_some() { 114.0 } else { 58.0 },
-                )
+                .max_height(ui.available_height() - 114.0)
                 .show(ui, |ui| {
                     for control in &state.controls {
-                        if let Some(message) = access(ui, control) {
-                            did = Some(Did::Say(message));
+                        if let Some(done) = access(ui, control) {
+                            did = Some(done);
                         }
                         look::rule(ui);
                     }
@@ -411,31 +467,31 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool, new: usize) -> Option<
         let width = ui.available_width();
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.horizontal(|ui| {
-                // Lines its words up with the text above.
-                ui.add_space(-18.0);
-                if look::button(ui, Kind::Quiet, "Get a new code", 0.0, true).clicked() {
+                ui.spacing_mut().item_spacing.x = 24.0;
+                if look::link(ui, "Get a new code").clicked() {
                     did = Some(Did::AskForNewCode);
                 }
-                if state.by_code
-                    && look::button(ui, Kind::Quiet, "Join a server", 0.0, true).clicked()
-                {
+                if state.by_code && look::link(ui, "Join a server").clicked() {
                     did = Some(Did::AskForServer);
                 }
-                if look::button(ui, Kind::Quiet, "Your screen", 0.0, true).clicked() {
-                    did = Some(Did::AskForScreen);
-                }
             });
-            if state.help.to.is_some() {
-                ui.add_space(8.0);
-                let (kind, words) = help_button(&state.help, new);
-                // Against the right edge: the row below reaches past the left.
-                let row = egui::vec2(ui.available_width(), 42.0);
-                ui.allocate_ui_with_layout(row, Layout::top_down(Align::Max), |ui| {
-                    if look::button(ui, kind, &words, width, true).clicked() {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let each = if state.help.to.is_some() {
+                    (width - ui.spacing().item_spacing.x) / 2.0
+                } else {
+                    width
+                };
+                if look::button(ui, Kind::Plain, "Files", each, true).clicked() {
+                    did = Some(Did::Files);
+                }
+                if state.help.to.is_some() {
+                    let (kind, words) = help_button(&state.help, new);
+                    if look::button(ui, kind, &words, each, true).clicked() {
                         did = Some(Did::AskForHelp);
                     }
-                });
-            }
+                }
+            });
         });
     });
     did
@@ -515,9 +571,13 @@ fn name(control: &ControlState) -> String {
     }
 }
 
-/// One control machine with access, and the button to end that.
-fn access(ui: &mut Ui, control: &ControlState) -> Option<WindowToAgent> {
-    let mut message = None;
+/// Said of a control machine that is always allowed.
+const ALWAYS: &str = "Uses your screen without asking";
+
+/// One control machine with access, the button to end that, and whether it
+/// sees the screen without asking.
+fn access(ui: &mut Ui, control: &ControlState) -> Option<Did> {
+    let mut did = None;
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
@@ -525,26 +585,46 @@ fn access(ui: &mut Ui, control: &ControlState) -> Option<WindowToAgent> {
             ui.spacing_mut().item_spacing.y = 2.0;
             look::title(ui, &name(control));
             look::small(ui, &access_words(control));
+            if control.always {
+                look::small(ui, ALWAYS);
+            }
+            if !matches!(control.link, LinkState::Off | LinkState::Removed) {
+                let words = if control.always {
+                    "Ask every time again"
+                } else {
+                    "Allow without asking"
+                };
+                if look::link(ui, words).clicked() {
+                    did = Some(if control.always {
+                        Did::Say(WindowToAgent::AlwaysAllow {
+                            control: control.key,
+                            on: false,
+                        })
+                    } else {
+                        Did::AskForAlways(control.key)
+                    });
+                }
+            }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let key = control.key;
             match control.link {
                 LinkState::Off => {
                     if look::button(ui, Kind::Restore, "Allow again", 112.0, true).clicked() {
-                        message = Some(WindowToAgent::Reconnect { control: key });
+                        did = Some(Did::Say(WindowToAgent::Reconnect { control: key }));
                     }
                 }
                 LinkState::Removed => {}
                 LinkState::Connecting | LinkState::Waiting | LinkState::Connected => {
                     if look::button(ui, Kind::Danger, "End access", 112.0, true).clicked() {
-                        message = Some(WindowToAgent::Disconnect { control: key });
+                        did = Some(Did::Say(WindowToAgent::Disconnect { control: key }));
                     }
                 }
             }
         });
     });
     ui.add_space(10.0);
-    message
+    did
 }
 
 fn access_words(control: &ControlState) -> String {
@@ -569,8 +649,8 @@ fn question(
     ui: &mut Ui,
     state: &DeskState,
     ask: &AskState,
-    received: Instant,
-    since: Instant,
+    (received, since): (Instant, Instant),
+    always: &mut bool,
 ) -> Option<Did> {
     let mut did = None;
     let who = someone(&ask.who);
@@ -590,6 +670,12 @@ fn question(
             "They will be able to open files and change anything on this computer, also while \
              you are away. You can end their access here at any time.",
         );
+        always_too(
+            ui,
+            state,
+            always,
+            "Also let them use the screen without asking",
+        );
         ui.add_space(8.0);
         let armed = since.elapsed() >= ARMED_AFTER;
         if !armed {
@@ -605,13 +691,16 @@ fn question(
                 }));
             }
             if look::button(ui, Kind::Main, "Accept", half, armed).clicked() {
-                did = Some(if state.may_accept {
-                    Did::Say(WindowToAgent::Answer {
-                        request_id: id(),
-                        accept: true,
-                    })
-                } else {
+                let yes = WindowToAgent::Answer {
+                    request_id: id(),
+                    accept: true,
+                };
+                did = Some(if !state.may_accept {
                     Did::AsAdministrator(Act::Accept(id()))
+                } else if *always {
+                    Did::AlwaysToo(ask.control, yes)
+                } else {
+                    Did::Say(yes)
                 });
             }
         });
@@ -640,8 +729,21 @@ fn someone(who: &str) -> &str {
     if who.is_empty() { "Someone" } else { who }
 }
 
+/// The choice to allow somebody for good, for those who may choose that.
+fn always_too(ui: &mut Ui, state: &DeskState, always: &mut bool, words: &str) {
+    if state.may_accept {
+        look::choice(ui, always, words);
+    }
+}
+
 /// Someone who may connect asks to see the screen.
-fn screen_question(ui: &mut Ui, ask: &ScreenAsk, received: Instant, since: Instant) -> Option<Did> {
+fn screen_question(
+    ui: &mut Ui,
+    state: &DeskState,
+    ask: &ScreenAsk,
+    (received, since): (Instant, Instant),
+    always: &mut bool,
+) -> Option<Did> {
     let mut did = None;
     let who = someone(&ask.who);
     look::display(ui, DISPLAY, |ui| {
@@ -660,6 +762,7 @@ fn screen_question(ui: &mut Ui, ask: &ScreenAsk, received: Instant, since: Insta
             ui,
             "A bar at the top says so all the time. Press Stop there to end it.",
         );
+        always_too(ui, state, always, "Allow them from now on without asking");
         ui.add_space(8.0);
         let armed = since.elapsed() >= ARMED_AFTER;
         if !armed {
@@ -668,7 +771,7 @@ fn screen_question(ui: &mut Ui, ask: &ScreenAsk, received: Instant, since: Insta
         let mut answer = None;
         let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
         ui.horizontal(|ui| {
-            if look::button(ui, Kind::Plain, "Only look", half, armed).clicked() {
+            if look::button(ui, Kind::Plain, "Only look", half, armed && !*always).clicked() {
                 answer = Some(ScreenAnswer::Look);
             }
             if look::button(ui, Kind::Main, "Allow control", half, armed).clicked() {
@@ -681,10 +784,15 @@ fn screen_question(ui: &mut Ui, ask: &ScreenAsk, received: Instant, since: Insta
             answer = Some(ScreenAnswer::No);
         }
         did = answer.map(|answer| {
-            Did::Say(WindowToAgent::AnswerScreen {
+            let say = WindowToAgent::AnswerScreen {
                 request_id: ask.request_id.clone(),
                 answer,
-            })
+            };
+            if *always && answer == ScreenAnswer::Control {
+                Did::AlwaysToo(ask.control, say)
+            } else {
+                Did::Say(say)
+            }
         });
         let left = u64::from(ask.seconds_left).saturating_sub(received.elapsed().as_secs());
         look::small(
@@ -696,62 +804,183 @@ fn screen_question(ui: &mut Ui, ask: &ScreenAsk, received: Instant, since: Insta
     did
 }
 
-/// Whether the screen is shown without asking, and changing that.
-fn screen_setting(ui: &mut Ui, state: &DeskState) -> Option<Did> {
+/// May this one really use the screen without asking?
+fn allow_always(ui: &mut Ui, state: &DeskState, control: &ControlState) -> Option<Did> {
     let mut did = None;
-    let unasked = state.screen_unasked;
+    let who = name(control);
     look::display(ui, DISPLAY, |ui| {
-        look::title(ui, "Your screen");
-        look::name(
-            ui,
-            if unasked {
-                "Shown without asking"
-            } else {
-                "Asks every time"
-            },
-        );
+        look::title(ui, "Allow without asking");
+        look::name(ui, &who);
+        if !control.machine.is_empty() {
+            look::text(ui, &format!("On {}.", control.machine));
+        }
     });
     look::body(ui, |ui| {
-        if unasked {
-            look::heading(ui, "Ask again from now on?");
-            look::text(
-                ui,
-                "Now everyone with access to this computer can see its screen and use its mouse \
-                 and keyboard at any time.",
-            );
-        } else {
-            look::heading(ui, "Show it without asking?");
-            look::text(
-                ui,
-                "Everyone with access to this computer could then see its screen and use its \
-                 mouse and keyboard at any time, also while nobody is here.",
-            );
-            look::text(ui, "The bar at the top still shows whenever someone does.");
-            if !state.may_accept {
-                look::small(ui, "Windows will ask for an administrator.");
-            }
+        look::heading(ui, "Stop asking for them?");
+        look::text(ui, allow_words(control));
+        look::text(
+            ui,
+            "The bar at the top still shows whenever they do. You can go back to asking here \
+             at any time.",
+        );
+        if !state.may_accept {
+            look::small(ui, "Windows will ask for an administrator.");
         }
         ui.add_space(8.0);
         let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
         ui.horizontal(|ui| {
-            let (keep, change) = if unasked {
-                ("Leave it", "Ask every time")
-            } else {
-                ("Keep asking", "Stop asking")
-            };
-            if look::button(ui, Kind::Plain, keep, half, true).clicked() {
-                did = Some(Did::KeepScreen);
+            if look::button(ui, Kind::Plain, "Keep asking", half, true).clicked() {
+                did = Some(Did::KeepAsking);
             }
-            if look::button(ui, Kind::Main, change, half, true).clicked() {
-                did = Some(if unasked || state.may_accept {
-                    Did::Say(WindowToAgent::ScreenUnasked(!unasked))
+            if look::button(ui, Kind::Main, "Stop asking", half, true).clicked() {
+                did = Some(if state.may_accept {
+                    Did::Say(WindowToAgent::AlwaysAllow {
+                        control: control.key,
+                        on: true,
+                    })
                 } else {
-                    Did::AsAdministrator(Act::ScreenUnasked)
+                    Did::AsAdministrator(Act::AlwaysAllow(control.key))
                 });
             }
         });
     });
     did
+}
+
+/// Whom it is for: behind a server there can be several people.
+fn allow_words(control: &ControlState) -> &'static str {
+    if control.server {
+        "Everyone who works through that server can then see this computer’s screen and use its \
+         mouse and keyboard at any time, also while nobody is here. Others who have access are \
+         still asked for."
+    } else {
+        "They can then see this computer’s screen and use its mouse and keyboard at any time, \
+         also while nobody is here. This is for them only, not for anyone else."
+    }
+}
+
+/// Shows the shared folder in Windows' Explorer.
+fn open_files() {
+    let folder = paths::shared_files_dir();
+    if spawn_core::files::real_folder(&folder).is_ok() {
+        let explorer = std::env::var_os("SystemRoot")
+            .map_or_else(
+                || std::path::PathBuf::from(r"C:\Windows"),
+                std::path::PathBuf::from,
+            )
+            .join("explorer.exe");
+        let _ = std::process::Command::new(explorer).arg(folder).spawn();
+    }
+}
+
+/// Giving files to support, and finding what they sent.
+fn files(ui: &mut Ui, state: &DeskState, giving: Option<&Progress>) -> Option<Did> {
+    let mut did = None;
+    let hovering = ui.input(|input| !input.raw.hovered_files.is_empty());
+    let running = giving.is_some_and(|giving| giving.running);
+    look::display(ui, DISPLAY, |ui| {
+        look::title(ui, "Files");
+        look::name(ui, files_title(hovering, giving));
+        match giving {
+            Some(giving) => {
+                look::text(ui, &files_words(giving));
+                if giving.running {
+                    look::bar(ui, giving.copied, giving.size);
+                }
+            }
+            None => look::text(
+                ui,
+                "Files and whole folders, from anywhere on this computer.",
+            ),
+        }
+    });
+    look::body(ui, |ui| {
+        look::heading(ui, "Spawn Files");
+        look::text(
+            ui,
+            if state.controls.is_empty() {
+                "What you drop here goes to the folder Spawn Files. Nobody has access to this \
+                 computer now, so nobody can fetch it yet."
+            } else {
+                "What you drop here goes to the folder Spawn Files, where the people who help \
+                 you fetch it. What they send you is there too."
+            },
+        );
+        look::small(
+            ui,
+            "Everyone who uses this computer can open that folder. Delete there what is no \
+             longer needed.",
+        );
+        ui.add_space(8.0);
+        let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+        ui.horizontal(|ui| {
+            if look::button(ui, Kind::Plain, "Back", half, true).clicked() {
+                did = Some(Did::NoFiles);
+            }
+            let kind = if running { Kind::Plain } else { Kind::Main };
+            if look::button(ui, kind, "Open folder", half, true).clicked() {
+                did = Some(Did::OpenFiles);
+            }
+        });
+    });
+    did
+}
+
+fn files_title(hovering: bool, giving: Option<&Progress>) -> &'static str {
+    match giving {
+        Some(giving) if giving.running => "Copying…",
+        _ if hovering => "Let go to add them",
+        Some(giving) if giving.done == 0 && giving.failed > 0 => "Not added",
+        Some(_) => "Ready for them",
+        None => "Drop files here",
+    }
+}
+
+fn files_words(giving: &Progress) -> String {
+    let count = |n: usize| {
+        if n == 1 {
+            "1 file".to_owned()
+        } else {
+            format!("{n} files")
+        }
+    };
+    let mut words = if giving.running {
+        format!(
+            "{} of {}, {} of {}.",
+            giving.done,
+            count(giving.files),
+            size(giving.copied),
+            size(giving.size)
+        )
+    } else if giving.done > 0 {
+        format!("{} added, {}.", count(giving.done), size(giving.copied))
+    } else if giving.failed == 0 {
+        "There was nothing to copy.".to_owned()
+    } else {
+        String::new()
+    };
+    if let Some((name, why)) = &giving.first {
+        if !words.is_empty() {
+            words.push(' ');
+        }
+        let which = if giving.failed == 1 {
+            format!("{name}: ")
+        } else {
+            format!("{} not added, the first is {name}: ", count(giving.failed))
+        };
+        words.push_str(&which);
+        words.push_str(why);
+    }
+    words
+}
+
+fn size(bytes: u64) -> String {
+    for (unit, scale) in [("GB", 1_u64 << 30), ("MB", 1 << 20), ("KB", 1 << 10)] {
+        if bytes >= scale {
+            return format!("{}.{} {unit}", bytes / scale, bytes % scale * 10 / scale);
+        }
+    }
+    format!("{bytes} bytes")
 }
 
 fn caller(who: &str, machine: &str) -> String {
@@ -1046,7 +1275,6 @@ fn new_code(ui: &mut Ui, state: &DeskState) -> Option<Did> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use spawn_proto::PublicKeyBytes;
 
     fn control(home: bool, link: LinkState) -> ControlState {
         ControlState {
@@ -1057,6 +1285,7 @@ mod tests {
             server: false,
             link,
             running: 0,
+            always: false,
         }
     }
 
@@ -1183,6 +1412,109 @@ mod tests {
             frame(vec![egui::Event::Text(digit.to_string())]);
         }
         assert_eq!(frame(Vec::new()), "4821 0937 5516 2240 7713");
+    }
+
+    /// Draws one screen with these events; what the person did there.
+    fn draw(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        mut screen: impl FnMut(&mut Ui) -> Option<Did>,
+    ) -> Option<Did> {
+        let input = egui::RawInput {
+            events,
+            focused: true,
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, look::SIZE)),
+            ..egui::RawInput::default()
+        };
+        let mut did = None;
+        let mut output = ctx.run_ui(input, |ui| did = screen(ui).or(did.take()));
+        output.textures_delta.clear();
+        did
+    }
+
+    /// Everything a screen offers, by going through it with Tab and Space.
+    fn offered(mut screen: impl FnMut(&mut Ui) -> Option<Did>) -> Vec<Did> {
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let ctx = egui::Context::default();
+        assert!(look::apply(&ctx));
+        draw(&ctx, Vec::new(), &mut screen);
+        let mut found = Vec::new();
+        for _ in 0..12 {
+            draw(&ctx, vec![key(egui::Key::Tab)], &mut screen);
+            found.extend(draw(&ctx, vec![key(egui::Key::Space)], &mut screen));
+        }
+        found
+    }
+
+    /// Proposed for the user's guards: allowing for good always needs a
+    /// choice of its own, and never goes with *Only look* or *Decline*.
+    #[test]
+    fn allowing_for_good_is_never_a_side_effect() {
+        let long_ago = Instant::now().checked_sub(ARMED_AFTER * 2).unwrap();
+        let ask = ScreenAsk {
+            request_id: RequestId::from("s_1"),
+            control: PublicKeyBytes::from([2; 32]),
+            who: "alex".into(),
+            seconds_left: 50,
+        };
+        let state = state(Vec::new());
+        for chosen in [false, true] {
+            let did = offered(|ui| {
+                let mut always = chosen;
+                let times = (Instant::now(), long_ago);
+                screen_question(ui, &state, &ask, times, &mut always)
+            });
+            assert!(!did.is_empty());
+            for did in did {
+                match did {
+                    Did::AlwaysToo(key, WindowToAgent::AnswerScreen { answer, .. }) => {
+                        assert!(chosen && key == ask.control && answer == ScreenAnswer::Control);
+                    }
+                    Did::Say(WindowToAgent::AnswerScreen { answer, .. }) => {
+                        assert!(!chosen || answer == ScreenAnswer::No, "{answer:?}");
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn somebody_who_is_always_allowed_can_be_seen_and_stopped() {
+        let mut alex = control(false, LinkState::Connected);
+        let offer = |alex: &ControlState| offered(|ui| access(ui, alex));
+        assert!(offer(&alex).contains(&Did::AskForAlways(alex.key)));
+        alex.always = true;
+        assert!(offer(&alex).contains(&Did::Say(WindowToAgent::AlwaysAllow {
+            control: alex.key,
+            on: false
+        })));
+    }
+
+    #[test]
+    fn the_files_screen_says_how_it_goes() {
+        let mut giving = Progress {
+            running: true,
+            files: 3,
+            size: 5 << 20,
+            done: 1,
+            copied: 1 << 20,
+            ..Progress::default()
+        };
+        assert_eq!(files_words(&giving), "1 of 3 files, 1.0 MB of 5.0 MB.");
+        giving.running = false;
+        giving.failed = 2;
+        giving.first = Some(("a.txt".into(), "The disk is full."));
+        assert_eq!(
+            files_words(&giving),
+            "1 file added, 1.0 MB. 2 files not added, the first is a.txt: The disk is full."
+        );
     }
 
     #[test]

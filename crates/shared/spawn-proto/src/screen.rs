@@ -14,9 +14,10 @@
 //! the agent.
 
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
+    files,
     framing::{self, FrameError},
     messages::ServerToNode,
 };
@@ -43,25 +44,26 @@ pub enum Opening {
     Job(ServerToNode),
     /// The screen.
     Screen,
+    /// A file, or a list of files.
+    Files,
 }
 
-/// Writes [`OPENING`].
+/// Writes what the stream is for: [`OPENING`] or [`files::OPENING`].
 ///
 /// # Errors
 /// If the stream is gone.
-pub async fn write_opening<W: AsyncWrite + Unpin>(writer: &mut W) -> Result<(), FrameError> {
-    let length = u32::try_from(OPENING.len()).unwrap_or(0);
-    writer.write_all(&length.to_be_bytes()).await?;
-    writer.write_all(OPENING).await?;
-    writer.flush().await?;
-    Ok(())
+pub async fn write_opening<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    opening: &[u8],
+) -> Result<(), FrameError> {
+    framing::write_body(writer, opening).await
 }
 
 /// Reads the first frame of a stream the control machine opened; `None` if
 /// it closed at once.
 ///
 /// # Errors
-/// If it is neither a message nor [`OPENING`], or the stream is gone.
+/// If it is neither a message nor an opening, or the stream is gone.
 pub async fn read_opening<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<Option<Opening>, FrameError> {
@@ -70,6 +72,9 @@ pub async fn read_opening<R: AsyncRead + Unpin>(
     };
     if body == OPENING {
         return Ok(Some(Opening::Screen));
+    }
+    if body == files::OPENING {
+        return Ok(Some(Opening::Files));
     }
     framing::decode(&body).map(|first| Some(Opening::Job(first)))
 }
@@ -239,9 +244,14 @@ mod tests {
     #[tokio::test]
     async fn a_stream_says_what_it_is_for() {
         let mut wire = Vec::new();
-        write_opening(&mut wire).await.unwrap();
+        write_opening(&mut wire, OPENING).await.unwrap();
         let read = read_opening(&mut wire.as_slice()).await.unwrap();
         assert_eq!(read, Some(Opening::Screen));
+
+        let mut wire = Vec::new();
+        write_opening(&mut wire, files::OPENING).await.unwrap();
+        let read = read_opening(&mut wire.as_slice()).await.unwrap();
+        assert_eq!(read, Some(Opening::Files));
 
         let job = ServerToNode::Cancel {
             job_id: JobId::from("j_1"),

@@ -18,8 +18,11 @@
 //! - One question at a time, and only a few in ten minutes.
 //! - **Seeing the screen** is asked for every time, of whoever is in front
 //!   of it, and one control machine sees it at a time. They need not be an
-//!   administrator: who asks can run commands here already. Only an
-//!   administrator can turn the asking off.
+//!   administrator: who asks can run commands here already.
+//! - An administrator can **always allow** one control machine: it then sees
+//!   and controls the screen without asking, also while nobody is there. It
+//!   lasts until anyone here takes it back or ends its access, and never
+//!   covers anybody else.
 //! - Ending access closes the connection, which stops what is running, and
 //!   lasts until someone here allows it again.
 
@@ -201,8 +204,9 @@ struct Desk {
     watching: Option<Watching>,
     /// When questions about the screen were shown and not allowed.
     screen_asked: VecDeque<Instant>,
-    /// Shown without asking.
-    screen_unasked: bool,
+    /// The home control machine sees the screen without asking. For the
+    /// others, [`Control::always`] says so.
+    home_always: bool,
     /// Accepted questions whose control machine has not registered us yet.
     grants: HashMap<RequestId, Control>,
     clients: HashMap<ClientId, Client>,
@@ -313,6 +317,16 @@ impl Desk {
         by_code: bool,
     ) -> Self {
         let store = Store::beside(&config.key_file);
+        let home = if config.orchestrator_key.is_none() {
+            Home::None
+        } else if store.home_is_off() {
+            Home::Off
+        } else {
+            Home::On
+        };
+        if let Err(err) = store.take_over_old_setting(home == Home::On) {
+            tracing::error!(%err, "cannot take over who sees the screen without asking");
+        }
         let update = Update {
             stage: if config.updates.is_some() {
                 UpdateStage::Idle
@@ -327,17 +341,11 @@ impl Desk {
         }
         Self {
             endpoint,
-            home: if config.orchestrator_key.is_none() {
-                Home::None
-            } else if store.home_is_off() {
-                Home::Off
-            } else {
-                Home::On
-            },
+            home,
             accepted: store.load(),
             watching: None,
             screen_asked: VecDeque::new(),
-            screen_unasked: store.screen_is_unasked(),
+            home_always: home == Home::On && store.home_is_always(),
             by_code,
             online: config.relays == Relays::Disabled,
             config,
@@ -559,6 +567,59 @@ impl Desk {
         }
     }
 
+    /// Whether this control machine sees the screen without asking.
+    fn always_allowed(&self, key: &PublicKeyBytes) -> bool {
+        self.allowed(key)
+            && if self.is_home(key) {
+                self.home_always
+            } else {
+                let mut accepted = self.accepted.iter();
+                accepted.any(|control| control.key == *key && control.always)
+            }
+    }
+
+    /// Changes that. For one that is still asking for access, or is about to
+    /// get it, it is remembered with that.
+    fn set_always(&mut self, key: &PublicKeyBytes, on: bool) {
+        let from = connect_code(key);
+        tracing::info!(control = %from, on, "seeing the screen without asking was changed here");
+        if let Some(asking) = &mut self.asking
+            && asking.ask.from.key == *key
+        {
+            asking.ask.from.always = on;
+        }
+        for control in self.grants.values_mut() {
+            if control.key == *key {
+                control.always = on;
+            }
+        }
+        if self.is_home(key) {
+            // One that has no access gets it with `let_in`, if at all.
+            if self.home == Home::On || !on {
+                self.set_home_always(on);
+            }
+            return;
+        }
+        for control in &mut self.accepted {
+            if control.key == *key {
+                control.always = on;
+                if let Err(err) = self.store.save(control) {
+                    // Never more than what is saved.
+                    control.always = false;
+                    tracing::error!(%err, "cannot save who sees the screen without asking");
+                }
+            }
+        }
+    }
+
+    fn set_home_always(&mut self, on: bool) {
+        self.home_always = on;
+        if let Err(err) = self.store.set_home_always(on) {
+            self.home_always = false;
+            tracing::error!(%err, "cannot save who sees the screen without asking");
+        }
+    }
+
     fn ask(&mut self, ask: Ask) {
         if self.allowed(&ask.from.key) {
             self.grant(ask);
@@ -657,6 +718,7 @@ impl Desk {
         {
             self.screen_asked.pop_front();
         }
+        let always = self.always_allowed(&ask.from);
         let front = ipc::screen_session();
         let somebody = self
             .clients
@@ -666,7 +728,7 @@ impl Desk {
             Some(ScreenProblem::Declined)
         } else if self.watching.is_some() {
             Some(ScreenProblem::Busy)
-        } else if self.screen_unasked {
+        } else if always {
             None
         } else if !somebody {
             Some(ScreenProblem::NobodyThere)
@@ -680,7 +742,7 @@ impl Desk {
             let _ = ask.answer.try_send(Verdict::No(problem));
             return;
         }
-        let until = if self.screen_unasked {
+        let until = if always {
             tracing::info!(%from, who = %ask.who, "the screen is shown without asking, as set here");
             let _ = ask.answer.try_send(Verdict::Yes { control: true });
             None
@@ -959,7 +1021,7 @@ impl Desk {
 
     /// Saves and starts the access of a control machine that knows this
     /// computer now.
-    fn let_in(&mut self, control: Control) {
+    fn let_in(&mut self, mut control: Control) {
         tracing::info!(
             control = %connect_code(&control.key),
             who = %control.who,
@@ -979,8 +1041,13 @@ impl Desk {
             }
             self.config.node_id = control.node_id;
             self.home_on();
+            if control.always {
+                self.set_home_always(true);
+            }
             return;
         }
+        // One that had access already and called again keeps what it had.
+        control.always |= self.always_allowed(&control.key);
         if let Err(err) = self.store.save(&control) {
             tracing::error!(%err, "cannot save the access; it lasts until the agent restarts");
         }
@@ -1036,7 +1103,7 @@ impl Desk {
                 WindowToAgent::Answer { accept: true, .. }
                     | WindowToAgent::NewCode
                     | WindowToAgent::JoinServer { .. }
-                    | WindowToAgent::ScreenUnasked(true)
+                    | WindowToAgent::AlwaysAllow { on: true, .. }
             )
         {
             let _ = from.out.try_send(AgentToWindow::AdminNeeded);
@@ -1051,13 +1118,7 @@ impl Desk {
                     self.answer_screen(&request_id, answer);
                 }
             }
-            WindowToAgent::ScreenUnasked(unasked) => {
-                tracing::info!(unasked, "showing the screen without asking was changed");
-                match self.store.set_screen_unasked(unasked) {
-                    Ok(()) => self.screen_unasked = unasked,
-                    Err(err) => tracing::error!(%err, "cannot save that"),
-                }
-            }
+            WindowToAgent::AlwaysAllow { control, on } => self.set_always(&control, on),
             WindowToAgent::Answer { request_id, accept } => {
                 // The answer to an older question answers nothing.
                 if self
@@ -1115,6 +1176,7 @@ impl Desk {
                     tracing::error!(%err, "cannot save that access is off");
                 }
             }
+            self.set_home_always(false);
         } else {
             self.forget(key);
         }
@@ -1161,6 +1223,7 @@ impl Desk {
                 server: false,
                 link,
                 running,
+                always: self.always_allowed(&key),
             });
         }
         controls.extend(self.accepted.iter().map(|control| {
@@ -1173,6 +1236,7 @@ impl Desk {
                 server: control.server,
                 link,
                 running,
+                always: control.always,
             }
         }));
         controls
@@ -1191,6 +1255,7 @@ impl Desk {
             controls: self.controls(),
             ask: self.asking.as_ref().map(|Asking { ask, .. }| AskState {
                 request_id: ask.id.clone(),
+                control: ask.from.key,
                 who: ask.from.who.clone(),
                 machine: ask.from.machine.clone(),
                 number: connect_code(&ask.from.key),
@@ -1208,6 +1273,7 @@ impl Desk {
                 .filter(|watching| watching.until.is_some())
                 .map(|watching| ScreenAsk {
                     request_id: watching.ask.id.clone(),
+                    control: watching.ask.from,
                     who: watching.ask.who.clone(),
                     seconds_left: 0,
                 }),
@@ -1216,7 +1282,6 @@ impl Desk {
                 .as_ref()
                 .filter(|watching| watching.until.is_none())
                 .map(|watching| watching.ask.who.clone()),
-            screen_unasked: self.screen_unasked,
         };
         let screen_seconds = self
             .watching
@@ -1316,6 +1381,7 @@ mod tests {
                 addresses: Vec::new(),
                 node_id: NodeId::from(""),
                 server: false,
+                always: false,
             },
             answer,
         });
@@ -1534,36 +1600,139 @@ mod tests {
         }
     }
 
+    fn always(key: u8, on: bool) -> WindowToAgent {
+        WindowToAgent::AlwaysAllow {
+            control: PublicKeyBytes::from([key; 32]),
+            on,
+        }
+    }
+
+    /// Asks for the screen, says how that was answered, and ends it.
+    fn try_look(desk: &mut Desk, key: u8) -> Verdict {
+        let mut answers = look(desk, "s_try", key);
+        let verdict = answers.try_recv().unwrap();
+        desk.handle(Event::ScreenOver(RequestId::from("s_try")));
+        verdict
+    }
+
+    /// Lets the control machine with this key in, as a person here would.
+    fn let_in(desk: &mut Desk, admin: ClientId, key: u8) {
+        let id = format!("r_{key}");
+        let _call = call(desk, &id, key);
+        desk.said(admin, answer(&id, true));
+        desk.joined(&RequestId::from(id.as_str()), NodeId::from("n_x"));
+    }
+
+    const YES: Verdict = Verdict::Yes { control: true };
+
+    /// Proposed for the user's guards: only an administrator lets somebody
+    /// in without asking, only that one, and anyone here can take it back.
     #[tokio::test]
-    async fn only_an_administrator_turns_the_asking_off() {
+    async fn always_allowing_is_for_one_and_takes_an_administrator() {
         let dir = tempfile::tempdir().unwrap();
         let mut desk = desk(dir.path()).await;
         let mut person = sit_down(&mut desk, 1, false);
-        desk.said(person.id, WindowToAgent::ScreenUnasked(true));
-        assert_eq!(
-            person.screen.try_recv().unwrap(),
-            AgentToWindow::AdminNeeded
-        );
-        assert!(!desk.screen_unasked && !desk.store.screen_is_unasked());
-
         let admin = sit_down(&mut desk, 2, true);
-        desk.said(admin.id, WindowToAgent::ScreenUnasked(true));
-        assert!(desk.store.screen_is_unasked());
-        let mut shown = look(&mut desk, "s_1", 1);
-        assert_eq!(shown.try_recv().unwrap(), Verdict::Yes { control: true });
-        // Still only for those with access.
-        desk.handle(Event::ScreenOver(RequestId::from("s_1")));
-        let mut stranger = look(&mut desk, "s_2", 7);
-        assert_eq!(
-            stranger.try_recv().unwrap(),
-            Verdict::No(ScreenProblem::Declined)
-        );
-        // Anybody may turn the asking on again, and a new code does too.
-        desk.said(person.id, WindowToAgent::ScreenUnasked(false));
-        assert!(!desk.store.screen_is_unasked() && !desk.screen_unasked);
-        desk.store.set_screen_unasked(true).unwrap();
-        desk.store.clear().unwrap();
-        assert!(!desk.store.screen_is_unasked());
+        for key in [7, 8] {
+            let_in(&mut desk, admin.id, key);
+        }
+        // 1 is the setup file's control machine, 7 and 8 were accepted.
+        for key in [1, 7] {
+            desk.said(person.id, always(key, true));
+            let refused = person.screen.try_recv().unwrap();
+            assert_eq!(refused, AgentToWindow::AdminNeeded);
+            assert_eq!(try_look(&mut desk, key), Verdict::Asking(60));
+
+            desk.said(admin.id, always(key, true));
+            assert_eq!(try_look(&mut desk, key), YES);
+            let others = [1, 7, 8].into_iter().filter(|other| *other != key);
+            for other in others {
+                assert_eq!(try_look(&mut desk, other), Verdict::Asking(60), "{other}");
+            }
+            // Taking it back needs nobody special, and counts at once.
+            desk.said(person.id, always(key, false));
+            assert_eq!(try_look(&mut desk, key), Verdict::Asking(60));
+            desk.screen_asked.clear();
+        }
+        // Somebody without access gets nothing by it.
+        desk.said(admin.id, always(9, true));
+        assert_eq!(try_look(&mut desk, 9), Verdict::No(ScreenProblem::Declined));
+        assert!(!desk.allowed(&PublicKeyBytes::from([9; 32])));
+    }
+
+    /// What it is for: a computer where nobody sits. It holds however often
+    /// they come back, and after a restart.
+    #[tokio::test]
+    async fn who_is_always_allowed_needs_nobody_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = desk(dir.path()).await;
+        let admin = sit_down(&mut first, 1, true);
+        let_in(&mut first, admin.id, 7);
+        for key in [1, 7] {
+            first.said(admin.id, always(key, true));
+        }
+        first.handle(Event::Closed(admin.id));
+        for _ in 0..=MAX_ASKS {
+            assert_eq!(try_look(&mut first, 7), YES);
+        }
+        // Calling again by code, with access: it keeps it.
+        let _call = call(&mut first, "r_again", 7);
+        first.joined(&RequestId::from("r_again"), NodeId::from("n_y"));
+        assert_eq!(try_look(&mut first, 7), YES);
+        drop(first);
+
+        let mut again = desk(dir.path()).await;
+        for key in [1, 7] {
+            assert_eq!(try_look(&mut again, key), YES, "after a restart: {key}");
+        }
+    }
+
+    /// It ends with the access: whoever is let in again is asked again.
+    #[tokio::test]
+    async fn ending_access_ends_always_allowing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = desk(dir.path()).await;
+        let person = sit_down(&mut desk, 1, false);
+        let admin = sit_down(&mut desk, 2, true);
+        let_in(&mut desk, admin.id, 7);
+        for key in [1, 7] {
+            desk.said(admin.id, always(key, true));
+            let control = PublicKeyBytes::from([key; 32]);
+            desk.said(person.id, WindowToAgent::Disconnect { control });
+            assert_eq!(
+                try_look(&mut desk, key),
+                Verdict::No(ScreenProblem::Declined)
+            );
+        }
+        let control = PublicKeyBytes::from([1; 32]);
+        desk.said(person.id, WindowToAgent::Reconnect { control });
+        let_in(&mut desk, admin.id, 7);
+        for key in [1, 7] {
+            assert!(desk.allowed(&PublicKeyBytes::from([key; 32])), "{key}");
+            assert_eq!(try_look(&mut desk, key), Verdict::Asking(60), "{key}");
+        }
+    }
+
+    /// Chosen together with *Accept*: it counts from then on, and not if
+    /// the answer was no.
+    #[tokio::test]
+    async fn it_can_be_chosen_with_the_first_yes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut desk = desk(dir.path()).await;
+        let admin = sit_down(&mut desk, 1, true);
+        let _call = call(&mut desk, "r_1", 7);
+        desk.said(admin.id, always(7, true));
+        desk.said(admin.id, answer("r_1", false));
+        assert!(!desk.allowed(&PublicKeyBytes::from([7; 32])));
+        let_in(&mut desk, admin.id, 7);
+        assert_eq!(try_look(&mut desk, 7), Verdict::Asking(60));
+
+        let _call = call(&mut desk, "r_2", 8);
+        desk.said(admin.id, always(8, true));
+        desk.said(admin.id, answer("r_2", true));
+        desk.joined(&RequestId::from("r_2"), NodeId::from("n_2"));
+        assert_eq!(try_look(&mut desk, 8), YES);
+        assert!(desk.store.load().iter().any(|control| control.always));
     }
 
     #[tokio::test]

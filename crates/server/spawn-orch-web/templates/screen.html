@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% block head %}<script src="/assets/screen.js" defer></script>{% endblock %}
+{% block head %}<script src="/assets/screen.js" defer></script>
+<script src="/assets/files.js" defer></script>{% endblock %}
 {% block content %}
 <div class="stage" data-screen="/computers/{{ id }}/screen/live" data-name="{{ name }}">
   <header class="deck">
@@ -11,7 +12,7 @@
     <button class="plain" id="large" type="button" hidden>Full screen</button>
     <a class="button" id="end" href="/computers/{{ id }}" hidden>End</a>
   </header>
-  <div class="picture" id="picture">
+  <div class="picture" id="picture" data-drop="/computers/{{ id }}/files/send" data-csrf="{{ frame.csrf }}">
     <canvas id="canvas" tabindex="0" aria-label="Screen of {{ name }}" aria-describedby="screen-help" hidden></canvas>
     <svg id="pointer" viewBox="0 0 12 19" aria-hidden="true" hidden><path d="M.7.8v14.6l3.4-3.1 2.2 5.2 2.4-1-2.2-5.1h4.8z"/></svg>
     <div class="curtain" id="curtain">
@@ -19,8 +20,12 @@
       <p id="curtain-text"></p>
       <button id="again" type="button" hidden>Ask again</button>
     </div>
+    <div class="tray">
+      <ul class="moving" data-moving hidden></ul>
+      <p class="says" data-says role="status"></p>
+    </div>
   </div>
-  <p class="help" id="screen-help" hidden>Click the picture to type there. Ctrl+Alt+Home takes the keyboard back.</p>
+  <p class="help" id="screen-help" hidden>Click the picture to type there. Ctrl+Alt+Home takes the keyboard back. Drop files on the picture to send them.</p>
   <noscript><p class="wrong">This page needs JavaScript.</p></noscript>
 </div>
 {% endblock %}

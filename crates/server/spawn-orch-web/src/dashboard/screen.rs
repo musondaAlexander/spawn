@@ -6,7 +6,7 @@
 //! top of the session cookie, which other sites cannot send. Whether the
 //! person may still see screens is looked at again every few seconds.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use askama::Template;
 use axum::{
@@ -201,7 +201,8 @@ impl Over {
                 ScreenProblem::NobodyThere => (
                     there("Nobody is at {}"),
                     "Somebody has to be signed in there to allow it. An administrator of that \
-                     computer can also turn the question off, in its Spawn window.",
+                     computer can also allow you for good, in its Spawn window: \"Allow without \
+                     asking\" beside your name.",
                 ),
                 ScreenProblem::Busy => (
                     "Not now".into(),
@@ -316,16 +317,11 @@ async fn carry(
                 }
             }
             _ = check.tick() => {
-                let now = Instant::now();
-                let open = dashboard.store(|store| store.session(session, active, now));
-                active = false;
-                if open.is_none() {
+                let still = dashboard.still(signed, session, active, may_see_screens);
+                if !still.await {
                     return Over::NotAllowed;
                 }
-                match dashboard.0.registry.renew(&signed.principal).await {
-                    Ok(principal) if may_see_screens(&principal) => {}
-                    _ => return Over::NotAllowed,
-                }
+                active = false;
             }
         }
     }

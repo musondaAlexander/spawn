@@ -11,7 +11,7 @@ use spawn_core::{
     ipc::{self, Address},
 };
 use spawn_proto::{
-    RequestId,
+    PublicKeyBytes, RequestId,
     ipc::{AgentToWindow, ClientKind, DeskState, IPC_VER, WindowToAgent},
     read_frame, write_frame,
 };
@@ -190,8 +190,8 @@ pub(crate) enum Act {
     NewCode,
     /// Join the server with this number.
     JoinServer(String),
-    /// Show the screen without asking.
-    ScreenUnasked,
+    /// Let this control machine see the screen without asking.
+    AlwaysAllow(PublicKeyBytes),
 }
 
 /// Does `act` through Windows' administrator prompt, for a person who is not
@@ -204,7 +204,7 @@ pub(crate) fn ask_administrator(act: Act) {
         }
         Act::Accept(_) => return,
         Act::NewCode => vec!["new-code".to_owned()],
-        Act::ScreenUnasked => vec!["screen-unasked".to_owned()],
+        Act::AlwaysAllow(key) => vec!["always-allow".to_owned(), key.to_hex()],
         Act::JoinServer(number) => match codes_digits(&number) {
             Some(digits) => vec!["join-server".to_owned(), digits],
             None => return,
@@ -236,7 +236,10 @@ pub(crate) fn act_as_administrator(address: &Address, act: Act) -> i32 {
     else {
         return 1;
     };
-    let unasked = act == Act::ScreenUnasked;
+    let allowed = match &act {
+        Act::AlwaysAllow(key) => Some(*key),
+        _ => None,
+    };
     let done = runtime.block_on(timeout(ACT_TIME, async {
         let mut stream = ipc::connect(address).await.ok()?;
         write_frame(&mut stream, &hello(ClientKind::Console))
@@ -248,7 +251,7 @@ pub(crate) fn act_as_administrator(address: &Address, act: Act) -> i32 {
                 accept: true,
             },
             Act::NewCode => WindowToAgent::NewCode,
-            Act::ScreenUnasked => WindowToAgent::ScreenUnasked(true),
+            Act::AlwaysAllow(control) => WindowToAgent::AlwaysAllow { control, on: true },
             Act::JoinServer(number) => {
                 return join_server(&mut stream, number).await;
             }
@@ -258,7 +261,10 @@ pub(crate) fn act_as_administrator(address: &Address, act: Act) -> i32 {
         loop {
             match read_frame::<_, AgentToWindow>(&mut stream).await {
                 Ok(Some(AgentToWindow::State(state)))
-                    if state.ask.is_none() && (state.screen_unasked || !unasked) =>
+                    if match &allowed {
+                        Some(key) => state.controls.iter().any(|c| c.key == *key && c.always),
+                        None => state.ask.is_none(),
+                    } =>
                 {
                     return Some(());
                 }

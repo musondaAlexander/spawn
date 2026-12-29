@@ -439,6 +439,7 @@ mod tests {
             by_code: true,
             ask: Some(AskState {
                 request_id: RequestId::from("r_1"),
+                control: spawn_proto::PublicKeyBytes::from([1; 32]),
                 who: "alex".into(),
                 machine: "ALEX-PC".into(),
                 number: "204 118 733".into(),

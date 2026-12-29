@@ -393,6 +393,51 @@ pub(crate) fn button(ui: &mut Ui, kind: Kind, words: &str, width: f32, enabled: 
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// A quiet button that lines its words up with the text around it.
+pub(crate) fn link(ui: &mut Ui, words: &str) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding.x = 0.0;
+        button(ui, Kind::Quiet, words, 0.0, true)
+    })
+    .inner
+}
+
+/// A box to tick, with its words.
+pub(crate) fn choice(ui: &mut Ui, chosen: &mut bool, words: &str) {
+    let colours = colours(ui);
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        for state in [
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+        ] {
+            state.bg_fill = colours.ground;
+            state.bg_stroke = Stroke::new(1.5, colours.ink);
+            state.fg_stroke = Stroke::new(2.0, colours.ink);
+        }
+        ui.spacing_mut().icon_width = 20.0;
+        ui.spacing_mut().icon_spacing = 10.0;
+        ui.checkbox(chosen, RichText::new(words).size(15.0))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+    });
+}
+
+/// How far something is, on the display.
+pub(crate) fn bar(ui: &mut Ui, done: u64, whole: u64) {
+    let colours = colours(ui);
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
+    #[allow(clippy::cast_precision_loss, reason = "a bar is not that exact")]
+    let part = (done as f32 / whole.max(1) as f32).min(1.0);
+    let radius = CornerRadius::same(4);
+    let mut filled = rect;
+    filled.set_width(rect.width() * part);
+    let painter = ui.painter();
+    painter.rect_filled(rect, radius, colours.lcd_ink.gamma_multiply(0.2));
+    painter.rect_filled(filled, radius, colours.lcd_ink);
+}
+
 /// A thin line between parts.
 pub(crate) fn rule(ui: &mut Ui) {
     let colour = colours(ui).rule;

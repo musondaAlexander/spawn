@@ -3,7 +3,8 @@
 //!
 //! - The **home** control machine comes from the setup file (`agent.conf`,
 //!   `node.id`). A person can turn its access off; the marker file
-//!   `home.off` remembers that.
+//!   `home.off` remembers that. `home.always` remembers that it sees the
+//!   screen without asking.
 //! - **Others** were accepted by a person at this computer, one file each in
 //!   `controls/`, and are deleted when their access ends.
 //!
@@ -45,6 +46,9 @@ pub(crate) struct Control {
     /// A server a person here joined by its number, not one that asked;
     /// `who` is then the server's name.
     pub server: bool,
+    /// An administrator here lets it see and control the screen without
+    /// asking. Ends with its access.
+    pub always: bool,
 }
 
 /// A name someone sent, made safe to show and store: no control or
@@ -100,6 +104,7 @@ impl Control {
                 ("addresses", &self.addresses.join(", ")),
                 ("node_id", &self.node_id.0),
                 ("joined_by_number", if self.server { "yes" } else { "no" }),
+                ("always_allow", if self.always { "yes" } else { "no" }),
             ],
         )
     }
@@ -113,6 +118,7 @@ impl Control {
             addresses: conf.list("addresses"),
             node_id: NodeId::from(conf.get("node_id")?),
             server: conf.get("joined_by_number") == Some("yes"),
+            always: conf.get("always_allow") == Some("yes"),
         })
     }
 }
@@ -122,7 +128,17 @@ impl Control {
 pub(crate) struct Store {
     dir: PathBuf,
     home_off: PathBuf,
+    home_always: PathBuf,
+    /// From 0.6.0: everyone with access sees the screen without asking.
     screen_unasked: PathBuf,
+}
+
+/// Deletes a file that may not be there.
+fn delete(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 impl Store {
@@ -130,6 +146,7 @@ impl Store {
         Self {
             dir: key_file.with_file_name("controls"),
             home_off: key_file.with_file_name("home.off"),
+            home_always: key_file.with_file_name("home.always"),
             screen_unasked: key_file.with_file_name("screen.unasked"),
         }
     }
@@ -174,10 +191,7 @@ impl Store {
 
     /// Ends an accepted control machine's access.
     pub(crate) fn remove(&self, key: &PublicKeyBytes) -> io::Result<()> {
-        match fs::remove_file(self.file(key)) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-            result => result,
-        }
+        delete(&self.file(key))
     }
 
     /// Whether a person turned the home control machine's access off.
@@ -189,31 +203,39 @@ impl Store {
         if off {
             fs::write(&self.home_off, "Access was turned off at this computer.\n")
         } else {
-            match fs::remove_file(&self.home_off) {
-                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-                result => result,
-            }
+            delete(&self.home_off)
         }
     }
 
-    /// Whether an administrator here lets those with access see the screen
-    /// without asking.
-    pub(crate) fn screen_is_unasked(&self) -> bool {
-        self.screen_unasked.exists()
+    /// Whether the home control machine sees the screen without asking.
+    pub(crate) fn home_is_always(&self) -> bool {
+        self.home_always.exists()
     }
 
-    pub(crate) fn set_screen_unasked(&self, unasked: bool) -> io::Result<()> {
-        if unasked {
-            fs::write(
-                &self.screen_unasked,
-                "The screen is shown without asking.\n",
-            )
+    pub(crate) fn set_home_always(&self, always: bool) -> io::Result<()> {
+        if always {
+            fs::write(&self.home_always, "It sees the screen without asking.\n")
         } else {
-            match fs::remove_file(&self.screen_unasked) {
-                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-                result => result,
-            }
+            delete(&self.home_always)
         }
+    }
+
+    /// Until 0.6.0 one setting let everyone with access see the screen
+    /// without asking. Now each of them is allowed by itself: those who have
+    /// access when this version starts keep what they could do, and nobody
+    /// who comes later gets it.
+    pub(crate) fn take_over_old_setting(&self, home: bool) -> io::Result<()> {
+        if !self.screen_unasked.exists() {
+            return Ok(());
+        }
+        for mut control in self.load() {
+            control.always = true;
+            self.save(&control)?;
+        }
+        if home {
+            self.set_home_always(true)?;
+        }
+        delete(&self.screen_unasked)
     }
 
     /// Forgets everyone (a new key: nobody has access any more).
@@ -222,7 +244,8 @@ impl Store {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             result => result?,
         }
-        self.set_screen_unasked(false)?;
+        delete(&self.screen_unasked)?;
+        self.set_home_always(false)?;
         self.set_home_off(false)
     }
 }
@@ -265,6 +288,7 @@ mod tests {
             addresses: vec!["10.0.0.5:4433".into()],
             node_id: NodeId::from("n_1a2b3c4d"),
             server: key.is_multiple_of(2),
+            always: key.is_multiple_of(3),
         }
     }
 
@@ -289,6 +313,54 @@ mod tests {
         assert!(store.home_is_off());
         store.clear().unwrap();
         assert!(store.load().is_empty() && !store.home_is_off());
+    }
+
+    /// Who could see the screen without asking still can after the update,
+    /// and it does not spread to anybody else.
+    #[test]
+    fn the_old_setting_becomes_one_for_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::beside(&dir.path().join("node.key"));
+        let old = dir.path().join("screen.unasked");
+        store.save(&control(1)).unwrap();
+        store.take_over_old_setting(true).unwrap();
+        assert!(!store.load()[0].always && !store.home_is_always());
+
+        fs::write(&old, "The screen is shown without asking.\n").unwrap();
+        store.take_over_old_setting(true).unwrap();
+        assert!(store.load()[0].always && store.home_is_always() && !old.exists());
+        store.save(&control(2)).unwrap();
+        store.take_over_old_setting(true).unwrap();
+        assert!(
+            !store
+                .load()
+                .iter()
+                .any(|c| c.key == control(2).key && c.always)
+        );
+
+        store.clear().unwrap();
+        assert!(!store.home_is_always());
+        fs::write(&old, "x").unwrap();
+        store.take_over_old_setting(false).unwrap();
+        assert!(!store.home_is_always(), "a home that is off gets nothing");
+    }
+
+    /// An access file from 0.6.0 does not know the setting.
+    #[test]
+    fn without_a_word_about_it_the_person_is_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::beside(&dir.path().join("node.key"));
+        store.save(&control(3)).unwrap();
+        assert!(store.load()[0].always);
+        let file = store.file(&control(3).key);
+        let text = fs::read_to_string(&file).unwrap();
+        let old: String = text
+            .lines()
+            .filter(|line| !line.starts_with("always_allow"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        fs::write(&file, old).unwrap();
+        assert!(!store.load()[0].always);
     }
 
     #[test]

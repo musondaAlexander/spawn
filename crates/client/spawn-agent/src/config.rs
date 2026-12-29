@@ -87,6 +87,8 @@ pub struct AgentConfig {
     /// The program that captures the screen, for control machines the person
     /// lets see it: the Spawn window's.
     pub screen_program: PathBuf,
+    /// The folder for files that go between support and the person here.
+    pub shared_files: PathBuf,
     /// How to update the installed program; `None` leaves that to people.
     pub updates: Option<Updates>,
     /// Heartbeat interval.
@@ -127,6 +129,7 @@ impl AgentConfig {
             codes: CodeDirectory::Off,
             window: None,
             screen_program: spawn_core::paths::agent_window_exe(),
+            shared_files: spawn_core::paths::shared_files_dir(),
             updates: None,
             heartbeat: Duration::from_secs(30),
             backoff_min: Duration::from_secs(1),

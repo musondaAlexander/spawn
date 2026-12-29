@@ -14,11 +14,13 @@
 //! - **Timeouts** are enforced twice: by the agent, and here, with a grace
 //!   period, so a silent node cannot hold a job open.
 
+mod files;
 pub mod history;
 mod output;
 pub mod read;
 mod screens;
 
+pub use files::{FileDownload, FileUpload, may_move_files};
 pub use screens::{ScreenView, may_see_screens};
 
 use std::{
@@ -47,7 +49,7 @@ pub use crate::{
 };
 
 /// Protocol types that appear in the scheduler's interface.
-pub use spawn_orch_relay::{HealthSummary, OutputStream, Shell};
+pub use spawn_orch_relay::{FilesError, HealthSummary, OutputStream, Shell};
 
 /// Default command timeout.
 pub const DEFAULT_TIMEOUT_S: u32 = 300;
@@ -246,12 +248,24 @@ pub enum SchedulerError {
     /// Reading kept output failed.
     #[error("cannot read job output")]
     Io(#[from] std::io::Error),
+    /// The computer did not send, save or list a file.
+    #[error(transparent)]
+    Files(FilesError),
     /// Storage failed.
     #[error("storage error")]
     Store(#[source] sqlx::Error),
     /// The audit row could not be written, so nothing was sent.
     #[error("audit error")]
     Audit(#[source] AuditError),
+}
+
+impl From<FilesError> for SchedulerError {
+    fn from(err: FilesError) -> Self {
+        match err {
+            FilesError::Offline => Self::Offline,
+            other => Self::Files(other),
+        }
+    }
 }
 
 impl From<sqlx::Error> for SchedulerError {

@@ -20,6 +20,7 @@ fn state(name: &str) -> spawn_proto::ipc::DeskState {
         server: false,
         link,
         running,
+        always: false,
     };
     let mut state = DeskState {
         code: "813 542 116".into(),
@@ -32,6 +33,7 @@ fn state(name: &str) -> spawn_proto::ipc::DeskState {
     };
     let ask = AskState {
         request_id: RequestId("a_1".into()),
+        control: PublicKeyBytes::from([4; 32]),
         who: "alex".into(),
         machine: "ALEX-PC".into(),
         number: "204 118 733".into(),
@@ -78,6 +80,13 @@ fn state(name: &str) -> spawn_proto::ipc::DeskState {
                 }];
             }
         }
+        "always" => {
+            state.controls = vec![
+                control(2, "alex", "ALEX-PC", LinkState::Connected, 0),
+                control(3, "jordan", "FRONT-DESK", LinkState::Connecting, 0),
+            ];
+            state.controls[0].always = true;
+        }
         "update" => {
             state.controls = vec![control(2, "alex", "ALEX-PC", LinkState::Connected, 0)];
             state.update.version = Some("0.5.0".into());
@@ -88,6 +97,7 @@ fn state(name: &str) -> spawn_proto::ipc::DeskState {
             state.controls = vec![control(2, "alex", "ALEX-PC", LinkState::Connected, 0)];
             state.screen_ask = Some(ScreenAsk {
                 request_id: RequestId("s_1".into()),
+                control: PublicKeyBytes::from([2; 32]),
                 who: "alex".into(),
                 seconds_left: 58,
             });

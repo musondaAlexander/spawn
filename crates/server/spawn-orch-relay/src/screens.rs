@@ -7,7 +7,7 @@ use std::time::Duration;
 use spawn_core::net::{RecvStream, SendStream};
 use spawn_proto::{
     NodeId, read_frame,
-    screen::{FromScreen, ToScreen, write_opening},
+    screen::{FromScreen, OPENING, ToScreen, write_opening},
     write_frame,
 };
 use tokio::{sync::mpsc, time::timeout};
@@ -66,7 +66,7 @@ impl Sessions {
             .await
             .map_err(|_| failed("timed out opening a screen stream".into()))?
             .map_err(|err| failed(err.to_string()))?;
-        write_opening(&mut send)
+        write_opening(&mut send, OPENING)
             .await
             .map_err(|err| failed(err.to_string()))?;
         let (tx, messages) = mpsc::channel(WAITING);

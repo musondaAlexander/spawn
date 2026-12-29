@@ -46,6 +46,7 @@ use crate::{
     config::AgentConfig,
     desk,
     exec::{self, JobSlots},
+    files::Files,
     health::HealthProbe,
     host,
     screen::Screens,
@@ -494,12 +495,14 @@ async fn enrol(connection: &Connection, request: &NodeToServer) -> SessionEnd {
     }
 }
 
-/// A stream the control machine opened: a job, or a look at the screen.
+/// A stream the control machine opened: a job, a look at the screen, or a
+/// file.
 async fn serve_stream(
     send: SendStream,
     mut recv: RecvStream,
     slots: JobSlots,
     (from, screens): (PublicKeyBytes, Option<Screens>),
+    files: Files,
 ) {
     match timeout(OPENING_TIMEOUT, read_opening(&mut recv)).await {
         Ok(Ok(Some(screen::Opening::Job(first)))) => {
@@ -508,6 +511,7 @@ async fn serve_stream(
         Ok(Ok(Some(screen::Opening::Screen))) => {
             crate::screen::serve(send, recv, from, screens).await;
         }
+        Ok(Ok(Some(screen::Opening::Files))) => crate::files::serve(send, recv, files).await,
         _ => tracing::warn!("a stream did not say what it is for; ignored"),
     }
 }
@@ -561,12 +565,20 @@ async fn control(
     // Jobs arrive on streams the control machine opens; they end with the
     // connection (a lost stream kills the command).
     let slots = JobSlots::default();
+    let files = Files::new(config.shared_files.clone(), &config.key_file);
     let mut running = slots.running();
     let end = loop {
         tokio::select! {
             incoming = connection.accept_bi() => match incoming {
                 Ok((job_send, job_recv)) => {
-                    tokio::spawn(serve_stream(job_send, job_recv, slots.clone(), screens.clone()));
+                    let stream = serve_stream(
+                        job_send,
+                        job_recv,
+                        slots.clone(),
+                        screens.clone(),
+                        files.clone(),
+                    );
+                    tokio::spawn(stream);
                 }
                 Err(_) => break closed(connection),
             },

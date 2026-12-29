@@ -60,7 +60,13 @@
 {% if can_see %}
 <div class="ask">
   <a class="button" href="/computers/{{ id }}/screen">View screen</a>
-  <p>The person there is asked first, unless an administrator of that computer has turned that off. They choose whether you may also use the mouse and keyboard.</p>
+  <p>The person there is asked first, unless you are always allowed there. They choose whether you may also use the mouse and keyboard.</p>
+</div>
+{% endif %}
+{% if can_move %}
+<div class="ask">
+  <a class="button plain" href="/computers/{{ id }}/files">Files</a>
+  <p>Send files to it or fetch them from it, by drag and drop.</p>
 </div>
 {% endif %}
 {% if can_run %}

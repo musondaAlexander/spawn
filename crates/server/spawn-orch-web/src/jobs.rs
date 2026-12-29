@@ -52,6 +52,7 @@ impl From<SchedulerError> for WebError {
                 format!("the node is {status}, not active"),
             ),
             SchedulerError::Offline => (ErrorCode::NodeOffline, "the node is offline".to_owned()),
+            SchedulerError::Files(err) => (ErrorCode::Conflict, err.to_string()),
             SchedulerError::NoSuchJob => (ErrorCode::NotFound, "no such running job".to_owned()),
             SchedulerError::JobNotFound => (ErrorCode::NotFound, "no such job".to_owned()),
             SchedulerError::NotInJob => (

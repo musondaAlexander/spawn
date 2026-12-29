@@ -22,6 +22,9 @@ wgpu.workspace = true
 windows.workspace = true
 winit.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [build-dependencies]
 winresource.workspace = true
 
