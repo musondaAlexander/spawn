@@ -33,6 +33,13 @@ Wire protocol between `spawn-agent` and `spawn-orchestrator` (SPAWN.md §6). All
 - The agent runs at most 8 jobs at once. Shells: `Default` is `sh` on Unix and Windows PowerShell on Windows (sent as `-EncodedCommand`, UTF-8 output, `-OutputFormat Text`); `cmd` gets the command line untouched. Timeout, `Cancel` or a lost stream kills the whole process tree (process group on Unix, `taskkill /T` on Windows). Commands are not logged on the node.
 - The control service applies its own deadline (timeout + 30 s), so a silent node cannot hold a job open.
 
+### Screen streams (2026-12-29)
+- Each look at a screen is one bidirectional stream, **opened by the control service**. Its first frame holds the bytes `spawn-screen/1` instead of a message, so `PROTO_VER` did not change: an agent from before cannot read that frame and closes the stream, and the dashboard says that the computer needs a newer Spawn.
+- Then `ToScreen` one way (`Ask` first, `Shown`, `Do`, `Monitor`) and `FromScreen` the other (`Asking`, then `Refused` or `Allowed`, `Monitors`, `Picture`, `Pointer`, `Ended`). The messages are in `spawn-proto` `screen.rs` and are append-only.
+- **Pictures** are H.264 (Baseline, Annex B) in parts of at most 256 KiB. The first after each `Monitors` is whole; the others hold only what changed, since the stream loses nothing. The viewer answers each with `Shown`; at most a few are on the way (2, plus what the distance needs, never more than 12), so what is seen is always recent. The bit rate (0.4 to 8 Mbit/s) follows how long that takes.
+- **The agent drops input** unless the person allowed control. It asks at most 6 times in 10 minutes, shows the screen to one viewer at a time, and asks only the person in front of it.
+- **On the computer**, `spawn-window.exe --screen <pipe>` captures, in the session of the person, started by the agent. The pipe has a random name, is open to the system and administrators only, and the agent checks that the program it started is the one that connected.
+
 ### Close codes (`spawn_proto::close`)
 | Code | Name | Agent behaviour |
 |---|---|---|

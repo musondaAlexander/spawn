@@ -47,7 +47,7 @@ Remote-desktop tools (AnyDesk and similar) give a technician a screen, but they 
 
 ### Non-goals (v1)
 
-- Remote desktop or screen streaming. Keep the existing tool for the rare GUI-only cases.
+- ~~Remote desktop or screen streaming.~~ Pulled in for Windows by the user on 2026-12-29 (DECISIONS.md): seeing and controlling a screen, with the consent of the person there. Still not goals: sound, file transfer, recording.
 - Running Claude on the nodes. Claude runs only on the technician's workstation.
 - Multi-tenant SaaS. v1 is self-hosted, with one orchestrator per organisation.
 

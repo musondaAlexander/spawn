@@ -18,6 +18,9 @@ Every privileged action, and every action that touches a node, appends one row t
 
 The table has no foreign keys, because history must outlive the rows it describes. Triggers reject `UPDATE` and `DELETE`, so accidental changes fail loudly. Deliberate tampering with the database file is caught by the hash chain.
 
+## Seeing a screen
+`screen.ask` is written before the computer hears of it, `screen.end` when it is over, both with the computer as the subject. The detail of `screen.end` has `shown` (whether it was allowed), `control` and `seconds`. What was seen, clicked and typed is not recorded. If Spawn Control stops during a view, there is no `screen.end`.
+
 ## Hash encoding (`spawn-audit-v1`)
 ```
 hash = SHA-256(

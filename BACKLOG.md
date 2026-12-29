@@ -31,7 +31,7 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - Tell a pending agent when it is approved, so it connects at once. Less pressing since 2026-12-21: it asks every 2–4 s for the first 10 minutes.
 
 ## Ideas raised with the dashboard (2026-12-21)
-- Seeing and controlling the screen of a connected computer. Spawn runs commands; it is not a remote desktop. Needs its own design (consent of the person, capture in the user's session, bandwidth).
+- ~~Seeing and controlling the screen of a connected computer.~~ Built for Windows, 2026-12-29.
 - ~~A short dialogue on the client ("Support wants to connect. Allow?")~~ Built: connecting by code, 2026-12-21.
 - Notice a computer that lost power sooner: it shows as connected for up to 60 s (the transport's idle timeout).
 - The installers still start PowerShell with `-EncodedCommand`, so a failing step can report its error as XML.
@@ -71,3 +71,13 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - RUSTSEC-2026-0724 (`zbus` 5, through egui's accessibility on Linux) is allowed in `deny.toml` with the user's OK: the Spawn window is released for Windows only, so nothing we ship contains it. Remove the exception when egui moves to a corrected `zbus`, or before the window is released for Linux.
 - The assistant's check does not hold running a script that was downloaded a step before.
 - Delete conversations with the assistant after a while, as job output is (30 days).
+
+## Ideas raised with the screen (2026-12-29)
+- The screen of Linux computers (PipeWire and its portal for Wayland, X11 apart).
+- The graphics card's video encoder where it is faster than Windows' own (4K at full size, weak processors).
+- Reconnect after a short break without asking the person again.
+- Copy and paste between the two computers; Ctrl+Alt+Del.
+- A single picture of the screen for Claude, to check that a change is live. Needs its own consent.
+- Write down the end of a view (`screen.end`) when Spawn Control itself is stopped during it.
+- The bar makes a new brush each time Windows redraws its text (`screen/bar.rs`); make it once.
+- A test in CI that drives the screen page with a real browser: artificial events missed that real clicks were cancelled.

@@ -46,7 +46,7 @@ spawn exec "GRACE'S LAPTOP" "Get-Service Spooler"
 - **Takes requests for help.** People ask from the Spawn window on their computer, and you or your team answer from the dashboard.
 - **Runs on your own computer.** There is no Spawn account or cloud, and no usage reporting.
 
-Spawn does not show or control the other computer's screen.
+On Windows computers, Spawn can also show the screen and let you use it, once the person there allows it ([how](docs/guide/screen.md)).
 
 ## How it fits together
 
@@ -61,7 +61,7 @@ flowchart LR
 
 ## Guide
 
-[Install, update and remove](docs/guide/install.md) | [Connect a computer](docs/guide/connect.md) | [Set up a server](docs/guide/server.md) | [Tickets](docs/guide/tickets.md) | [Assistant](docs/guide/assistant.md) | [Commands](docs/guide/commands.md) | [Claude Code](docs/guide/claude-code.md) | [Settings and files](docs/guide/settings.md) | [Troubleshooting](docs/guide/troubleshooting.md)
+[Install, update and remove](docs/guide/install.md) | [Connect a computer](docs/guide/connect.md) | [Set up a server](docs/guide/server.md) | [See a screen](docs/guide/screen.md) | [Tickets](docs/guide/tickets.md) | [Assistant](docs/guide/assistant.md) | [Commands](docs/guide/commands.md) | [Claude Code](docs/guide/claude-code.md) | [Settings and files](docs/guide/settings.md) | [Troubleshooting](docs/guide/troubleshooting.md)
 
 For developers: [building and testing](docs/development.md), the [HTTPS API](docs/api.md), the [agent protocol](docs/protocol.md) and the [audit log](docs/audit.md).
 
