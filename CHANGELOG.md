@@ -2,6 +2,13 @@
 
 What changes for people who use Spawn, newest version first. Versions follow [semantic versioning](https://semver.org); before 1.0, any version may change how things work.
 
+## 0.6.1
+
+- **Allow one person without asking.** For servers and other computers where nobody sits: in the Spawn window there, choose *Allow without asking* beside a name, or tick it when you accept them. They can then see and control the screen at any time, until somebody at that computer chooses *Ask every time again* or ends their access. It needs an administrator of that computer once.
+- This replaces *Stop asking* from 0.6.0, which was for everyone. If you had chosen that, those who have access now stay allowed, each by themselves; people who get access later are asked for.
+- **Files, by drag and drop.** In the dashboard, open a computer and choose *Files*, then drop files or whole folders on the page, or on the picture of its screen. On the other computer, people drop files on their Spawn window. Nothing is replaced, and every file is checked when it arrives. The [guide](docs/guide/files.md) says more.
+- Both computers need this version.
+
 ## 0.6.0
 
 - **See and control a Windows computer's screen** from its page in the dashboard: *View screen*. The person there is asked each time and chooses between only looking and control, and a bar with *Stop* stays on their screen. An administrator of a computer can turn the question off for it. The [guide](docs/guide/screen.md) says more. Both computers need this version.
