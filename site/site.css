@@ -125,6 +125,7 @@ tbody th { font-weight: 600; }
 .after { padding-top: 1.5rem; }
 
 .trust { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2.25rem 4rem; margin: 0; }
+.trust.three { grid-template-columns: repeat(3, 1fr); gap: 2rem 3rem; padding-top: 2rem; }
 .trust dt { font: 600 1.375rem/1.2 var(--title); margin-bottom: .375rem; }
 .trust dd { margin: 0; color: var(--soft); max-width: 48ch; }
 .caution { margin-top: 3rem; padding: 1.25rem 1.5rem; background: var(--paper); border-left: 6px solid var(--busy); display: grid; gap: .5rem; }
@@ -175,7 +176,7 @@ tbody th { font-weight: 600; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 60rem) {
-  .pitch, .flow, .talk, .systems, .editions article { grid-template-columns: minmax(0, 1fr); }
+  .pitch, .flow, .talk, .trust.three, .systems, .editions article { grid-template-columns: minmax(0, 1fr); }
   .guide { grid-template-columns: minmax(0, 1fr); }
   .guide > nav { position: static; display: flex; flex-wrap: wrap; }
 }

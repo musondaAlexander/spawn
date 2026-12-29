@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spawn: remote support by code, for you and Claude Code</title>
-<meta name="description" content="Free, open-source remote support for Windows and Linux. Someone reads you a code, and you or Claude Code can run commands on their computer, on any network.">
+<meta name="description" content="Free, open-source remote support for Windows and Linux. Someone reads you a code, and you can see their Windows screen, or run commands with Claude Code, on any network.">
 <link rel="canonical" href="https://musondaalexander.github.io/spawn/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="They read you a code. You fix their computer.">
@@ -32,7 +32,7 @@
   <div class="wrap">
     <h1><span>They read you a code.</span> <span>You fix their computer.</span></h1>
     <div class="pitch">
-      <p>Spawn connects you to Windows and Linux computers on any network. You, or Claude Code, run commands on them and read back everything they print. Free and open source.</p>
+      <p>Spawn connects you to Windows and Linux computers on any network. On Windows, see their screen and use it. On both, run commands and read back everything they print, yourself or with Claude Code. Free and open source.</p>
       <div class="buttons">
         <a class="button" href="#client">Get help</a>
         <a class="button plain" href="#controller">Help someone</a>
@@ -55,10 +55,24 @@
     <ol>
       <li><h3>They open Spawn</h3><p>They download the client from this page, open it and choose Yes.</p></li>
       <li><h3>They read you the code</h3><p>Nine digits, on their screen. You type them into your dashboard, and they accept.</p></li>
-      <li><h3>Get to work</h3><p>Run commands and watch the output as it arrives. The computer stays on your list for next time.</p></li>
+      <li><h3>Get to work</h3><p>Look at their screen, or run commands and watch the output as it arrives. The computer stays on your list for next time.</p></li>
     </ol>
     <div class="shot"><img src="img/computers.webp" width="1600" height="1112" alt="The Spawn dashboard: a field for the code, one computer waiting to be connected, and a list of connected computers."></div>
   </div>
+</section>
+
+<section class="wrap" aria-labelledby="screen">
+  <div class="head">
+    <h2 id="screen">See their screen, and click through it</h2>
+    <p>New in 0.6, for Windows computers. Their desktop appears in your dashboard, live. Open their apps, click and type as if you sat at their desk.</p>
+  </div>
+  <div class="shot"><img src="img/screen.webp" width="1600" height="1015" loading="lazy" alt="The Spawn dashboard showing the screen of a computer called FRONT DESK, with an example app open. A bar at the top of that screen says who sees and controls it, with a Stop button."></div>
+  <dl class="trust three">
+    <div><dt>They decide, every time</dt><dd>They choose whether you may only look, or use the mouse and keyboard too. An administrator can turn the question off for a computer where nobody sits.</dd></div>
+    <div><dt>They always know</dt><dd>A bar on their screen says who is there. Its Stop button ends it at once.</dd></div>
+    <div><dt>Quick, and private</dt><dd>Up to 30 pictures a second, straight from computer to computer when the networks allow it. Encrypted, and never saved.</dd></div>
+  </dl>
+  <p class="after">Both computers need Spawn 0.6. <a href="guide/screen.html">How to see a screen</a></p>
 </section>
 
 <section class="wrap" aria-labelledby="claude">
@@ -103,7 +117,7 @@ Stopped  Spooler   Print Spooler</pre>
     </tbody>
   </table>
   </div>
-  <p class="after"><strong>New in 0.6: see their screen.</strong> On Windows computers you can watch the screen and use the mouse and keyboard, once the person there allows it. <a href="guide/screen.html">How it works</a>. For sound, or to copy files between the two, use a remote desktop tool.</p>
+  <p class="after">Spawn does not carry sound or copy files between the two computers. For those, use a remote desktop tool.</p>
 </section>
 
 <section class="wrap" aria-labelledby="trust">

@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-1c2a20?labelColor=55635a" alt="Apache 2.0 licence"></a>
 </p>
 
-Spawn connects you to Windows and Linux computers on any network, so you, or Claude Code, can run commands on them and read back everything they print. Someone opens a small file and reads you a nine-digit code. You type it in, and you are connected. No open ports, no VPN, no accounts.
+Spawn connects you to Windows and Linux computers on any network, so you can see their screen and use it (Windows), or run commands on them and read back everything they print, yourself or with Claude Code. Someone opens a small file and reads you a nine-digit code. You type it in, and you are connected. No open ports, no VPN, no accounts.
 
 **[Website](https://musondaalexander.github.io/spawn/)** | **[Download](https://github.com/musondaAlexander/spawn/releases/latest)** | **[Guide](docs/guide/install.md)**
 
@@ -30,7 +30,22 @@ Spawn connects you to Windows and Linux computers on any network, so you, or Cla
 
 ![The Spawn dashboard, with a field for the code and a list of connected computers](site/img/computers.webp)
 
-Then work from the dashboard, from a terminal, or by asking Claude Code "can you check Grace's laptop?":
+## See their screen
+
+**New in 0.6, for Windows computers.** Choose *View screen* on a computer's page, and its desktop appears in your dashboard, live. Click, type and open their apps as if you sat at their desk.
+
+![The Spawn dashboard showing the screen of a computer called FRONT DESK. A bar at the top of that screen says who sees and controls it, with a Stop button](site/img/screen.webp)
+
+- **They decide, every time:** only look, allow control, or decline. An administrator of a computer can turn the question off for it.
+- **They always know:** a bar on their screen says who is there, and *Stop* ends it at once.
+- **Quick:** up to 30 pictures a second at 1920x1080, straight from computer to computer when the networks allow it.
+- **Private:** encrypted and never saved. The audit log records who asked and for how long, not what was seen. Claude cannot use it.
+
+Both computers need Spawn 0.6. [How to see and control a screen](docs/guide/screen.md)
+
+## Run commands
+
+Work from the dashboard, from a terminal, or by asking Claude Code "can you check Grace's laptop?":
 
 ```powershell
 spawn ls
@@ -40,13 +55,12 @@ spawn exec "GRACE'S LAPTOP" "Get-Service Spooler"
 ## What it does
 
 - **Reaches computers behind home routers.** Connections use [iroh](https://iroh.computer): computers find each other by public key, connect directly when they can, and otherwise through a relay that cannot read the traffic.
+- **Shows the screen of Windows computers** and lets you use it, once the person there allows it.
 - **Keeps what commands print,** live and for 30 days (up to 10 MB per stream), with who ran them and when.
 - **Works with Claude Code out of the box,** with a separate, limited key: Claude can run commands but never approve, add or remove a computer.
 - **Leaves the person in charge.** On Windows, a window shows who has access and ends it with one button.
 - **Takes requests for help.** People ask from the Spawn window on their computer, and you or your team answer from the dashboard.
 - **Runs on your own computer.** There is no Spawn account or cloud, and no usage reporting.
-
-On Windows computers, Spawn can also show the screen and let you use it, once the person there allows it ([how](docs/guide/screen.md)).
 
 ## How it fits together
 
