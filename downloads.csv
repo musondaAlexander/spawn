@@ -138,8 +138,8 @@ date,version,file,downloads
 2026-12-30,v0.6.1,Spawn-Control-Setup-windows-x86_64.exe,1
 2026-12-30,v0.6.1,spawn-server-setup-linux-x86_64,1
 2026-12-30,v0.6.1,Spawn-Server-Setup-windows-x86_64.exe,1
-2026-12-30,v0.6.1,spawn-update.sig,2
-2026-12-30,v0.6.1,spawn-update.txt,2
+2026-12-30,v0.6.1,spawn-update.sig,3
+2026-12-30,v0.6.1,spawn-update.txt,3
 2026-12-30,v0.6.0,SHA256SUMS.txt,2
 2026-12-30,v0.6.0,spawn-client-setup-linux-x86_64,1
 2026-12-30,v0.6.0,Spawn-Client-Setup-windows-x86_64.exe,2
