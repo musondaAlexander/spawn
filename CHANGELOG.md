@@ -2,6 +2,10 @@
 
 What changes for people who use Spawn, newest version first. Versions follow [semantic versioning](https://semver.org); before 1.0, any version may change how things work.
 
+## 0.6.2
+
+- **End access on Linux:** `sudo spawn-agent end-access` ends everyone's access to that computer at once and stops the commands they are running. With a number it ends only that person's access. Until now this needed the Spawn window, which is for Windows.
+
 ## 0.6.1
 
 - **Allow one person without asking.** For servers and other computers where nobody sits: in the Spawn window there, choose *Allow without asking* beside a name, or tick it when you accept them. They can then see and control the screen at any time, until somebody at that computer chooses *Ask every time again* or ends their access. It needs an administrator of that computer once.

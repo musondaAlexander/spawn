@@ -20,13 +20,7 @@ feature-depth = 1
 [advisories]
 # Every RUSTSEC advisory (vulnerability, unmaintained, unsound) fails the check
 # unless explicitly ignored here with a reason.
-ignore = [
-  # zbus 5, only through egui's accessibility on Linux (accesskit_unix). The
-  # Spawn window (spawn-tray) is released for Windows only, so no program we
-  # ship contains it. Allowed by the user, 2026-12-28. Remove it when egui
-  # moves to a corrected zbus, or before the window is released for Linux.
-  { id = "RUSTSEC-2026-0724", reason = "zbus is only in the Linux window, which is not released" },
-]
+ignore = []
 
 [licenses]
 # Permissive licenses only; anything else needs a recorded decision.
