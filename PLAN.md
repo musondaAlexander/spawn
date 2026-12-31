@@ -524,3 +524,8 @@ The user wants Spawn as complete as Strict (strict.ai), and said that Spawn is b
 3. Copy and paste of text while seeing a screen, only with control allowed, and never recorded.
 4. The notice for a new ticket.
 5. Tests, guide, website, release.
+6. **Tests clean up after themselves** (added at the user's request, 2026-12-31; small, needs nothing from the other tasks). On 2026-12-31 the user's temporary folder held 2,480 folders from our tests, 2.6 GB in about a week.
+   - **Likely cause, to confirm first:** a test's folder is deleted while its `spawn.db` is still open. Windows refuses that, and `tempfile` does not report it. Nearly all the folders held only a database.
+   - **Do:** close the database and stop the services before the folder goes, in one shared test helper instead of in each test file.
+   - **Done when:** the full test suite on Windows leaves no new `.tmp*` folder behind, and CI fails if one is left.
+   - **Guard tests:** some, such as `g3_tokens.rs`, make their folder in the same way. They stay unchanged without the user's sign-off (AGENT §3.1).
