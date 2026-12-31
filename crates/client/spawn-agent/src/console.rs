@@ -1,15 +1,18 @@
-//! `spawn-agent accept`: answering requests to connect in a terminal, for
-//! computers without a Spawn window (Linux, servers). The agent checks that
-//! the person is an administrator; this program only asks them.
+//! `spawn-agent accept` and the other commands for a terminal, for computers
+//! without a Spawn window (Linux, servers). The agent checks who may do what;
+//! this program only asks it.
 
 use std::io::{self, IsTerminal, Write};
 
-use spawn_core::ipc::{self as channel, Address};
+use spawn_core::{
+    identity::connect_code,
+    ipc::{self as channel, Address},
+};
 use spawn_proto::{
-    TicketProblem,
+    PublicKeyBytes, TicketProblem,
     ipc::{
-        AgentToWindow, AskState, ClientKind, DeskState, IPC_VER, JoinProblem, JoinStage, LinkState,
-        UpdateProblem, UpdateStage, WindowToAgent,
+        AgentToWindow, AskState, ClientKind, ControlState, DeskState, IPC_VER, JoinProblem,
+        JoinStage, LinkState, UpdateProblem, UpdateStage, WindowToAgent,
     },
     read_frame, write_frame,
 };
@@ -92,6 +95,136 @@ pub async fn accept(address: &Address) -> Result<(), String> {
             }
         }
     }
+}
+
+/// `spawn-agent end-access`: ends everyone's access, or only that of the one
+/// with `number`; for `main`.
+///
+/// # Errors
+/// A message for the person at the terminal.
+pub fn end_access(number: Option<&str>) -> Result<String, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| err.to_string())?
+        .block_on(end_access_at(&Address::installed(), number))
+}
+
+/// Has the agent at `address` end the access of everyone, or of the one with
+/// `number`, and waits until it did. Their connection closes, which stops
+/// what they are running.
+///
+/// # Errors
+/// As [`end_access`]. With a number nobody here has, nobody loses access.
+pub async fn end_access_at(address: &Address, number: Option<&str>) -> Result<String, String> {
+    let gone = || {
+        "Spawn Agent stopped before it answered. Start it again, then run this command again."
+            .to_owned()
+    };
+    let mut stream = open(address).await?;
+    let hello = WindowToAgent::Hello {
+        ipc_ver: IPC_VER,
+        kind: ClientKind::Console,
+    };
+    write_frame(&mut stream, &hello).await.map_err(|_| gone())?;
+    let mut ending: Option<(Vec<PublicKeyBytes>, String)> = None;
+    loop {
+        let state = match read_frame::<_, AgentToWindow>(&mut stream).await {
+            Ok(Some(AgentToWindow::State(state))) => state,
+            Ok(Some(AgentToWindow::Outdated)) => {
+                return Err("Spawn Agent was updated. Run this command again.".into());
+            }
+            _ => return Err(gone()),
+        };
+        let Some((keys, ended)) = &ending else {
+            let chosen = who_to_end(&state, number)?;
+            if chosen.is_empty() {
+                return Ok("Nobody has access to this computer.".into());
+            }
+            for control in &chosen {
+                let control = control.key;
+                write_frame(&mut stream, &WindowToAgent::Disconnect { control })
+                    .await
+                    .map_err(|_| gone())?;
+            }
+            ending = Some((
+                chosen.iter().map(|control| control.key).collect(),
+                ended_words(&chosen, state.by_code),
+            ));
+            continue;
+        };
+        if !with_access(&state).any(|control| keys.contains(&control.key)) {
+            return Ok(ended.clone());
+        }
+    }
+}
+
+/// Those who have access, connected at the moment or not.
+fn with_access(state: &DeskState) -> impl Iterator<Item = &ControlState> {
+    state
+        .controls
+        .iter()
+        .filter(|control| !matches!(control.link, LinkState::Off | LinkState::Removed))
+}
+
+/// Everyone with access, or the one with `number`, however it is grouped.
+fn who_to_end<'a>(
+    state: &'a DeskState,
+    number: Option<&str>,
+) -> Result<Vec<&'a ControlState>, String> {
+    let everyone: Vec<_> = with_access(state).collect();
+    let Some(number) = number.filter(|_| !everyone.is_empty()) else {
+        return Ok(everyone);
+    };
+    let digits = |text: &str| text.replace([' ', '-'], "");
+    let one: Vec<_> = everyone
+        .iter()
+        .copied()
+        .filter(|control| digits(&connect_code(&control.key)) == digits(number))
+        .collect();
+    if one.is_empty() {
+        return Err(format!(
+            "Nobody with that number has access, so nothing changed. These have access:\n{}",
+            list(&everyone)
+        ));
+    }
+    Ok(one)
+}
+
+fn ended_words(ended: &[&ControlState], by_code: bool) -> String {
+    let again = if !by_code {
+        "To let your support team in again, run their setup file again."
+    } else if cfg!(windows) {
+        "To let someone in again, open the Spawn window and read them your code."
+    } else {
+        "To let someone in again, run `sudo spawn-agent accept` and read them your code."
+    };
+    format!(
+        "Access ended, and commands they were running are stopped:\n{}\n{again}",
+        list(ended)
+    )
+}
+
+fn list(controls: &[&ControlState]) -> String {
+    let lines: Vec<String> = controls
+        .iter()
+        .map(|control| {
+            let who = match (control.who.as_str(), control.home) {
+                ("", true) => "Your support team",
+                ("", false) => "Someone",
+                (who, _) => who,
+            };
+            let what = if control.server {
+                " (server)".to_owned()
+            } else if control.machine.is_empty() {
+                String::new()
+            } else {
+                format!(" on {}", control.machine)
+            };
+            format!("  {}  {who}{what}", connect_code(&control.key))
+        })
+        .collect();
+    lines.join("\n")
 }
 
 /// `spawn-agent join`: joins the server with `number`; for `main`.
@@ -474,5 +607,54 @@ mod tests {
         }
         assert_eq!(news(Some(&asking()), &asking()), None);
         assert!(news(Some(&asking()), &quiet).unwrap().contains("ended"));
+    }
+
+    fn control(key: u8, who: &str, link: LinkState) -> ControlState {
+        ControlState {
+            key: PublicKeyBytes::from([key; 32]),
+            who: who.into(),
+            machine: String::new(),
+            home: who.is_empty(),
+            server: false,
+            link,
+            running: 0,
+            always: false,
+        }
+    }
+
+    #[test]
+    fn ending_access_is_for_everyone_or_for_exactly_one() {
+        let state = DeskState {
+            controls: vec![
+                control(1, "", LinkState::Connected),
+                // Not connected now, but could be at any moment.
+                control(2, "alex", LinkState::Connecting),
+                control(3, "kim", LinkState::Waiting),
+                control(4, "old", LinkState::Off),
+                control(5, "older", LinkState::Removed),
+            ],
+            ..DeskState::default()
+        };
+        let names = |number: Option<&str>| {
+            who_to_end(&state, number)
+                .map(|chosen| chosen.iter().map(|c| c.who.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(names(None).unwrap(), ["", "alex", "kim"]);
+        let number = connect_code(&state.controls[1].key);
+        for typed in [number.clone(), number.replace(' ', "")] {
+            assert_eq!(names(Some(&typed)).unwrap(), ["alex"], "{typed}");
+        }
+        // A wrong or partial number ends nothing, and shows the right ones.
+        for wrong in ["", "1", &number[..7]] {
+            let message = names(Some(wrong)).unwrap_err();
+            assert!(message.contains("nothing changed"), "{message}");
+            assert!(message.contains(&number) && message.contains("Your support team"));
+            assert!(!message.contains("old"), "{message}");
+        }
+        assert!(
+            who_to_end(&DeskState::default(), Some("1"))
+                .unwrap()
+                .is_empty()
+        );
     }
 }

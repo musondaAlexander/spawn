@@ -88,6 +88,7 @@ fn exit(code: i32) -> std::process::ExitCode {
 fn main() {
     println!(
         "The Spawn window is for Windows. Here, run `spawn-agent code` to see this\n\
-         computer's code and `sudo spawn-agent accept` to answer requests to connect."
+         computer's code, `sudo spawn-agent accept` to answer requests to connect, and\n\
+         `sudo spawn-agent end-access` to end all access."
     );
 }

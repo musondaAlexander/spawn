@@ -474,7 +474,7 @@ fn client_message(code: Option<&str>, window: bool) -> String {
          `spawn-agent accept`, and read them this code."
     } else {
         "To let someone in, run `sudo spawn-agent accept` and read them this code.\n\
-         It asks you before they get in."
+         It asks you before they get in. `sudo spawn-agent end-access` ends all access."
     };
     format!(
         "\n{}\n\n{accept}\n\nTo see the code again, {}.",

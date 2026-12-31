@@ -26,6 +26,9 @@ usage: spawn-agent                    install from a setup file (what double-cli
        spawn-agent code               show this computer's connect code
        spawn-agent accept             answer requests to connect in this terminal
                                       (run as administrator or with sudo)
+       spawn-agent end-access [NUMBER] end everyone's access to this computer at once and
+                                      stop what they are running, or only the access of
+                                      the one with this number (Linux: run with sudo)
        spawn-agent join NUMBER        join the server with this number (run as
                                       administrator or with sudo)
        spawn-agent update             install the newest version of Spawn, if there is one
@@ -191,6 +194,8 @@ pub enum Command {
     },
     /// Answer requests to connect in a terminal.
     Accept,
+    /// End everyone's access, or that of the one with this number.
+    EndAccess(Option<String>),
     /// Install the newest version.
     Update,
     /// Ask for help.
@@ -333,6 +338,16 @@ fn parse_with(
                 return Err(ConfigError::BadArgument("join needs a number".into()));
             }
             return Ok(Command::Join(number.join(" ")));
+        }
+        Some("end-access") => {
+            let number: Vec<String> = args.skip(1).collect();
+            // An option is a mistake here, not a number.
+            if let Some(option) = number.iter().find(|part| part.starts_with('-')) {
+                return Err(ConfigError::BadArgument(option.clone()));
+            }
+            return Ok(Command::EndAccess(
+                (!number.is_empty()).then(|| number.join(" ")),
+            ));
         }
         Some(
             name @ ("install" | "uninstall" | "service" | "status" | "code" | "accept" | "update"),
@@ -638,6 +653,18 @@ mod tests {
         assert!(matches!(
             parse(args(&["service"]), |_| None, &defaults),
             Ok(Command::Service)
+        ));
+        assert!(matches!(
+            parse(args(&["end-access"]), |_| None, &defaults),
+            Ok(Command::EndAccess(None))
+        ));
+        assert!(matches!(
+            parse(args(&["end-access", "204", "118", "733"]), |_| None, &defaults),
+            Ok(Command::EndAccess(Some(number))) if number == "204 118 733"
+        ));
+        assert!(matches!(
+            parse(args(&["end-access", "--help"]), |_| None, &defaults),
+            Err(ConfigError::BadArgument(_))
         ));
         assert!(matches!(
             parse(args(&["--print-fingerprint"]), |_| None, &defaults),

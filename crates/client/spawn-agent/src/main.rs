@@ -109,6 +109,16 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Command::EndAccess(number) => match console::end_access(number.as_deref()) {
+            Ok(message) => {
+                println!("{message}");
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Update => match console::update() {
             Ok(message) => {
                 println!("{message}");

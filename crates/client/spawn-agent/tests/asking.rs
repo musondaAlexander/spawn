@@ -22,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use spawn_agent::{AgentConfig, Status, Stop, start_over};
+use spawn_agent::{AgentConfig, Status, Stop, console::end_access_at, start_over};
 use spawn_core::{
     codes::{CodeDirectory, FindError},
     identity::{NodeIdentity, connect_code},
@@ -485,6 +485,104 @@ async fn a_code_and_one_accept_give_access_until_the_person_ends_it() {
     window.answer(false).await;
     assert_eq!(call.await.unwrap(), Err(AskError::Declined));
     assert!(!alex.connected(&key));
+}
+
+/// `spawn-agent end-access`, for computers without a Spawn window: one of
+/// them, then everyone. What they run stops, and it stays ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn access_can_be_ended_from_a_terminal() {
+    let codes = code_directory().await;
+    let (home, alex) = (Control::start(&codes).await, Control::start(&codes).await);
+    let dir = tempfile::tempdir().unwrap();
+    let config = settings(dir.path(), &home, &codes);
+    std::fs::write(dir.path().join("node.id"), "n_home\n").unwrap();
+    let computer = Computer::start(config.clone());
+    let (key, address) = (computer.key(), computer.address.clone());
+    wait_until_found(&alex, &computer).await;
+    home.admit(key, "n_home");
+    let let_alex_in = async || {
+        let mut window = computer.window(ClientKind::Console).await;
+        let call = alex.call("alex", &computer.code(), "n_alex");
+        window.answer(true).await;
+        call.await.unwrap().unwrap();
+        eventually("both connected", || {
+            alex.connected(&key) && home.connected(&key)
+        })
+        .await;
+    };
+    let_alex_in().await;
+
+    let wrong = end_access_at(&address, Some("000 000 000")).await;
+    assert!(wrong.unwrap_err().contains("nothing changed"));
+    assert!(alex.connected(&key) && home.connected(&key));
+
+    // Only alex, by the number their screen shows.
+    let ended = end_access_at(&address, Some(&connect_code(&alex.key())))
+        .await
+        .unwrap();
+    assert!(ended.contains("alex on ALEX-PC"), "{ended}");
+    eventually("alex is out", || !alex.connected(&key)).await;
+    assert!(home.connected(&key), "the other one stays");
+
+    // Everyone, while a command is writing to a file.
+    let_alex_in().await;
+    let ticks = dir.path().join("ticks");
+    let command = if cfg!(windows) {
+        format!(
+            "while ($true) {{ Add-Content '{}' x; Start-Sleep -Milliseconds 100 }}",
+            ticks.display()
+        )
+    } else {
+        // In a child of the shell, which has to stop too.
+        format!(
+            "(while true; do echo x >> '{}'; sleep 0.1; done) & wait",
+            ticks.display()
+        )
+    };
+    let _job = alex
+        .sessions
+        .start_exec(
+            &NodeId::from("n_alex"),
+            ExecRequest {
+                job_id: "j_1".into(),
+                command,
+                shell: Shell::Default,
+                cwd: None,
+                env: Vec::new(),
+                timeout_s: 60,
+            },
+        )
+        .await
+        .unwrap();
+    let size = || std::fs::metadata(&ticks).map_or(0, |meta| meta.len());
+    eventually("the command runs", || size() > 0).await;
+    let ended = end_access_at(&address, None).await.unwrap();
+    assert!(
+        ended.contains("alex on ALEX-PC") && ended.contains("Your support team"),
+        "{ended}"
+    );
+    eventually("everyone is out", || {
+        !alex.connected(&key) && !home.connected(&key)
+    })
+    .await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let before = size();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if size() == before {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the command went on");
+    }
+    let nobody = end_access_at(&address, None).await.unwrap();
+    assert!(nobody.contains("Nobody has access"), "{nobody}");
+    computer.shutdown().await;
+
+    // A restart lets nobody back in.
+    let computer = Computer::start(config);
+    let _window = computer.window(ClientKind::Console).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!alex.connected(&key) && !home.connected(&key));
 }
 
 /// Every way of not accepting leaves no access and nothing on disk.
