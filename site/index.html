@@ -21,14 +21,7 @@
 <body>
 <a class="skip" href="#content">Skip to content</a>
 <div class="hero">
-  <header class="wrap top">
-    <a class="brand" href="./"><img src="icon.svg" alt="" width="32" height="32">Spawn</a>
-    <nav aria-label="Main">
-      <a href="guide/">Guide</a>
-      <a href="#download">Download</a>
-      <a href="https://github.com/musondaAlexander/spawn">GitHub</a>
-    </nav>
-  </header>
+  {{header}}
   <div class="wrap">
     <h1><span>They read you a code.</span> <span>You fix their computer.</span></h1>
     <div class="pitch">
@@ -57,14 +50,14 @@
       <li><h3>They read you the code</h3><p>Nine digits, on their screen. You type them into your dashboard, and they accept.</p></li>
       <li><h3>Get to work</h3><p>Look at their screen, or run commands and watch the output as it arrives. The computer stays on your list for next time.</p></li>
     </ol>
-    <div class="shot"><img src="img/computers.webp" width="1600" height="1112" alt="The Spawn dashboard: a field for the code, one computer waiting to be connected, and a list of connected computers."></div>
+    <div class="shot"><img src="img/computers.webp" width="1600" height="1113" alt="The Spawn dashboard: a field for the code, one computer waiting to be connected, and the connected computers, each shown as a screen."></div>
   </div>
 </section>
 
 <section class="wrap" aria-labelledby="screen">
   <div class="head">
     <h2 id="screen">See their screen, and click through it</h2>
-    <p>New in 0.6, for Windows computers. Their desktop appears in your dashboard, live. Open their apps, click and type as if you sat at their desk.</p>
+    <p>For Windows computers. Their desktop appears in your dashboard, live. Open their apps, click and type as if you sat at their desk.</p>
   </div>
   <div class="shot"><img src="img/screen.webp" width="1600" height="1015" loading="lazy" alt="The Spawn dashboard showing the screen of a computer called FRONT DESK, with an example app open. A bar at the top of that screen says who sees and controls it, with a Stop button."></div>
   <dl class="trust three">
@@ -72,7 +65,7 @@
     <div><dt>They always know</dt><dd>A bar on their screen says who is there. Its Stop button ends it at once.</dd></div>
     <div><dt>Quick, and private</dt><dd>Up to 30 pictures a second, straight from computer to computer when the networks allow it. Encrypted, and never saved.</dd></div>
   </dl>
-  <p class="after">Both computers need Spawn 0.6. <a href="guide/screen.html">How to see a screen</a></p>
+  <p class="after"><a href="screen.html">More about seeing a screen</a></p>
 </section>
 
 <section class="wrap" aria-labelledby="claude">
@@ -86,7 +79,7 @@
         <li>It is told to ask you before changing anything.</li>
         <li>Nothing from Claude is installed on the other computers.</li>
       </ul>
-      <p>Spawn works just as well without Claude, from the dashboard or a terminal. <a href="guide/claude-code.html">How Claude Code uses Spawn</a></p>
+      <p>Spawn works just as well without Claude, from the dashboard or a terminal. You can also bring a model of your own. <a href="ai.html">More about working with AI</a></p>
     </div>
     <figure class="session">
       <p class="ask">Grace says nothing prints. Can you check her laptop?</p>
@@ -98,6 +91,19 @@ Stopped  Spooler   Print Spooler</pre>
       <figcaption>An example conversation</figcaption>
     </figure>
   </div>
+</section>
+
+<section class="wrap" aria-labelledby="ticket">
+  <div class="head">
+    <h2 id="ticket">They can ask, and you can answer</h2>
+    <p>Nobody has to look for your phone number. People ask for help from the Spawn window on their computer, and you or your team answer from the dashboard.</p>
+  </div>
+  <div class="shot"><img src="img/ticket.webp" width="1600" height="900" loading="lazy" alt="The open ticket of a computer called GRACE’S LAPTOP: “Nothing prints since this morning. The printer is on.” Below it, a field for the answer."></div>
+  <dl class="trust three">
+    <div><dt>Tickets</dt><dd>Who is waiting, for how long, and who is working on it. <a href="teams.html">Work as a team</a></dd></div>
+    <div><dt>Files, by drag and drop</dt><dd>Send files and fetch them, on Windows and Linux. Nothing is replaced, and each one is checked when it arrives. <a href="guide/files.html">Move files</a></dd></div>
+    <div><dt>Updates from inside Spawn</dt><dd>Spawn tells you when there is a new version, and updates the other computer too. Each download is checked first. <a href="changelog.html">What is new</a></dd></div>
+  </dl>
 </section>
 
 <section class="wrap" aria-labelledby="why">
@@ -117,7 +123,7 @@ Stopped  Spooler   Print Spooler</pre>
     </tbody>
   </table>
   </div>
-  <p class="after">Spawn does not carry sound or copy files between the two computers. For those, use a remote desktop tool.</p>
+  <p class="after">Spawn does not carry sound, and it does not show the screens of Macs, phones or Linux computers. <a href="compare.html">Compare it with RustDesk, MeshCentral and Tailscale SSH</a></p>
 </section>
 
 <section class="wrap" aria-labelledby="trust">
@@ -131,6 +137,7 @@ Stopped  Spooler   Print Spooler</pre>
     <div><dt>The code is not a password</dt><dd>It only says which computer is theirs. The person at the computer has to accept you, or you confirm a computer that was set up with your own file.</dd></div>
     <div><dt>The person can end it</dt><dd>On Windows, the Spawn window shows who has access and ends it with one button. On Linux, one command does.</dd></div>
   </dl>
+  <p class="after"><a href="security.html">How access, encryption and records work</a></p>
   <div class="caution">
     <h3>This is an early release</h3>
     <p>Rules that limit which commands are allowed are not built yet. Today, anyone with an admin or technician key can run any command, as SYSTEM or root, on every computer you connect. Every run is recorded, but not prevented. Use Spawn with computers you own or are trusted with, and keep it away from critical systems for now.</p>
@@ -207,6 +214,18 @@ sudo ./spawn-client-setup-linux-x86_64</pre>
   </div>
 </section>
 
+<section class="wrap" aria-labelledby="questions">
+  <div class="head"><h2 id="questions">Questions</h2></div>
+  <dl class="trust">
+    <div><dt>What does it cost?</dt><dd>Nothing, also at work and for any number of computers. If you add a provider’s AI model, that provider bills you for it.</dd></div>
+    <div><dt>Do I need a server?</dt><dd>No. To help people on your own, the controller on your computer is enough. A server is for a team that shares computers.</dd></div>
+    <div><dt>Can someone with the code get in?</dt><dd>No. The code only finds the computer. An administrator there has to accept, and sees who is asking.</dd></div>
+    <div><dt>How long does access last?</dt><dd>Until somebody ends it, also after a restart. The person can do that at any time, and so can you.</dd></div>
+    <div><dt>Does it work on a Mac or a phone?</dt><dd>Not yet. Spawn is for 64-bit Windows and Linux.</dd></div>
+    <div><dt>Somebody called me and wants me to install it</dt><dd>If you did not contact them first, hang up. <a href="security.html#scams">What to do if you already accepted</a></dd></div>
+  </dl>
+</section>
+
 <section class="wrap" aria-labelledby="open">
   <div class="head">
     <h2 id="open">Help build it</h2>
@@ -220,15 +239,6 @@ sudo ./spawn-client-setup-linux-x86_64</pre>
 </section>
 </main>
 
-<footer class="foot">
-  <div class="wrap">
-    <p>Spawn is made by Alexander Musonda and contributors. Apache License 2.0.</p>
-    <nav aria-label="Footer">
-      <a href="guide/">Guide</a>
-      <a href="downloads.html">Download numbers</a>
-      <a href="https://github.com/musondaAlexander/spawn/blob/main/SECURITY.md">Security</a>
-    </nav>
-  </div>
-</footer>
+{{footer}}
 </body>
 </html>

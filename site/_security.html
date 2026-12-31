@@ -1,0 +1,74 @@
+<div class="hero inner">
+  {{header}}
+  <div class="wrap">
+    <h1>Who gets in, and how they leave</h1>
+    <div class="pitch">
+      <p>Remote support means giving somebody full access to a computer. This page says how Spawn handles that, and what it does not solve yet.</p>
+    </div>
+  </div>
+</div>
+<main id="content">
+<section class="wrap" aria-labelledby="asks">
+  <div class="head">
+    <h2 id="asks">When is the person asked?</h2>
+    <p>For a computer with the Spawn Client from this website.</p>
+  </div>
+  <div class="scroll" tabindex="0" role="region" aria-label="When the person is asked">
+  <table class="asked">
+    <thead><tr><th scope="col">You want to</th><th scope="col">Are they asked?</th><th scope="col">How long it lasts</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Connect</th><td>Yes. An administrator of that computer has to accept.</td><td>Until someone ends it, also after a restart</td></tr>
+      <tr><th scope="row">Run a command or move a file</th><td>No. Access is enough.</td><td>As long as the access</td></tr>
+      <tr><th scope="row">See or control the screen</th><td>Yes, every time, unless an administrator there allowed you for good.</td><td>Until you leave or they choose Stop</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="after">A computer set up with <a href="{{root}}guide/connect.html#with-your-own-setup-file">your own setup file</a> belongs to you from the start: you confirm it, and nobody there has to accept.</p>
+</section>
+
+<section class="wrap" aria-labelledby="end">
+  <div class="head">
+    <h2 id="end">Ending it takes one step</h2>
+    <p>The connection closes at once and the commands that are running stop. What was already changed or installed stays.</p>
+  </div>
+  <dl class="trust">
+    <div><dt>On Windows</dt><dd>Open Spawn from the Start menu. It shows who has access. Choose End access. This needs no administrator.</dd></div>
+    <div><dt>On Linux</dt><dd><code>sudo spawn-agent end-access</code> ends everybody’s access. With a number, only that person’s.</dd></div>
+  </dl>
+</section>
+
+<section class="wrap" aria-labelledby="protects">
+  <div class="head">
+    <h2 id="protects">How it is protected</h2>
+  </div>
+  <dl class="trust">
+    <div><dt>Encrypted from end to end</dt><dd>Computers find each other by public key and connect directly when they can. Otherwise a relay passes on traffic it cannot read. You can run your own relay.</dd></div>
+    <div><dt>No Spawn account and no cloud</dt><dd>Keys, the list of computers and the history stay on your controller or your own server. There is no usage reporting.</dd></div>
+    <div><dt>The code is not a password</dt><dd>It only finds the right computer. Knowing it gives nobody access.</dd></div>
+    <div><dt>A record of what was done</dt><dd>Who ran which command, moved which file or asked for which screen, and when. What commands printed is kept for 30 days. What was on a screen is never recorded.</dd></div>
+    <div><dt>Public source, checked downloads</dt><dd>GitHub builds each release from the public source and attests to it. Each one lists SHA-256 checksums. <a href="{{root}}guide/install.html#check-your-download">Check your download</a></dd></div>
+    <div><dt>Updates are signed</dt><dd>Spawn checks an update against its release key before it installs it, and only when a person starts it.</dd></div>
+  </dl>
+</section>
+
+<section class="wrap" aria-labelledby="limits">
+  <div class="head">
+    <h2 id="limits">Known limits</h2>
+    <p>Spawn is an early release. Keep it away from critical systems for now.</p>
+  </div>
+  <dl class="trust">
+    <div><dt>Commands are not limited by rules</dt><dd>Anyone with an admin or technician key can run any command, as SYSTEM or root, on every connected computer. It is recorded, not prevented.</dd></div>
+    <div><dt>Setup files carry no publisher certificate</dt><dd>Windows warns about them for that reason.</dd></div>
+    <div><dt>Everyone on a server reaches all of it</dt><dd>Rights for each person or computer are not built yet.</dd></div>
+    <div><dt>Updates trust the maintainer’s GitHub account</dt><dd>The release key is kept there. Whoever took over that account could publish an update that Spawn accepts. You can turn updates off.</dd></div>
+  </dl>
+</section>
+
+<section class="wrap" aria-labelledby="scams">
+  <div class="caution first">
+    <h2 id="scams">Did somebody call you and ask you to install this?</h2>
+    <p>If you did not contact them first, hang up. Banks, Microsoft and the police do not call to connect to your computer. If you already accepted someone, open Spawn and choose End access, then ask a person you trust to look at the computer.</p>
+  </div>
+  <p class="after">Found a security problem? <a href="https://github.com/musondaAlexander/spawn/security/advisories/new">Report it privately on GitHub</a>.</p>
+</section>
+</main>

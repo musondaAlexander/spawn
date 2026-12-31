@@ -1,0 +1,63 @@
+<div class="hero inner">
+  {{header}}
+  <div class="wrap">
+    <h1>Say what is wrong. Let it look.</h1>
+    <div class="pitch">
+      <p>Ask Claude Code, or a model you choose, to look into a computer. It runs the commands over Spawn, reads what they print and tells you what it found. Every command is on the record.</p>
+      <div class="buttons"><a class="button" href="{{root}}#controller">Get the controller</a><a class="button plain" href="{{root}}guide/claude-code.html">Set up Claude Code</a></div>
+    </div>
+  </div>
+</div>
+<main id="content">
+<section class="wrap" aria-labelledby="claude">
+  <div class="talk">
+    <div class="words">
+      <h2 id="claude">In Claude Code</h2>
+      <p>The controller’s setup prepares Claude Code on your computer. Open it in any folder and name the computer. There is nothing to configure, and nothing from Claude is installed on the other side.</p>
+      <p>It can also read the tickets people sent you, look into one, and show you its answer before it goes out.</p>
+    </div>
+    <figure class="session">
+      <p class="ask">Are there any tickets?</p>
+      <pre>spawn ticket ls</pre>
+      <p>One is open. Grace writes that nothing prints since this morning. Shall I look at her laptop?</p>
+      <p class="ask">Yes please</p>
+      <pre>spawn exec "GRACE'S LAPTOP" "Get-Service Spooler"</pre>
+      <p>The print service is stopped. I can start it, if you agree.</p>
+      <figcaption>An example conversation</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="wrap" aria-labelledby="assistant">
+  <div class="head">
+    <h2 id="assistant">Or in the dashboard, with your own model</h2>
+    <p>The assistant works in your browser. Bring an API key from Anthropic, DeepSeek, OpenAI, Google Gemini, Mistral or OpenRouter, or run a model on the same computer with llama.cpp, Ollama or LM Studio.</p>
+  </div>
+  <dl class="trust three">
+    <div><dt>Risky commands wait for you</dt><dd>Deleting, restarting, wiping disks, adding users or weakening the antivirus: these are not run until you choose Run.</dd></div>
+    <div><dt>You see each command</dt><dd>Every one it ran is a line in the conversation. Open it to read what the computer printed.</dd></div>
+    <div><dt>You choose where it goes</dt><dd>With a provider’s model, the conversation and what commands print go to that provider. With a model on your own computer, nothing leaves it.</dd></div>
+  </dl>
+</section>
+
+<section class="wrap" aria-labelledby="who">
+  <div class="head">
+    <h2 id="who">What Claude Code may and may not do</h2>
+    <p>Claude Code gets a key of its own. The control service enforces it, whatever Claude tries.</p>
+  </div>
+  <div class="scroll" tabindex="0" role="region" aria-label="What Claude Code may do">
+  <table class="may">
+    <thead><tr><th scope="col">Claude may</th><th scope="col">Claude may not</th></tr></thead>
+    <tbody>
+      <tr><td>List your computers and see which are online</td><td>Approve, add or remove a computer</td></tr>
+      <tr><td>Run commands and read their output</td><td>Make keys or setup files</td></tr>
+      <tr><td>Read, answer and close tickets</td><td>See a screen or use the Files page</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="caution">
+    <h3>Know the limits</h3>
+    <p>Commands run with full rights on the other computer. Claude is told to ask before it changes anything, but its key does not stop it from running a harmful command. The assistant recognises many risky commands, not all of them. A model can misunderstand you, and text it reads can try to mislead it. Try both on a computer that is not important first.</p>
+  </div>
+</section>
+</main>

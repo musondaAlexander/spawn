@@ -1,0 +1,42 @@
+<div class="hero inner">
+  {{header}}
+  <div class="wrap">
+    <h1>Pick the one that fits</h1>
+    <div class="pitch">
+      <p>Spawn is young, and it is not the best tool for everyone. Here is how it compares with three well-known tools, and when to take one of them.</p>
+    </div>
+  </div>
+</div>
+<main id="content">
+<section class="wrap" aria-labelledby="table">
+  <div class="head"><h2 id="table">Side by side</h2></div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Comparison table">
+  <table class="compare four">
+    <thead><tr><td></td><th scope="col" class="ours">Spawn</th><th scope="col">RustDesk</th><th scope="col">MeshCentral</th><th scope="col">Tailscale SSH</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Best at</th><td class="ours">Helping people by code, with AI and a record of every command</td><td>Remote desktop on nearly any system</td><td>Managing many computers from your own web server</td><td>A terminal on your own servers</td></tr>
+      <tr><th scope="row">Computers you can reach</th><td class="ours">Windows and Linux</td><td>Windows, macOS, Linux and Android</td><td>Windows, Linux, macOS and FreeBSD</td><td>Linux, and macOS with the open source client. Not Windows</td></tr>
+      <tr><th scope="row">Screen</th><td class="ours">Windows only</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+      <tr><th scope="row">Commands</th><td class="ours">Yes, with the output kept for 30 days</td><td>Yes, a terminal</td><td>Yes, a terminal</td><td>Yes, a terminal</td></tr>
+      <tr><th scope="row">Files</th><td class="ours">Yes</td><td>Yes</td><td>Yes</td><td>With SSH’s own tools</td></tr>
+      <tr><th scope="row">What you set up</th><td class="ours">An app on each side</td><td>An app on each side. Your own server is optional</td><td>A web server, and an agent on each computer</td><td>Tailscale on both sides, in one network</td></tr>
+      <tr><th scope="row">Help from an AI agent</th><td class="ours">Built in: Claude Code with its own key, or your own model</td><td>None that we found</td><td>None that we found</td><td>An agent can use your SSH access</td></tr>
+      <tr><th scope="row">Requests for help</th><td class="ours">Tickets from the person’s own computer</td><td>None that we found</td><td>Not compared</td><td>No</td></tr>
+      <tr><th scope="row">Price</th><td class="ours">Free, server included</td><td>Free. An audit log and access control come with Pro, from $11.88 a month billed yearly</td><td>Free</td><td>Included in every Tailscale plan</td></tr>
+      <tr><th scope="row">Licence</th><td class="ours">Apache 2.0</td><td>AGPL 3.0</td><td>Apache 2.0</td><td>Part of Tailscale</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="after">Checked on 31 December 2026 against the makers’ own pages: <a href="https://rustdesk.com/pricing">RustDesk prices</a>, <a href="https://github.com/rustdesk/rustdesk">RustDesk source</a> and <a href="https://github.com/rustdesk/rustdesk/releases">releases</a>, <a href="https://github.com/MeshCentral-org/MeshCentral">MeshCentral</a>, <a href="https://tailscale.com/kb/1193/tailscale-ssh">Tailscale SSH</a>. Is something wrong or out of date? <a href="https://github.com/musondaAlexander/spawn/issues">Tell us</a>.</p>
+</section>
+
+<section class="wrap" aria-labelledby="choose">
+  <div class="head"><h2 id="choose">Which one to choose</h2></div>
+  <dl class="trust">
+    <div><dt>Choose Spawn</dt><dd>You help people with Windows or Linux computers, you would rather run a command than click through settings, and you want Claude or your own model to help, with a record of what it did.</dd></div>
+    <div><dt>Choose RustDesk</dt><dd>You mostly need the screen, you help people with Macs or phones, or you want a tool that many people have used for years.</dd></div>
+    <div><dt>Choose MeshCentral</dt><dd>You look after a large number of computers, and you are happy to run a web server for them.</dd></div>
+    <div><dt>Choose Tailscale SSH</dt><dd>The computers are your own Linux servers, and nobody sits in front of them.</dd></div>
+  </dl>
+</section>
+</main>
