@@ -39,6 +39,18 @@ Accepting needs an administrator of that computer. On Linux, they run `sudo spaw
 
 The person sees in their window who has access and can end it at any time. *Get a new code* ends everyone's access.
 
+## End access on Linux
+
+There is no Spawn window on Linux. Use a terminal there:
+
+```sh
+sudo spawn-agent end-access
+```
+
+Everyone loses access at once, and the commands they are running stop. It lists who they were. To end the access of only one, add their number: `sudo spawn-agent end-access 204 118 733`. It is the number you saw when you accepted them. With a wrong number nothing changes, and it shows who has access.
+
+They have to ask again to get back in, or run their setup file there again. What they already changed or installed stays. This needs Spawn 0.6.2 or newer on that computer: `sudo spawn-agent update` installs it.
+
 ## Many computers and several helpers
 
 Let them all join [a server](server.md).

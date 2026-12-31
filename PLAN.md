@@ -494,3 +494,8 @@ Goal: a person can be allowed at a computer for good, so that nobody has to acce
 - **Human-eyes for the user:** `spawn-agent` `files.rs`, and `always` in `desk.rs` and `controls.rs`; `spawn-core` `files.rs` and `net.rs` (receive window); `spawn-orch-scheduler` `files.rs`; `spawn-orch-web` `dashboard/files.rs`.
 - **Proposed as guards, for the user's sign-off:** in `spawn-agent`, `always_allowing_is_for_one_and_takes_an_administrator` (`desk.rs`) and `spawns_own_folder_is_closed` (`files.rs`); in `spawn-tray`, `allowing_for_good_is_never_a_side_effect` (`window.rs`); `spawn-orchestrator/tests/files.rs`.
 - **Next:** the user tries it between two computers, then the tag for 0.6.1.
+
+### 0.6.2 (2026-12-31), asked for by the user
+- ✅ `spawn-agent end-access`: ending access from a terminal, for Linux. Reasons in DECISIONS.md; guide: `docs/guide/connect.md`.
+- **Tested:** the agent's tests on Windows and in a Linux container, and the program itself on Linux with an agent run by hand. **Not tried:** an installed Linux client that somebody on another computer is connected to.
+- **Human-eyes for the user:** `end_access_at` and `who_to_end` in `spawn-agent` `console.rs`.

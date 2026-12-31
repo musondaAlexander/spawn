@@ -59,7 +59,7 @@ spawn exec "GRACE'S LAPTOP" "Get-Service Spooler"
 - **Moves files by drag and drop,** both ways, checked when they arrive. [How to move files](docs/guide/files.md)
 - **Keeps what commands print,** live and for 30 days (up to 10 MB per stream), with who ran them and when.
 - **Works with Claude Code out of the box,** with a separate, limited key: Claude can run commands but never approve, add or remove a computer.
-- **Leaves the person in charge.** On Windows, a window shows who has access and ends it with one button.
+- **Leaves the person in charge.** On Windows, a window shows who has access and ends it with one button. On Linux, [one command](docs/guide/connect.md#end-access-on-linux) does.
 - **Takes requests for help.** People ask from the Spawn window on their computer, and you or your team answer from the dashboard.
 - **Runs on your own computer.** There is no Spawn account or cloud, and no usage reporting.
 

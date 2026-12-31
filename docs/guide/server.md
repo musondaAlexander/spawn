@@ -60,7 +60,7 @@ The `spawn` command and Claude Code work with the computers of the machine they 
 ## Take access away
 
 - **A controller:** *Remove* under *Controllers* on the server. It works at once, also for pages it has open.
-- **A computer:** its page on the server, *Remove this computer*. The person there can also end the server's access in their Spawn window.
+- **A computer:** its page on the server, *Remove this computer*. The person there can also end the server's access in their Spawn window, or on Linux with `sudo spawn-agent end-access`.
 - **Leave a server:** on the controller, *Server*, then *Leave this server*.
 
 ## Turn server mode on or off

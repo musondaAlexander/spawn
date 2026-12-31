@@ -89,3 +89,8 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - Tell the person in the Spawn window when a file from support arrives, and support when the person has dropped one.
 - Delete old files in Spawn Files by themselves.
 - Files both ways for the Spawn window on Linux, when it is released there.
+
+## Ideas raised after 0.6.1 (2026-12-31)
+- Access that ends with the session unless the person chooses to keep it, so that *Accept* does not last by default. Needs the user's decision on the details.
+- A warning about scams on the question to connect, as RustDesk has: accept nobody who called you unexpectedly.
+- The release key kept off GitHub, so that a stolen GitHub account cannot publish an update that installed programs accept (DECISIONS.md, 2026-12-27, accepted this risk).

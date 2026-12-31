@@ -296,3 +296,8 @@ Not a goal of SPAWN.md until now. Asked for by the user: drag and drop in both w
 - **Uploads are the body of their own request**, not a form, so they stream. The anti-forgery value is in a header, which other sites cannot set, besides the check of `Origin`.
 - **The receive window of a stream is raised to 8 MiB**, so that a fast connection over a long distance is used.
 - **Accepted:** a cut-off file starts again from the beginning, and a folder cannot be fetched whole (BACKLOG).
+
+### 2026-12-31: Ending access from a terminal (user request)
+On Linux nobody could end access without stopping or removing Spawn. `spawn-agent end-access` sends the `Disconnect` that the Spawn window's button sends, so the channel, `IPC_VER` and who may do what are unchanged: on Linux the socket is root's only.
+- **Without a number it ends everyone's access, without a question:** it is what someone types in a hurry. With the number shown at *Accept*, only that one's. A number that fits nobody changes nothing and lists those with access.
+- **Access that is waiting or offline counts too,** or it would come back by itself.
