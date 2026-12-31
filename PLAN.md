@@ -499,3 +499,28 @@ Goal: a person can be allowed at a computer for good, so that nobody has to acce
 - ✅ `spawn-agent end-access`: ending access from a terminal, for Linux. Reasons in DECISIONS.md; guide: `docs/guide/connect.md`.
 - **Tested:** the agent's tests on Windows and in a Linux container, and the program itself on Linux with an agent run by hand. **Not tried:** an installed Linux client that somebody on another computer is connected to.
 - **Human-eyes for the user:** `end_access_at` and `who_to_end` in `spawn-agent` `console.rs`.
+
+### Website with a page for each part (2026-12-31), asked for by the user
+- ✅ New pages: *Screen*, *AI*, *Teams*, *Security*, *Compare* and *What is new* (from `CHANGELOG.md`). One menu and one footer for all pages. The homepage has tickets, files, updates and questions. Reasons in DECISIONS.md.
+- ✅ `cargo xtask site` fails on a link to a page or heading that the website does not have.
+- **Human-eyes for the user:** `xtask/src/site.rs` (xtask is on the list), and what the website says about Spawn and about other tools.
+
+### From an early release to a finished support tool (2026-12-31): proposed, awaiting approval
+The user wants Spawn as complete as Strict (strict.ai), and said that Spawn is built around support. So no build runners: what follows is what a person needs before trusting Spawn with a stranger's computer, and what a team needs before relying on it.
+
+| Version | Goal | Content |
+|---|---|---|
+| 0.7 | Easy to say yes to | *Just this time* or *Until I end it* on the question to connect, the first being the default; a warning about scams there; copy and paste of text with the screen; a notice in the dashboard's browser tab when a ticket arrives |
+| 0.8 | Commands within rules | S9 and S10: which commands may run where, approval for risky ones, `audit --verify` |
+| 0.9 | A team can rely on it | Rights per person and computer, one command on many computers (S6), a list of outdated programs on each computer |
+| 1.0 | Ready for others | Signed setup files, the release key off GitHub, going back after a failed update, S14's load test, restore drill and security sweep |
+
+- **After 1.0:** the screen of Linux computers, then Macs. There is no Mac to test on, and an Apple developer account costs money every year.
+- **Needs the user:** a certificate for signing (1.0), and the guard tests G6 and G8 line by line before 0.8 begins (AGENT §3.1).
+
+**0.7 tasks**
+1. How long access lasts: the choice in the window and in `spawn-agent accept`, stored with the access, ending with the connection or a restart. Access given before stays as it is. Protocol: N-1 kept.
+2. The warning about scams, in the window and the terminal, with the guide.
+3. Copy and paste of text while seeing a screen, only with control allowed, and never recorded.
+4. The notice for a new ticket.
+5. Tests, guide, website, release.

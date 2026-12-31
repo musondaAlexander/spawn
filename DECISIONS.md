@@ -301,3 +301,12 @@ Not a goal of SPAWN.md until now. Asked for by the user: drag and drop in both w
 On Linux nobody could end access without stopping or removing Spawn. `spawn-agent end-access` sends the `Disconnect` that the Spawn window's button sends, so the channel, `IPC_VER` and who may do what are unchanged: on Linux the socket is root's only.
 - **Without a number it ends everyone's access, without a question:** it is what someone types in a hurry. With the number shown at *Accept*, only that one's. A number that fits nobody changes nothing and lists those with access.
 - **Access that is waiting or offline counts too,** or it would come back by itself.
+
+### 2026-12-31: A website with a page for each part (user request)
+
+The user asked for a website as complete as strict.ai's, for a tool that is built around support.
+
+- **What was taken from it is the kind of pages,** not their words or looks: a page for each main part, a comparison, security, release notes, questions and a full footer. Spawn keeps its own colours, type and the code display.
+- **Only what is true today.** Each page says what does not work yet, beside what does. The comparison names RustDesk, MeshCentral and Tailscale SSH, with links to the pages it was checked against and the date. **Left out:** TeamViewer and AnyDesk, because their official pages did not confirm the facts.
+- **The pages are parts in `site/_NAME.html`,** put into one shell by `cargo xtask site`, so the menu and the footer are written once. Links between pages are checked when the website is built. **Rejected:** a site generator, as before.
+- **The homepage said that Spawn does not copy files,** which was wrong since 0.6.1, and its picture showed the dashboard from before 0.4. Both are corrected.
