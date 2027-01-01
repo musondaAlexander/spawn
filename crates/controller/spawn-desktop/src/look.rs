@@ -31,13 +31,19 @@ pub struct Look {
 impl Look {
     pub fn of(appearance: WindowAppearance) -> Self {
         // To try the other one without changing Windows' settings.
-        let appearance = match std::env::var("SPAWN_LOOK").as_deref() {
-            Ok("light") => WindowAppearance::Light,
-            Ok("dark") => WindowAppearance::Dark,
-            _ => appearance,
-        };
-        match appearance {
-            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self {
+        Self::new(match std::env::var("SPAWN_LOOK").as_deref() {
+            Ok("light") => false,
+            Ok("dark") => true,
+            _ => matches!(
+                appearance,
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            ),
+        })
+    }
+
+    pub fn new(dark: bool) -> Self {
+        if dark {
+            Self {
                 dark: true,
                 glass: rgba(0xffff_ff12),
                 shine: rgba(0xffff_ff24),
@@ -54,8 +60,9 @@ impl Look {
                 live: rgb(0x5fd699),
                 bad: rgb(0xff9d92),
                 busy: rgb(0xe8bd66),
-            },
-            WindowAppearance::Light | WindowAppearance::VibrantLight => Self {
+            }
+        } else {
+            Self {
                 dark: false,
                 glass: rgba(0xffff_ff7a),
                 shine: rgba(0xffff_ffc4),
@@ -72,7 +79,7 @@ impl Look {
                 live: rgb(0x0b6b39),
                 bad: rgb(0xa51d16),
                 busy: rgb(0x774c00),
-            },
+            }
         }
     }
 }

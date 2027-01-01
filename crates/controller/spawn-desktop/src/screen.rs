@@ -727,7 +727,8 @@ fn number(key: &str) -> Option<u8> {
 
 impl Render for Screen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let look = Look::of(window.appearance());
+        // Around another screen it is always dark.
+        let look = Look::new(true);
         for old in self.old.drain(..) {
             let _ = window.drop_image(old);
         }
