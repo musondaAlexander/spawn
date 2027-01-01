@@ -4,16 +4,19 @@
 use std::time::Duration;
 
 use gpui::{
-    Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Stateful, Window, div,
-    linear_color_stop, linear_gradient, prelude::*, px, rgb,
+    Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Stateful, Window, div, img,
+    prelude::*, px, rgb,
 };
 use spawn_api::desk;
 
 use crate::{
-    Place, Way,
+    Place, Way, art,
     door::Answer,
     input::TextInput,
-    look::{Kind, Look, Select, button, every, field, heading, panel, soft, title, work},
+    look::{
+        Kind, Look, Select, button, dot, every, field, heading, panel, ring, soft, state_colour,
+        title, work,
+    },
     scrolling,
 };
 
@@ -104,7 +107,7 @@ impl Home {
     }
 
     /// Three blocks of three, the missing figures dimmed.
-    fn figures(&self, focused: bool) -> Div {
+    fn figures(&self, focused: bool, look: &Look) -> Div {
         let mut row = div().flex().items_center().gap(px(20.));
         for block in 0..3 {
             let mut figures = div().flex();
@@ -117,11 +120,11 @@ impl Home {
                         .justify_center()
                         .border_b_2()
                         .border_color(if focused && at == self.typed.len() {
-                            rgb(0xf2f3f4)
+                            look.ink
                         } else {
-                            rgb(0x0026_282b)
+                            look.rule
                         })
-                        .text_color(rgb(if typed.is_some() { 0xf2f3f4 } else { 0x4d5056 }))
+                        .text_color(if typed.is_some() { look.ink } else { look.edge })
                         .child(typed.unwrap_or('0').to_string()),
                 );
             }
@@ -135,16 +138,12 @@ impl Home {
         let help = self.wrong.clone().unwrap_or_else(|| {
             "Nine digits, shown in the Spawn window on their computer.".to_owned()
         });
-        div()
+        panel(look)
             .flex()
             .flex_col()
             .gap(px(14.))
             .p(px(24.))
-            .rounded(px(16.))
-            .bg(look.lcd)
-            .border_1()
-            .border_color(look.lcd_edge)
-            .text_color(rgb(0xf2f3f4))
+            .rounded(px(20.))
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
@@ -168,11 +167,11 @@ impl Home {
                             .px(px(20.))
                             .py(px(10.))
                             .rounded(px(12.))
-                            .bg(rgb(0x26282b))
+                            .bg(look.sunk)
                             .text_size(px(42.))
                             .font_weight(FontWeight::MEDIUM)
                             .line_height(px(52.))
-                            .child(self.figures(self.code.is_focused(window))),
+                            .child(self.figures(self.code.is_focused(window), look)),
                     )
                     .child(
                         div()
@@ -185,23 +184,23 @@ impl Home {
                             .text_size(px(17.))
                             .font_weight(FontWeight::MEDIUM)
                             .when(whole, |d| {
-                                d.bg(rgb(0xf2f3f4))
-                                    .text_color(rgb(0x17181a))
+                                d.bg(look.action)
+                                    .text_color(look.action_ink)
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(0xffffff)))
+                                    .hover(|s| s.opacity(0.86))
                                     .on_click(cx.listener(|home, _, _, cx| home.connect(cx)))
                             })
-                            .when(!whole, |d| d.bg(rgb(0x26282b)).text_color(rgb(0x8b9097)))
+                            .when(!whole, |d| d.bg(look.sunk).text_color(look.soft))
                             .child(if self.calling { "Looking" } else { "Connect" }),
                     ),
             )
             .child(
                 div()
-                    .text_color(rgb(if self.wrong.is_some() {
-                        0xff9d92
+                    .text_color(if self.wrong.is_some() {
+                        look.bad
                     } else {
-                        0xb4b8be
-                    }))
+                        look.soft
+                    })
                     .child(help),
             )
     }
@@ -214,86 +213,102 @@ impl Home {
     ) -> Stateful<Div> {
         let id = computer.id.clone();
         let live = computer.state.class == "live";
-        let glass = if live {
-            linear_gradient(
-                160.,
-                linear_color_stop(rgb(0xffffff), 0.),
-                linear_color_stop(rgb(0xd3d7dc), 1.),
+        let edge = look.edge;
+        let machine = div()
+            .relative()
+            .flex_none()
+            .w(px(art::WIDTH))
+            .h(px(art::HEIGHT))
+            .child(
+                img(art::computer(
+                    &computer.drawing,
+                    &computer.id,
+                    &computer.detail,
+                    live,
+                ))
+                .absolute()
+                .size_full()
+                .when(!live, |d| d.opacity(0.6)),
             )
-        } else {
-            rgb(0x121314).into()
-        };
-        let ink = look.ink;
-        div()
+            .when(computer.asks, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(14.))
+                        .right(px(14.))
+                        .px(px(9.))
+                        .py(px(1.))
+                        .rounded_full()
+                        .bg(rgb(0xb3261e))
+                        .text_color(rgb(0xffffff))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("Asks for help"),
+                )
+            });
+        let colour = state_colour(&computer.state, look);
+        let load = computer.load.as_ref();
+        panel(look)
             .id(("tile", at))
-            .group("tile")
             .flex()
             .flex_col()
             .min_w_0()
+            .p(px(18.))
+            .rounded(px(20.))
             .cursor_pointer()
+            .hover(move |s| s.border_color(edge).bg(look.shine))
+            .child(div().flex().justify_center().pb(px(16.)).child(machine))
             .child(
                 div()
-                    .relative()
-                    .h(px(148.))
                     .flex()
-                    .flex_col()
-                    .p(px(8.))
-                    .rounded(px(14.))
-                    .bg(rgb(0x1f2123))
-                    .border_1()
-                    .border_color(rgb(0x3a3d41))
-                    .group_hover("tile", move |s| s.border_color(ink))
+                    .items_baseline()
+                    .gap(px(10.))
                     .child(
                         div()
                             .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(7.))
-                            .bg(glass)
-                            .text_size(px(25.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(if live { 0x17181a } else { 0x7d8188 }))
-                            .child(computer.code.clone()),
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(computer.name.clone()),
                     )
-                    .child(div().h(px(10.)).pt(px(7.)).flex().justify_center().child(
-                        div().w(px(28.)).h(px(3.)).rounded_full().bg(rgb(if live {
-                            0x52c98a
-                        } else {
-                            0x5d6167
-                        })),
-                    ))
-                    .when(computer.asks, |d| {
+                    .child(
+                        soft(computer.code.clone(), look)
+                            .flex_none()
+                            .text_size(px(13.)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .text_size(px(13.))
+                    .child(dot(colour))
+                    .child(
+                        div()
+                            .text_color(colour)
+                            .truncate()
+                            .child(computer.state.words.clone()),
+                    )
+                    // Since when it is offline says more than its system.
+                    .when(live, |d| {
                         d.child(
-                            div()
-                                .absolute()
-                                .top(px(15.))
-                                .right(px(15.))
-                                .px(px(9.))
-                                .py(px(2.))
-                                .rounded_full()
-                                .bg(rgb(0xb3261e))
-                                .text_color(rgb(0xffffff))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child("Asks for help"),
+                            soft(computer.detail.clone(), look)
+                                .flex_1()
+                                .min_w_0()
+                                .truncate(),
                         )
                     }),
             )
             .child(
                 div()
-                    .pt(px(10.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .truncate()
-                    .child(computer.name.clone()),
-            )
-            .child(soft(computer.detail.clone(), look).truncate())
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .truncate()
-                    .text_color(crate::look::state_colour(&computer.state, look))
-                    .child(computer.state.words.clone()),
+                    .flex()
+                    .pt(px(16.))
+                    .when(load.is_none(), |d| d.opacity(0.55))
+                    .child(ring(load.map(|load| load.cpu_percent), "Processor", look))
+                    .child(ring(load.map(|load| load.memory_percent), "Memory", look))
+                    .child(running(load, look)),
             )
             .on_click(cx.listener(move |home, _, _, cx| {
                 home.way.go(Place::Computer(id.clone()), cx);
@@ -352,6 +367,36 @@ impl Home {
                 .child(heading("Waiting to be connected"))
                 .child(panel(look).children(rows)),
         )
+    }
+}
+
+/// How long a computer has been on. Not a gauge, because it has no end.
+fn running(load: Option<&desk::Load>, look: &Look) -> Div {
+    let words = load.map_or_else(|| "-".to_owned(), |load| on_for(load.uptime_s));
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .items_center()
+        .gap(px(7.))
+        .child(
+            div()
+                .h(px(58.))
+                .flex()
+                .items_center()
+                .text_size(px(18.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(words),
+        )
+        .child(soft("Running", look).text_size(px(12.5)))
+}
+
+/// A time in its largest unit.
+fn on_for(seconds: u64) -> String {
+    match seconds {
+        0..3600 => format!("{} min", seconds / 60),
+        3600..86_400 => format!("{} h", seconds / 3600),
+        _ => format!("{} d", seconds / 86_400),
     }
 }
 
@@ -414,10 +459,12 @@ impl Render for Home {
                     cx.notify();
                 }))
         };
-        let columns = if window.viewport_size().width > px(1160.) {
+        let columns = if window.viewport_size().width > px(1400.) {
             4
-        } else {
+        } else if window.viewport_size().width > px(1090.) {
             3
+        } else {
+            2
         };
         scrolling("home").child(
             div()
@@ -469,7 +516,7 @@ impl Render for Home {
                         .grid()
                         .grid_cols(columns)
                         .gap_x(px(18.))
-                        .gap_y(px(24.))
+                        .gap_y(px(18.))
                         .children(
                             shown
                                 .into_iter()

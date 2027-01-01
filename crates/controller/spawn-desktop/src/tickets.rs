@@ -200,7 +200,7 @@ impl Render for Ticket {
                         .border_1()
                         .map(|d| {
                             if said.person {
-                                d.bg(look.paper).border_color(look.rule)
+                                d.bg(look.glass).border_color(look.rule)
                             } else {
                                 d.bg(rgb(0x26282b))
                                     .border_color(rgb(0x26282b))

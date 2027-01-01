@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{
     App, Context, Div, ExternalPaths, FontWeight, Point, Render, SharedString, Stateful, Window,
-    div, prelude::*, px,
+    div, prelude::*, px, rgba,
 };
 use spawn_api::desk;
 
@@ -517,7 +517,7 @@ impl Files {
                 .overflow_y_scroll()
                 .p(px(6.))
                 .border_1()
-                .border_color(look.paper)
+                .border_color(rgba(0))
                 .drag_over::<Dragged>(move |style, dragged, _, _| match dragged {
                     Dragged::There(_) => style.border_color(ink),
                     Dragged::Here(_) => style,
@@ -629,7 +629,7 @@ impl Files {
                 .overflow_y_scroll()
                 .p(px(6.))
                 .border_1()
-                .border_color(look.paper)
+                .border_color(rgba(0))
                 .drag_over::<Dragged>(move |style, dragged, _, _| match dragged {
                     Dragged::Here(_) => style.border_color(ink),
                     Dragged::There(_) => style,

@@ -532,9 +532,24 @@
           "description": "Its system, and who uses it.",
           "type": "string"
         },
+        "drawing": {
+          "description": "How its kind is drawn: `portable`, `screen`, `box`, `window`, `board`.",
+          "type": "string"
+        },
         "id": {
           "description": "Node id.",
           "type": "string"
+        },
+        "load": {
+          "description": "How it is doing, while it is connected.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Load"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "name": {
           "description": "What people here call it.",
@@ -556,7 +571,8 @@
         "state",
         "code",
         "since",
-        "asks"
+        "asks",
+        "drawing"
       ]
     },
     "ComputerPage": {
@@ -1265,6 +1281,37 @@
         "state",
         "detail",
         "can_open"
+      ]
+    },
+    "Load": {
+      "description": "How busy a computer is.",
+      "type": "object",
+      "properties": {
+        "cpu_percent": {
+          "description": "Of its processor, 0 to 100.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "memory_percent": {
+          "description": "Of its memory, 0 to 100.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "uptime_s": {
+          "description": "Seconds since it started.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cpu_percent",
+        "memory_percent",
+        "uptime_s"
       ]
     },
     "Model": {

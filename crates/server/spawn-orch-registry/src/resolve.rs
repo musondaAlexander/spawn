@@ -2,7 +2,7 @@
 //! or a few words of it (SPAWN.md §4.4). It never guesses: several matches
 //! are an error that lists them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     Registry,
@@ -154,6 +154,19 @@ impl Registry {
                 .fetch_all(self.db.reader())
                 .await?,
         })
+    }
+
+    /// How each device type is drawn, by its stored value.
+    ///
+    /// # Errors
+    /// [`RegistryError::Forbidden`] without `node:read`.
+    pub async fn drawings(&self, by: &Principal) -> Result<HashMap<String, String>, RegistryError> {
+        by.require(Scope::NodeRead)?;
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT device_type, drawing FROM device_types")
+                .fetch_all(self.db.reader())
+                .await?;
+        Ok(rows.into_iter().collect())
     }
 
     /// Lists nodes, ordered by display name.

@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 use gpui::{
     Context, Div, Entity, Focusable, FontStyle, FontWeight, HighlightStyle, ScrollHandle,
-    SharedString, StyledText, Window, div, prelude::*, px, rgb,
+    SharedString, StyledText, Window, div, prelude::*, px, rgb, rgba,
 };
 use spawn_api::desk;
 
@@ -548,7 +548,8 @@ impl Chat {
                         )
                         .child(
                             button("refuse", "Do not run", Kind::Plain, look)
-                                .bg(look.lcd)
+                                .bg(rgba(0xffff_ff1c))
+                                .border_color(rgba(0xffff_ff3d))
                                 .text_color(rgb(0xf2f3f4))
                                 .on_click(cx.listener(move |page, _, _, cx| {
                                     page.act("refuse", Some(refuse.clone()), cx);

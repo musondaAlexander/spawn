@@ -344,3 +344,10 @@ The user wants nothing to open in the browser any more: connecting, chat, screen
 - **Guard G1** now reads the app's own list of dependencies too: of Spawn's crates it may use `spawn-api` only, and nothing of the server. No other crate may use GPUI.
 - **Setup writes it beside `spawn.exe`** and adds *Spawn Control* to the Start menu, also when an installed Spawn updates itself. If that fails, the rest of Spawn is installed all the same and setup says so. *Spawn Dashboard* stays in the Start menu while the app is new.
 - **Licences are checked for Windows only,** the one system it is built for. For a Mac, GPUI would need a build tool under MPL-2.0.
+
+### 2027-01-01: The desktop app is glass, and its computers look like computers (user request)
+The user found the white cards dead and dry, asked for glass, and sent a picture of device cards with a drawing and gauges.
+
+- **Glass needs something behind it:** a soft field of coloured light, drawn by the app, with the blurred desktop shining through a little. Panes are translucent, lighter at their upper end. This leaves the neutral greys of the dashboard and the website; green still means connected only.
+- **Each kind has a drawing:** laptop, screen on a stand, server, virtual machine, board. Which one is data (`device_types.drawing`, a new migration), so a new kind needs no code. The wallpaper comes from the computer's id and stays the same, and the bar on it is that of Windows or Linux. It is a drawing, never a picture of the person's real screen, which needs their permission.
+- **The gauges are real:** processor and memory as the agent reports them. How long it has been on is a number, because it has no full. Disk and battery are not shown, because agents do not send them yet: that needs a change to the protocol (guard G9).

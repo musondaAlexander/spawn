@@ -2,7 +2,7 @@
 
 use spawn_api::desk;
 use spawn_orch_registry::{Node, NodeStatus};
-use spawn_orch_scheduler::{JobRecord, JobStatus, NodeRun, NodeView};
+use spawn_orch_scheduler::{HealthSummary, JobRecord, JobStatus, NodeRun, NodeView};
 
 /// How long a newly approved computer is expected to take to connect.
 const CONNECTING_S: i64 = 120;
@@ -148,6 +148,9 @@ pub(super) struct Computer {
     pub since: String,
     /// The person there has an open ticket.
     pub asks: bool,
+    /// How its kind is drawn in the app.
+    pub drawing: String,
+    pub health: Option<HealthSummary>,
 }
 
 impl Computer {
@@ -164,6 +167,8 @@ impl Computer {
             code: node.connect_code.clone(),
             since: ago(node.created_at.0, now),
             asks: false,
+            drawing: String::new(),
+            health: view.health,
         }
     }
 }
@@ -178,8 +183,26 @@ impl From<&Computer> for desk::Computer {
             code: computer.code.clone(),
             since: computer.since.clone(),
             asks: computer.asks,
+            drawing: computer.drawing.clone(),
+            load: computer.health.map(|health| desk::Load {
+                cpu_percent: percent(f64::from(health.cpu_percent)),
+                memory_percent: percent(
+                    health.mem_used_bytes as f64 * 100. / health.mem_total_bytes.max(1) as f64,
+                ),
+                uptime_s: health.uptime_s,
+            }),
         }
     }
+}
+
+/// A whole number from 0 to 100, whatever a computer reports.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped first; what is no number becomes 0"
+)]
+fn percent(value: f64) -> u8 {
+    value.clamp(0., 100.).round() as u8
 }
 
 /// What to call a computer: the name it was given, else its own.

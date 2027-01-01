@@ -3,15 +3,15 @@
 use std::{borrow::Cow, collections::HashMap, sync::Arc, time::Duration};
 
 use gpui::{
-    AnyView, App, AssetSource, Bounds, Context, Div, Entity, FontWeight, Result, SharedString,
-    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowControlArea, WindowOptions, div,
-    prelude::*, px, rgb, size,
+    AnyView, App, AssetSource, Bounds, Context, Div, Entity, FontWeight, ObjectFit, Result,
+    SharedString, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowControlArea, WindowOptions, div, img, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 use spawn_api::desk;
 
 use crate::{
-    activity, chat,
+    activity, art, chat,
     computer::Computer,
     door::{Door, Shared, Trouble},
     files,
@@ -60,7 +60,8 @@ struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        Ok(icon_file(path).map(Cow::Borrowed))
+        let drawn = || art::draw(path).map(|svg| Cow::Owned(svg.into_bytes()));
+        Ok(icon_file(path).map(Cow::Borrowed).or_else(drawn))
     }
     fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
         Ok(Vec::new())
@@ -397,7 +398,7 @@ impl Desk {
             .flex_col()
             .gap(px(2.))
             .p(px(12.))
-            .bg(look.paper)
+            .bg(look.glass)
             .border_r_1()
             .border_color(look.rule)
             .child(
@@ -563,9 +564,9 @@ impl Render for Desk {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let base = div()
+            .relative()
             .size_full()
             .flex()
-            .bg(look.ground)
             .text_color(look.ink)
             .font_family(SANS)
             .text_size(px(14.))
@@ -576,7 +577,13 @@ impl Render for Desk {
         }
         let said = self.trouble.clone().or_else(|| self.lost.clone());
         let can_close = self.trouble.is_some();
-        base.child(self.side(&look, cx)).child(
+        // The desktop behind the window shines through a little, blurred.
+        let light = img(art::behind(look.dark))
+            .absolute()
+            .size_full()
+            .object_fit(ObjectFit::Fill)
+            .opacity(if look.dark { 0.88 } else { 0.9 });
+        base.child(light).child(self.side(&look, cx)).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -595,7 +602,7 @@ impl Render for Desk {
                         .px(px(16.))
                         .py(px(10.))
                         .rounded(px(10.))
-                        .bg(look.paper)
+                        .bg(look.glass)
                         .border_1()
                         .border_color(look.bad)
                         .child(div().flex_1().min_w_0().child(why))
@@ -646,6 +653,7 @@ pub fn run() {
                 size(px(1240.), px(800.)),
                 cx,
             ))),
+            window_background: WindowBackgroundAppearance::Blurred,
             window_min_size: Some(size(px(920.), px(600.))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Spawn".into()),

@@ -423,12 +423,21 @@ async fn home_page(
         .iter()
         .partition(|view| view.node.status == NodeStatus::Pending);
     let asking = super::tickets::asking(dashboard, &signed.principal).await?;
+    let drawings = dashboard.0.registry.drawings(&signed.principal).await?;
     // Connected ones first; each group stays in name order.
     computers.sort_by_key(|view| !view.online);
     let list = |views: Vec<&NodeView>| -> Vec<Computer> {
         views
             .into_iter()
-            .map(|view| Computer::new(view, now))
+            .map(|view| Computer {
+                drawing: view
+                    .node
+                    .device_type
+                    .as_ref()
+                    .and_then(|kind| drawings.get(kind).cloned())
+                    .unwrap_or_else(|| "screen".to_owned()),
+                ..Computer::new(view, now)
+            })
             .collect()
     };
     page(

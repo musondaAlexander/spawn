@@ -10,6 +10,7 @@
 compile_error!("the desktop app is for Windows so far; elsewhere, use `spawn dashboard`");
 
 mod activity;
+mod art;
 mod chat;
 mod computer;
 mod desk;

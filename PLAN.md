@@ -528,9 +528,10 @@ The user wants a desktop version with a UI as good as Rustyfiles'. That one is w
 4. The screen, with mouse and keyboard ✅.
 5. Setup files, the server, its controllers and updates of Spawn ✅.
 6. In the setup files for Windows, with a Start menu entry ✅ (guard G1 signed off by the user on 2027-01-01).
+7. Glass, and cards that look like the computer they stand for, with live gauges ✅. To come, if the user wants it: disk and battery, which agents have to send first.
 
 - **Tried on this PC (2027-01-01)** against the demo's real agents: commands, files both ways (14 files compared byte by byte; 300 MB only part of the way), the assistant with a pretend model and a command that was held and refused, and this PC's own screen, looking only. **Not tried:** the mouse and keyboard of another computer, connecting by code, joining a server, renaming and removing, tickets since the change, two real computers, Linux (no screen there yet).
-- **Human-eyes for the user:** in `crates/controller/spawn-desktop/src`: `door.rs` (the session), `transfers.rs` (names from elsewhere), and `folders.rs` and `video.rs` (`unsafe`); in `spawn-orch-web`: `as_data` and `page`.
+- **Human-eyes for the user:** in `crates/controller/spawn-desktop/src`: `door.rs` (the session), `transfers.rs` (names from elsewhere), and `folders.rs` and `video.rs` (`unsafe`); in `spawn-orch-web`: `as_data` and `page`; the migration `20270101000100_drawings.sql`.
 - **Needs the user:** a first installation of the new setup file, and a test with a second computer.
 
 ### From an early release to a finished support tool (2026-12-31): proposed, awaiting approval

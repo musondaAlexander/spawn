@@ -506,7 +506,7 @@ impl Render for Transfers {
             .overflow_y_scroll()
             .px(px(28.))
             .py(px(10.))
-            .bg(look.paper)
+            .bg(look.glass)
             .border_t_1()
             .border_color(look.rule)
             .text_size(px(13.))

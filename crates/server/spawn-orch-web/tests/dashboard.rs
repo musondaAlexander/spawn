@@ -421,6 +421,8 @@ async fn the_app_gets_data_behind_the_same_checks() {
     let home = ask("/", Some(&browser.cookie)).await;
     let home: desk::Home = serde_json::from_str(&home.text).unwrap();
     assert_eq!(home.waiting[0].code, code);
+    assert!(!home.waiting[0].drawing.is_empty());
+    assert_eq!(home.waiting[0].load, None, "it is not connected");
     assert_eq!(home.frame.csrf, browser.csrf);
     // A change goes through the same form, so without the value it is refused.
     let path = format!("/connect/{id}");

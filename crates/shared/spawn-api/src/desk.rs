@@ -77,6 +77,20 @@ pub struct Computer {
     pub since: String,
     /// Somebody there has an open ticket.
     pub asks: bool,
+    /// How its kind is drawn: `portable`, `screen`, `box`, `window`, `board`.
+    pub drawing: String,
+    /// How it is doing, while it is connected.
+    pub load: Option<Load>,
+}
+
+/// How busy a computer is.
+pub struct Load {
+    /// Of its processor, 0 to 100.
+    pub cpu_percent: u8,
+    /// Of its memory, 0 to 100.
+    pub memory_percent: u8,
+    /// Seconds since it started.
+    pub uptime_s: u64,
 }
 
 /// `/`
