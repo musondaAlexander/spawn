@@ -1,13 +1,15 @@
-# Spawn as a desktop app: a trial
+# Spawn as a desktop app
 
-A window drawn with [GPUI](https://github.com/zed-industries/gpui), the Rust toolkit of the Zed editor, to see what Spawn would feel like as a real app. Everything in it is made up: it connects to nothing and reads no keys. It is not part of the product and has its own workspace, so its dependencies never reach Spawn's lock file or setup files.
+An early version, drawn with [GPUI](https://github.com/zed-industries/gpui), the Rust toolkit of the Zed editor. It shows the computers of the Spawn Control installed on this computer and runs commands on them. **They are real:** a command runs there with full administrator rights and is recorded with your name.
 
-GPUI 0.3 needs a newer Rust than Spawn is pinned to (tried with 1.100):
+It is not in the setup files yet and has its own workspace, so its dependencies never reach Spawn's lock file.
 
 ```powershell
-rustup toolchain install 1.100.0 --profile minimal
 cd prototypes/desktop
-cargo +1.100.0 run
+cargo run
 ```
 
-Typing works in the code field, the filter and the computers react, and it follows Windows' light or dark mode. Tickets, Assistant, Activity, Files and View screen are drawn but do nothing.
+- **Works:** the computers, their health and history, commands with live output and *Stop*, tickets with their conversation and your answers. Light and dark follow Windows.
+- **Opens the dashboard instead:** *Connect* (it copies the code for you to paste), *Files*, *View screen*, *Assistant* and *Activity*.
+
+It does everything through the `spawn` command and never reads a key. To try it with made-up computers, start the demo ([docs/development.md](../../docs/development.md)) and set `APPDATA` to `target/demo/config` and `SPAWN_PROGRAM` to `target/debug/spawn.exe`, both as full paths.

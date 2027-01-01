@@ -4234,8 +4234,12 @@ dependencies = [
 name = "spawn-desktop-trial"
 version = "0.0.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui_platform",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

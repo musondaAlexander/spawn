@@ -19,10 +19,17 @@ pub struct Look {
     pub action_ink: Rgba,
     /// Connected, and nothing else.
     pub live: Rgba,
+    pub bad: Rgba,
 }
 
 impl Look {
     pub fn of(appearance: WindowAppearance) -> Self {
+        // To try the other one without changing Windows' settings.
+        let appearance = match std::env::var("SPAWN_LOOK").as_deref() {
+            Ok("light") => WindowAppearance::Light,
+            Ok("dark") => WindowAppearance::Dark,
+            _ => appearance,
+        };
         match appearance {
             WindowAppearance::Dark | WindowAppearance::VibrantDark => Self {
                 ground: rgb(0x0d0e0f),
@@ -37,6 +44,7 @@ impl Look {
                 action: rgb(0xf2f3f4),
                 action_ink: rgb(0x17181a),
                 live: rgb(0x52c98a),
+                bad: rgb(0xff8f84),
             },
             WindowAppearance::Light | WindowAppearance::VibrantLight => Self {
                 ground: rgb(0xf5f5f5),
@@ -51,6 +59,7 @@ impl Look {
                 action: rgb(0x17181a),
                 action_ink: rgb(0xffffff),
                 live: rgb(0x137a45),
+                bad: rgb(0xb3261e),
             },
         }
     }
