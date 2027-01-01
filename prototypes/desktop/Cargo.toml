@@ -1,0 +1,25 @@
+# A trial of Spawn as a desktop app, drawn with GPUI (the toolkit of the Zed
+# editor). Not part of the product: it has its own workspace, so its
+# dependencies never reach Spawn's lock file, guards or setup files.
+[package]
+name = "spawn-desktop-trial"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false }
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+panic = "abort"
+strip = true

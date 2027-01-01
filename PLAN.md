@@ -505,6 +505,30 @@ Goal: a person can be allowed at a computer for good, so that nobody has to acce
 - ✅ `cargo xtask site` fails on a link to a page or heading that the website does not have.
 - **Human-eyes for the user:** `xtask/src/site.rs` (xtask is on the list), and what the website says about Spawn and about other tools.
 
+### One professional look (2027-01-01), asked for by the user
+- **Displaces:** the start of 0.7.
+- ✅ Website, dashboard, Spawn window and icon in one neutral palette, light and dark. Reasons in DECISIONS.md.
+- **Publish in this order:** a release first, then the website. Its pictures show the new look, which 0.6.2 does not have.
+- **Human-eyes for the user:** the content security policy and the two font routes in `spawn-orch-web` `dashboard/mod.rs`.
+- **Not done:** the videos still have the old colours.
+
+### Spawn as a desktop app (2027-01-01): explored for the user, awaiting approval
+The user wants a desktop version with a UI as good as Rustyfiles'. That one is written in Rust with GPUI, the toolkit of the Zed editor (its own fork of it). `prototypes/desktop` is a trial with GPUI 0.3 from crates.io and made-up computers; its pictures are beside it.
+
+| Way | For it | Against it |
+|---|---|---|
+| **GPUI** (proposed) | A real native window, looks as it should, Rust only, Apache-2.0, the trial took about 900 lines | Needs Rust 1.100 (we are pinned to 1.97.1). Young: 0.3 came out in December 2026. A second interface beside the dashboard, which the server edition still needs. Its video surface is for macOS only, so *View screen* needs a solution of its own on Windows |
+| A window around the dashboard (WebView2) | Everything works from the first day, also the screen | Still a web page in a window. Linux has another browser engine |
+| egui, as in the Spawn window | In the tree already | Text and layout stay behind the other two |
+
+**Proposed order:**
+1. Computers, connecting by code, running commands with live output. The HTTPS API has the first and the last; connecting by code is only in the dashboard, so it needs a new route (guard G7, for the user's sign-off).
+2. Tickets, activity, notices from Windows when somebody asks for help.
+3. Files and the assistant. Until then, and for the screen, its buttons open the dashboard.
+4. The screen: Windows' own decoder, drawn by the app. To be tried before it is promised.
+
+- **Needs the user:** the choice, the newer Rust for the whole project or for the app alone, guard G1 for the new crate, and whether this goes before 0.7.
+
 ### From an early release to a finished support tool (2026-12-31): proposed, awaiting approval
 The user wants Spawn as complete as Strict (strict.ai), and said that Spawn is built around support. So no build runners: what follows is what a person needs before trusting Spawn with a stranger's computer, and what a team needs before relying on it.
 
