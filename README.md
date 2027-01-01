@@ -3,10 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/musondaAlexander/spawn/releases/latest"><img src="https://img.shields.io/github/v/release/musondaAlexander/spawn?label=version&color=1c2a20&labelColor=55635a" alt="Newest version"></a>
+  <a href="https://github.com/musondaAlexander/spawn/releases/latest"><img src="https://img.shields.io/github/v/release/musondaAlexander/spawn?label=version&color=17181a&labelColor=55585d" alt="Newest version"></a>
   <a href="https://github.com/musondaAlexander/spawn/actions/workflows/ci.yml"><img src="https://github.com/musondaAlexander/spawn/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="https://musondaalexander.github.io/spawn/downloads.html"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FmusondaAlexander%2Fspawn%2Fstats%2Fdownloads.json&color=1c2a20&labelColor=55635a" alt="Downloads"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-1c2a20?labelColor=55635a" alt="Apache 2.0 licence"></a>
+  <a href="https://musondaalexander.github.io/spawn/downloads.html"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FmusondaAlexander%2Fspawn%2Fstats%2Fdownloads.json&color=17181a&labelColor=55585d" alt="Downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-17181a?labelColor=55585d" alt="Apache 2.0 licence"></a>
 </p>
 
 Spawn connects you to Windows and Linux computers on any network, so you can see their screen and use it (Windows), or run commands on them and read back everything they print, yourself or with Claude Code. Someone opens a small file and reads you a nine-digit code. You type it in, and you are connected. No open ports, no VPN, no accounts.
@@ -94,4 +94,4 @@ Bug reports, ideas and code are welcome: start with [CONTRIBUTING.md](CONTRIBUTI
 
 ## Licence
 
-[Apache License 2.0](LICENSE). The website's Barlow typeface is under the [SIL Open Font License](site/fonts/OFL.txt).
+[Apache License 2.0](LICENSE). The Geist typeface of the website and the dashboard is under the [SIL Open Font License](site/fonts/OFL.txt).

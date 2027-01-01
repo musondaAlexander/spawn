@@ -310,3 +310,13 @@ The user asked for a website as complete as strict.ai's, for a tool that is buil
 - **Only what is true today.** Each page says what does not work yet, beside what does. The comparison names RustDesk, MeshCentral and Tailscale SSH, with links to the pages it was checked against and the date. **Left out:** TeamViewer and AnyDesk, because their official pages did not confirm the facts.
 - **The pages are parts in `site/_NAME.html`,** put into one shell by `cargo xtask site`, so the menu and the footer are written once. Links between pages are checked when the website is built. **Rejected:** a site generator, as before.
 - **The homepage said that Spawn does not copy files,** which was wrong since 0.6.1, and its picture showed the dashboard from before 0.4. Both are corrected.
+
+### 2027-01-01: One professional look for everything (user request)
+The user asked for the website to look like strict.ai/compare, "the professional colouring and everything", and for all of Spawn to look professional. This replaces the phone-display green of 2026-12-24 and the rule of 2026-12-31 that nothing of Strict's look is taken.
+
+- **Taken from Strict:** neutral greys with near-black buttons, tight headlines, squared paper behind the opening, panels with thin lines, the product itself as the main picture, the name at full size in the footer. **Not taken:** their typeface, words, pictures or code.
+- **Spawn's own:** the lit screen with the nine-digit code. The homepage shows both ends of one call, with the same code in both windows.
+- **Green means connected, and nothing else.** So the bar on a screen that somebody sees became green, while everything around it became neutral: it has to be noticed on any desktop.
+- **One palette in four places:** `site/site.css`, `spawn-orch-web/assets/app.css`, `spawn-tray/src/look.rs`, and the desktop trial. Light and dark follow the system everywhere.
+- **Geist (SIL OFL)** is served by the website and by the dashboard itself (53 KB in the control program; `font-src 'self'` was added to its content security policy). The Spawn window keeps the fonts Windows has, so the agent's setup does not grow. Barlow stays in `site/fonts` only for the videos.
+- **The website's pictures are taken by `site/_pictures.py`** from the demo dashboards. What the picture of a seen screen shows is the videos' made-up desktop, put into the real page, not a recorded connection.

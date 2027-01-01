@@ -4,12 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{title}} | Spawn</title>
-<meta name="theme-color" content="#c4d6ad">
+<meta name="theme-color" content="#f5f5f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0e0f" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="{{root}}icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="{{root}}site.css">
 {{head}}</head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
+<div class="guide-page">
 {{header}}
 <div class="wrap guide">
 <nav aria-label="Guide">
@@ -17,6 +19,7 @@
 <main class="prose" id="content">
 {{content}}
 </main>
+</div>
 </div>
 {{footer}}
 </body>
