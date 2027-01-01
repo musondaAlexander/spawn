@@ -4,7 +4,7 @@
   {% if working %}
   <h1>Updating Spawn</h1>
   <p class="state busy">Downloading and installing version {{ version.as_deref().unwrap_or("") }}</p>
-  <p>Spawn restarts by itself, which signs you out. In about a minute, open Spawn Dashboard again from the Start menu, or run <code>spawn dashboard</code>.</p>
+  <p>Spawn restarts by itself, which signs you out. In about a minute, open Spawn Control again from the Start menu, or run <code>spawn dashboard</code>.</p>
   {% else if let Some(version) = version %}
   <h1>Spawn {{ version }} is ready</h1>
   {% if let Some(problem) = problem %}<p class="wrong">{{ problem }}</p>{% endif %}

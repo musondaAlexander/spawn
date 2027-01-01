@@ -6,7 +6,7 @@ What changes for people who use Spawn, newest version first. Versions follow [se
 
 - **A new look** for the dashboard, the Spawn window and the icon: neutral colours, light and dark, a clearer typeface, and green only for what is connected. Nothing works differently.
 - The bar on a screen that somebody sees is a stronger green, so that it is noticed on any desktop.
-- **Spawn Control is now an app on Windows,** with everything the dashboard has: connecting, commands, the screen, the assistant, tickets and updates. Setup adds *Spawn Control* to the Start menu. *Spawn Dashboard* still opens the same in your browser.
+- **Spawn Control is now an app on Windows,** with everything the dashboard has: connecting, commands, the screen, the assistant, tickets and updates. Setup adds *Spawn Control* to the Start menu. *Spawn Dashboard* leaves it: nothing opens in the browser any more unless you run `spawn dashboard`.
 - **Each computer looks like one** in the app: a laptop, a desktop, a server or a virtual machine, with its processor and memory in use, and dark when it is off.
 - **Files side by side:** in the app, this computer is on the left and the other one on the right. Drag files or whole folders either way.
 

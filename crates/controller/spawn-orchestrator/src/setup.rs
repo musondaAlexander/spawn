@@ -688,6 +688,7 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
     #[cfg(windows)]
     register(&program, progress);
     if cfg!(windows)
+        && installed_app().is_none()
         && let Err(err) = install::add_start_menu_shortcut(
             dashboard::SHORTCUT,
             &program,
@@ -797,6 +798,8 @@ fn install_app(setup: &[u8], dir: &Path, progress: &mut Progress) {
                 "See your machines, help the people at them and run commands",
             )
             .map_err(|err| err.to_string())?;
+            // The app has everything it opened in the browser.
+            install::remove_start_menu_shortcut(dashboard::SHORTCUT);
         }
         Ok(written)
     });

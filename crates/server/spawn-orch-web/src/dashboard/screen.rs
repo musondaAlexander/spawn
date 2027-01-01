@@ -183,7 +183,7 @@ impl Over {
             Self::Left => (String::new(), ""),
             Self::NotAllowed => (
                 "You are signed out".into(),
-                "Open Spawn Dashboard again, then come back to this computer.",
+                "Open Spawn Control again, then come back to this computer.",
             ),
             Self::Offline => (
                 there("{} is offline"),

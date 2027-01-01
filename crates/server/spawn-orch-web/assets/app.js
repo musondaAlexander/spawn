@@ -140,7 +140,7 @@ async function renew() {
     return true;
   }
   if (response.status === 401) {
-    say("You are signed out. Open Spawn Dashboard from the Start menu, or run spawn dashboard in a terminal.");
+    say("You are signed out. Open Spawn Control from the Start menu, or run spawn dashboard in a terminal.");
     return false;
   }
   // The page has moved on, e.g. a call was accepted: go along.

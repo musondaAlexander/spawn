@@ -342,7 +342,7 @@ The user wants nothing to open in the browser any more: connecting, chat, screen
 ### 2027-01-01: The desktop app is in the setup files (user sign-off on guard G1)
 - **`crates/controller/spawn-desktop`, with a workspace and lock file of its own.** Inside the shared workspace, GPUI switches on `serde_json`'s `preserve_order` for every crate, so the tests would check something else than what ships. GPUI and the client's egui also demand different versions of `unicode-properties`. **Cost:** a version number in a second place (a test in `xtask` compares them) and checks of its own in CI.
 - **Guard G1** now reads the app's own list of dependencies too: of Spawn's crates it may use `spawn-api` only, and nothing of the server. No other crate may use GPUI.
-- **Setup writes it beside `spawn.exe`** and adds *Spawn Control* to the Start menu, also when an installed Spawn updates itself. If that fails, the rest of Spawn is installed all the same and setup says so. *Spawn Dashboard* stays in the Start menu while the app is new.
+- **Setup writes it beside `spawn.exe`** and adds *Spawn Control* to the Start menu, also when an installed Spawn updates itself. If that fails, the rest of Spawn is installed all the same and setup says so. *Spawn Dashboard* leaves the Start menu, because the user wants nothing to open in the browser; the command `spawn dashboard` still does.
 - **Licences are checked for Windows only,** the one system it is built for. For a Mac, GPUI would need a build tool under MPL-2.0.
 
 ### 2027-01-01: The desktop app is glass, and its computers look like computers (user request)

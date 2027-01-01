@@ -119,7 +119,7 @@ impl Problem {
         Self::new(
             StatusCode::UNAUTHORIZED,
             "Open the dashboard again",
-            "You are signed out. Open Spawn Dashboard from the Start menu, or run \
+            "You are signed out. Open Spawn Control from the Start menu, or run \
              `spawn dashboard` in a terminal.",
         )
         .without_back()
@@ -129,7 +129,7 @@ impl Problem {
         Self::new(
             StatusCode::OK,
             "Signed out",
-            "To come back, open Spawn Dashboard from the Start menu, or run `spawn dashboard` \
+            "To come back, open Spawn Control from the Start menu, or run `spawn dashboard` \
              in a terminal.",
         )
         .without_back()

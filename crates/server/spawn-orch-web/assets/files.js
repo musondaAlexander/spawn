@@ -130,7 +130,7 @@
       } else if (request.getResponseHeader("content-type")?.startsWith("text/plain")) {
         end(request.responseText);
       } else if (request.status === 401) {
-        end("You are signed out. Open Spawn Dashboard again.");
+        end("You are signed out. Open Spawn Control again.");
       } else {
         end("This page is out of date. Reload it, then try again.");
       }
