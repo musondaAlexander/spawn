@@ -534,6 +534,11 @@ The user wants a desktop version with a UI as good as Rustyfiles'. That one is w
 - **Human-eyes for the user:** in `crates/controller/spawn-desktop/src`: `door.rs` (the session), `transfers.rs` (names from elsewhere), and `folders.rs` and `video.rs` (`unsafe`); in `spawn-orch-web`: `as_data` and `page`; the migration `20270101000100_drawings.sql`.
 - **Needs the user:** a first installation of the new setup file, and a test with a second computer.
 
+### Release 0.6.3 (2027-01-01): approved by the user
+1. The client's Spawn window and its setup get the glass look of the desktop app.
+2. The website shows the app and the new window. Its picture of a seen screen is replaced: the user finds that it does not fit the design.
+3. Push, tag `v0.6.3`, check the published files, and only then put the website online (push to `main`).
+
 ### From an early release to a finished support tool (2026-12-31): proposed, awaiting approval
 The user wants Spawn as complete as Strict (strict.ai), and said that Spawn is built around support. So no build runners: what follows is what a person needs before trusting Spawn with a stranger's computer, and what a team needs before relying on it.
 
