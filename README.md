@@ -28,13 +28,13 @@ Spawn connects you to Windows and Linux computers on any network, so you can see
 2. **Type in the code** they read you.
 3. **They accept,** and you are connected.
 
-![The Spawn dashboard, with a field for the code and a list of connected computers](site/img/computers.webp)
+![The Spawn Control app, with a field for the code and the connected computers, each drawn as what it is](site/img/computers.webp)
 
 ## See their screen
 
-**New in 0.6, for Windows computers.** Choose *View screen* on a computer's page, and its desktop appears in your dashboard, live. Click, type and open their apps as if you sat at their desk.
+**New in 0.6, for Windows computers.** Choose *View screen* on a computer's page, and its desktop appears in Spawn Control, live. Click, type and open their apps as if you sat at their desk.
 
-![The Spawn dashboard showing the screen of a computer called FRONT DESK. A bar at the top of that screen says who sees and controls it, with a Stop button](site/img/screen.webp)
+![The Spawn Control app showing the screen of a computer called FRONT DESK. A bar at the top of that screen says who sees and controls it, with a Stop button](site/img/screen.webp)
 
 - **They decide, every time:** only look, allow control, or decline. An administrator of a computer can turn the question off for it.
 - **They always know:** a bar on their screen says who is there, and *Stop* ends it at once.
@@ -45,7 +45,7 @@ Both computers need Spawn 0.6. [How to see and control a screen](docs/guide/scre
 
 ## Run commands
 
-Work from the dashboard, from a terminal, or by asking Claude Code "can you check Grace's laptop?":
+Work in the app, from a terminal, or by asking Claude Code "can you check Grace's laptop?":
 
 ```powershell
 spawn ls

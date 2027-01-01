@@ -1,0 +1,38 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>A made-up desktop</title><style>
+/* What the other computer shows in the website's picture of a seen screen
+   (_app.py). Everything on it is made up. 1280 by 854. */
+* { box-sizing: border-box; margin: 0; }
+body { width: 1280px; height: 854px; overflow: hidden; position: relative; font: 14px/1.4 "Segoe UI", sans-serif; color: #1b1f27; background: #16305f; }
+.wall { position: absolute; inset: 0; width: 100%; height: 100%; }
+.app { position: absolute; border-radius: 10px; background: #fbfcfe; box-shadow: 0 0 0 1px #0a162b40, 0 26px 60px #0a162b80; overflow: hidden; }
+.top { display: flex; align-items: center; height: 38px; padding: 0 14px; gap: 9px; font-size: 12.5px; background: #eef2f9; }
+.top i { width: 14px; height: 14px; border-radius: 4px; } .top b { margin-left: auto; font-weight: 400; letter-spacing: 15px; color: #545c69; }
+.sheet { left: 96px; top: 110px; width: 610px; height: 430px; }
+.sheet table { border-collapse: collapse; width: 100%; font-size: 13px; } .sheet td, .sheet th { border: 1px solid #e3e7ee; padding: 7px 12px; text-align: left; font-weight: 400; } .sheet th { background: #f3f6fa; color: #5a6270; } .sheet td + td { text-align: right; }
+.queue { left: 392px; top: 226px; width: 660px; height: 428px; }
+.queue main { padding: 22px 28px; } h1 { font-size: 23px; font-weight: 600; } .ready { color: #1a7443; margin: 2px 0 18px; }
+.job { display: grid; grid-template-columns: 34px 1fr 150px; gap: 14px; align-items: center; height: 62px; border-top: 1px solid #e6eaf1; }
+.job svg { width: 30px; height: 36px; } .job strong { display: block; font-weight: 600; } .job small { color: #5a6270; font-size: 12.5px; } .job span { color: #5a6270; text-align: right; }
+.job .pace { height: 6px; border-radius: 3px; background: #dde4ef; } .pace u { display: block; width: 62%; height: 100%; border-radius: 3px; background: #2f6fc4; }
+.acts { display: flex; gap: 10px; margin-top: 20px; } .acts p { padding: 8px 20px; border-radius: 6px; border: 1px solid #ccd3df; } .acts p:first-child { background: #2660b0; border-color: #2660b0; color: #fff; }
+.bar { position: absolute; inset: auto 0 0; height: 48px; display: flex; align-items: center; justify-content: center; gap: 14px; background: #0d1a33b8; color: #fff; }
+.bar i { width: 24px; height: 24px; border-radius: 6px; } .bar p { position: absolute; right: 20px; font-size: 12px; line-height: 1.35; text-align: right; }
+.stop { position: absolute; left: 50%; top: 0; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; height: 40px; padding: 0 6px 0 16px; background: #52c98a; color: #0b1f14; font-weight: 600; white-space: nowrap; }
+.stop span { width: 72px; height: 28px; line-height: 26px; text-align: center; background: #f0f0f0; border: 1px solid #d0d0d0; border-radius: 4px; color: #000; font-weight: 400; }
+.hand { position: absolute; left: 546px; top: 584px; width: 20px; }
+</style>
+<svg class="wall" viewBox="0 0 1280 800" preserveAspectRatio="none"><defs>
+<linearGradient id="a" x2="1" y2="1"><stop stop-color="#0f2a52"/><stop offset="1" stop-color="#2f6fc4"/></linearGradient>
+<linearGradient id="b" x1="1" x2="0" y2="1"><stop stop-color="#9fd0ff" stop-opacity=".9"/><stop offset="1" stop-color="#2f6fc4" stop-opacity=".1"/></linearGradient>
+<linearGradient id="c" x2="1" y2="1"><stop stop-color="#1a3f7d"/><stop offset="1" stop-color="#7fb7f5"/></linearGradient></defs>
+<rect width="1280" height="800" fill="url(#a)"/><path d="M420 800C620 520 900 420 1280 60V800Z" fill="url(#b)" opacity=".55"/><path d="M0 560C340 640 760 520 1280 340V800H0Z" fill="url(#c)" opacity=".5"/><path d="M640 800C820 640 1040 600 1280 520V800Z" fill="#cfe6ff" opacity=".28"/></svg>
+<div class="app sheet"><div class="top"><i style="background:#2f8f5b"></i>Deliveries this week<b>–□×</b></div><table>
+<tr><th>Customer</th><th>Parcels</th><th>Due</th></tr><tr><td>Mill Lane Bakery</td><td>4</td><td>Mon</td></tr><tr><td>Harbour Books</td><td>12</td><td>Mon</td></tr><tr><td>Green Street Clinic</td><td>2</td><td>Tue</td></tr><tr><td>Oak &amp; Sons</td><td>7</td><td>Wed</td></tr><tr><td>North Pier Café</td><td>3</td><td>Wed</td></tr><tr><td>Station Hotel</td><td>9</td><td>Thu</td></tr><tr><td>Hill View School</td><td>5</td><td>Fri</td></tr><tr><td>Parkside Garage</td><td>1</td><td>Fri</td></tr><tr><td>Lakeside Florist</td><td>6</td><td>Fri</td></tr></table></div>
+<div class="app queue"><div class="top"><i style="background:#2f6fc4"></i>Printers<b>–□×</b></div><main><h1>Office printer, ground floor</h1><p class="ready">Ready, printing 1 of 3</p>
+<div class="job"><svg viewBox="0 0 30 36"><path d="M3 1h17l7 7v27H3z" fill="#fff" stroke="#b9c2d0"/><path d="M8 15h14M8 20h14M8 25h9" stroke="#2f6fc4" stroke-width="2"/></svg><div><strong>Delivery notes, Monday</strong><small>16 pages</small></div><div class="pace"><u></u></div></div>
+<div class="job"><svg viewBox="0 0 30 36"><path d="M3 1h17l7 7v27H3z" fill="#fff" stroke="#b9c2d0"/><path d="M8 15h14M8 20h14M8 25h9" stroke="#2f8f5b" stroke-width="2"/></svg><div><strong>Deliveries this week</strong><small>1 page</small></div><span>Waiting</span></div>
+<div class="job"><svg viewBox="0 0 30 36"><path d="M3 1h17l7 7v27H3z" fill="#fff" stroke="#b9c2d0"/><path d="M8 15h14M8 20h14M8 25h9" stroke="#c2604f" stroke-width="2"/></svg><div><strong>Opening hours for the door</strong><small>2 pages</small></div><span>Waiting</span></div>
+<div class="acts"><p>Print a test page</p><p>Pause</p></div></main></div>
+<svg class="hand" viewBox="0 0 20 28"><path d="M1 1v21l5-5 4 9 4-2-4-8h7z" fill="#fff" stroke="#111" stroke-width="1.4"/></svg>
+<div class="bar"><i style="background:#7cc0ff"></i><i style="background:#fff"></i><i style="background:#ffd479"></i><i style="background:#2f8f5b"></i><i style="background:#9db4ff"></i><p>10:24<br>04/01/2027</p></div>
+<div class="stop">alex sees and controls this screen <span>Stop</span></div></html>

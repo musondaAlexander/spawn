@@ -319,7 +319,7 @@ The user asked for the website to look like strict.ai/compare, "the professional
 - **Green means connected, and nothing else.** So the bar on a screen that somebody sees became green, while everything around it became neutral: it has to be noticed on any desktop.
 - **One palette in four places:** `site/site.css`, `spawn-orch-web/assets/app.css`, `spawn-tray/src/look.rs`, and the desktop app. Light and dark follow the system everywhere.
 - **Geist (SIL OFL)** is served by the website and by the dashboard itself (53 KB in the control program; `font-src 'self'` was added to its content security policy). The Spawn window keeps the fonts Windows has, so the agent's setup does not grow. Barlow stays in `site/fonts` only for the videos.
-- **The website's pictures are taken by `site/_pictures.py`** from the demo dashboards. What the picture of a seen screen shows is the videos' made-up desktop, put into the real page, not a recorded connection.
+- **The website's pictures are taken by `site/_app.py`** from the real desktop app and the real Spawn window, connected to the demo. A relay between the two gives the demo's computers a kind and a load, and answers for a computer's screen with a made-up desktop (`site/_desk.html`), sent as video as a real one would be. No real screen or computer name is in a picture.
 
 ### 2027-01-01: Rust 1.100.0 (user decision)
 The pin moved from 1.97.1 to 1.100.0 everywhere at once (`rust-toolchain.toml`, `rust-version`, the Docker image of `cargo xtask dist` and of the cross-network test), because GPUI 0.3 does not compile with 1.97.1. One version for the whole project, not a second one for the desktop app alone.
@@ -351,3 +351,8 @@ The user found the white cards dead and dry, asked for glass, and sent a picture
 - **Glass needs something behind it:** a soft field of coloured light, drawn by the app, with the blurred desktop shining through a little. Panes are translucent, lighter at their upper end. This leaves the neutral greys of the dashboard and the website; green still means connected only.
 - **Each kind has a drawing:** laptop, screen on a stand, server, virtual machine, board. Which one is data (`device_types.drawing`, a new migration), so a new kind needs no code. The wallpaper comes from the computer's id and stays the same, and the bar on it is that of Windows or Linux. It is a drawing, never a picture of the person's real screen, which needs their permission.
 - **The gauges are real:** processor and memory as the agent reports them. How long it has been on is a number, because it has no full. Disk and battery are not shown, because agents do not send them yet: that needs a change to the protocol (guard G9).
+
+### 2027-01-01: The client's window has the same glass (user request)
+- **The same colours, light and typeface as the desktop app.** The window draws its own light and does not blur the desktop behind it: a window that asks "let them connect?" must be readable on any desktop.
+- **Geist is in the program now** (about 97 KB), with Windows' own font for letters it lacks. So the window opens also where Windows' fonts are missing.
+- **Everybody with access has a pane of their own,** with a green light only while they are connected. While nobody has access, the window shows this computer, dark when Spawn cannot be reached.

@@ -27,7 +27,7 @@ Crates: `spawn-proto` (wire protocol), `spawn-core` (identity, TLS, install supp
 
 The pages of the guide are listed in `xtask/src/site.rs`. When a feature changes how people use Spawn, change its guide page in the same commit.
 
-For screenshots and videos, a demo dashboard shows made-up computers: `cargo test -p spawn-orchestrator --test dashboard demo -- --ignored`. It writes a sign-in link to `target/demo/link` and runs until you delete that file. `python site/_pictures.py computers` takes the website's pictures from it, light and dark; the `demo` of `--test server_edition` is for `server`. To record Claude Code with the demo, start it with `APPDATA` (Linux: `XDG_CONFIG_HOME`) set to `target/demo/config`: it then uses a limited key that reaches only these computers.
+For screenshots and videos, a demo dashboard shows made-up computers: `cargo test -p spawn-orchestrator --test dashboard demo -- --ignored`. It writes a sign-in link to `target/demo/link` and runs until you delete that file. `python site/_app.py computers screen` takes the website's pictures from it with the real desktop app, light and dark; the `demo` of `--test server_edition` is for `team ticket`, and `window card` needs none. To record Claude Code with the demo, start it with `APPDATA` (Linux: `XDG_CONFIG_HOME`) set to `target/demo/config`: it then uses a limited key that reaches only these computers.
 
 ## Releases
 
