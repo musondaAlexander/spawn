@@ -94,3 +94,4 @@ Ideas and scope deferred out of the current sprint. Each item is pulled into a s
 - Access that ends with the session unless the person chooses to keep it, so that *Accept* does not last by default. Needs the user's decision on the details.
 - A warning about scams on the question to connect, as RustDesk has: accept nobody who called you unexpectedly.
 - The release key kept off GitHub, so that a stolen GitHub account cannot publish an update that installed programs accept (DECISIONS.md, 2026-12-27, accepted this risk).
+- **Output in many small lines arrives slowly over a real network.** Measured on 2027-01-01 from a laptop with Spawn 0.5.1: 20,000 lines were printed there in 2 s and took 60 s to arrive; 5,000 lines took 7 to 14 s. Reading the same output back afterwards took 0.1 s. Probably each line travels by itself. Measure again with a 0.6.3 agent, then send what has gathered in one piece.

@@ -623,13 +623,13 @@ impl Files {
                 ))
             })
             .collect();
-        let nothing = rows.is_empty().then(|| {
+        let nothing = rows.is_empty().then_some(
             if there.shared {
                 "Nothing here yet. What you send lands here, and so does what the person there drops on their Spawn window."
             } else {
                 "There is nothing in this folder."
             }
-        });
+        );
         let ink = look.ink;
         Self::pane(
             there.name.clone(),
