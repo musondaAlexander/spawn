@@ -181,16 +181,8 @@ impl eframe::App for Setup {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let ground = look::colours(ui).ground;
-        let start = egui::Frame::new()
-            .fill(ground)
-            .show(ui, |ui| {
-                ui.set_min_size(ui.available_size());
-                ui.spacing_mut().item_spacing.y = 0.0;
-                screen(ui, &self.stage(), self.client)
-            })
-            .inner;
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let start = look::window(ui, frame, |ui| screen(ui, &self.stage(), self.client));
         if start {
             self.set(Stage::Working);
             let (stage, ctx) = (Arc::clone(&self.stage), ui.ctx().clone());

@@ -62,9 +62,7 @@ pub(crate) fn open(title: &str, app: impl FnOnce(&eframe::CreationContext<'_>) -
         title,
         options,
         Box::new(|cc| {
-            if !look::apply(&cc.egui_ctx) {
-                return Err("Windows has no usable font".into());
-            }
+            look::apply(&cc.egui_ctx);
             app(cc)
         }),
     );
@@ -202,17 +200,9 @@ impl eframe::App for Window {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let view = self.link.view();
-        let ground = look::colours(ui).ground;
-        let did = egui::Frame::new()
-            .fill(ground)
-            .show(ui, |ui| {
-                ui.set_min_size(ui.available_size());
-                ui.spacing_mut().item_spacing.y = 0.0;
-                self.screen(ui, &view)
-            })
-            .inner;
+        let did = look::window(ui, frame, |ui| self.screen(ui, &view));
         if let Some(did) = did {
             self.act(ui.ctx(), did);
         }
@@ -399,6 +389,8 @@ impl Window {
                         "Nobody can connect to this computer now. Restart it. If this \
                          message comes back, run the setup file again.",
                     );
+                    ui.add_space(10.0);
+                    look::computer(ui, ui.available_height(), false);
                 });
                 None
             }
@@ -450,9 +442,11 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool, new: usize) -> Option<
         if let Some(more) = more {
             look::text(ui, more);
         }
-        if !state.controls.is_empty() {
-            ui.add_space(6.0);
-            look::rule(ui);
+        if state.controls.is_empty() {
+            ui.add_space(10.0);
+            look::computer(ui, ui.available_height() - 126.0, state.online);
+        } else {
+            ui.add_space(4.0);
             egui::ScrollArea::vertical()
                 .max_height(ui.available_height() - 114.0)
                 .show(ui, |ui| {
@@ -460,7 +454,6 @@ fn everyday(ui: &mut Ui, state: &DeskState, copied: bool, new: usize) -> Option<
                         if let Some(done) = access(ui, control) {
                             did = Some(done);
                         }
-                        look::rule(ui);
                     }
                 });
         }
@@ -578,52 +571,52 @@ const ALWAYS: &str = "Uses your screen without asking";
 /// sees the screen without asking.
 fn access(ui: &mut Ui, control: &ControlState) -> Option<Did> {
     let mut did = None;
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(ui.available_width() - 128.0);
-            ui.spacing_mut().item_spacing.y = 2.0;
-            look::title(ui, &name(control));
-            look::small(ui, &access_words(control));
-            if control.always {
-                look::small(ui, ALWAYS);
-            }
-            if !matches!(control.link, LinkState::Off | LinkState::Removed) {
-                let words = if control.always {
-                    "Ask every time again"
-                } else {
-                    "Allow without asking"
-                };
-                if look::link(ui, words).clicked() {
-                    did = Some(if control.always {
-                        Did::Say(WindowToAgent::AlwaysAllow {
-                            control: control.key,
-                            on: false,
-                        })
+    look::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width() - 128.0);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                look::person(ui, &name(control), control.link == LinkState::Connected);
+                look::small(ui, &access_words(control));
+                if control.always {
+                    look::small(ui, ALWAYS);
+                }
+                if !matches!(control.link, LinkState::Off | LinkState::Removed) {
+                    let words = if control.always {
+                        "Ask every time again"
                     } else {
-                        Did::AskForAlways(control.key)
-                    });
-                }
-            }
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let key = control.key;
-            match control.link {
-                LinkState::Off => {
-                    if look::button(ui, Kind::Restore, "Allow again", 112.0, true).clicked() {
-                        did = Some(Did::Say(WindowToAgent::Reconnect { control: key }));
+                        "Allow without asking"
+                    };
+                    if look::link(ui, words).clicked() {
+                        did = Some(if control.always {
+                            Did::Say(WindowToAgent::AlwaysAllow {
+                                control: control.key,
+                                on: false,
+                            })
+                        } else {
+                            Did::AskForAlways(control.key)
+                        });
                     }
                 }
-                LinkState::Removed => {}
-                LinkState::Connecting | LinkState::Waiting | LinkState::Connected => {
-                    if look::button(ui, Kind::Danger, "End access", 112.0, true).clicked() {
-                        did = Some(Did::Say(WindowToAgent::Disconnect { control: key }));
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let key = control.key;
+                match control.link {
+                    LinkState::Off => {
+                        if look::button(ui, Kind::Restore, "Allow again", 112.0, true).clicked() {
+                            did = Some(Did::Say(WindowToAgent::Reconnect { control: key }));
+                        }
+                    }
+                    LinkState::Removed => {}
+                    LinkState::Connecting | LinkState::Waiting | LinkState::Connected => {
+                        if look::button(ui, Kind::Danger, "End access", 112.0, true).clicked() {
+                            did = Some(Did::Say(WindowToAgent::Disconnect { control: key }));
+                        }
                     }
                 }
-            }
+            });
         });
     });
-    ui.add_space(10.0);
     did
 }
 
@@ -1389,7 +1382,7 @@ mod tests {
     #[test]
     fn a_number_typed_digit_by_digit_arrives_in_order() {
         let ctx = egui::Context::default();
-        assert!(look::apply(&ctx));
+        look::apply(&ctx);
         let mut typing = Typing::default();
         let state = state(Vec::new());
         let mut frame = |events: Vec<egui::Event>| {
@@ -1442,7 +1435,7 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         };
         let ctx = egui::Context::default();
-        assert!(look::apply(&ctx));
+        look::apply(&ctx);
         draw(&ctx, Vec::new(), &mut screen);
         let mut found = Vec::new();
         for _ in 0..12 {
