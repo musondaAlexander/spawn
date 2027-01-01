@@ -6,6 +6,7 @@
 
 pub mod controller;
 pub mod dashboard;
+pub mod desk;
 pub mod error;
 pub mod exit;
 pub mod job;
@@ -133,5 +134,6 @@ pub fn json_schemas() -> Vec<(&'static str, schemars::Schema)> {
             "dashboard-link.schema.json",
             schemars::schema_for!(dashboard::DashboardLink),
         ),
+        ("desk-page.schema.json", schemars::schema_for!(desk::Page)),
     ]
 }

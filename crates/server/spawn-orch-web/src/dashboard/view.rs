@@ -1,5 +1,6 @@
 //! Words and numbers as people outside IT read them.
 
+use spawn_api::desk;
 use spawn_orch_registry::{Node, NodeStatus};
 use spawn_orch_scheduler::{JobRecord, JobStatus, NodeRun, NodeView};
 
@@ -69,6 +70,15 @@ pub(super) fn system(os: &str) -> String {
 pub(super) struct State {
     pub words: String,
     pub class: &'static str,
+}
+
+impl From<&State> for desk::State {
+    fn from(state: &State) -> Self {
+        Self {
+            words: state.words.clone(),
+            class: state.class.to_owned(),
+        }
+    }
 }
 
 fn state(words: impl Into<String>, class: &'static str) -> State {
@@ -158,6 +168,20 @@ impl Computer {
     }
 }
 
+impl From<&Computer> for desk::Computer {
+    fn from(computer: &Computer) -> Self {
+        Self {
+            id: computer.id.clone(),
+            name: computer.name.clone(),
+            detail: computer.detail.clone(),
+            state: (&computer.state).into(),
+            code: computer.code.clone(),
+            since: computer.since.clone(),
+            asks: computer.asks,
+        }
+    }
+}
+
 /// What to call a computer: the name it was given, else its own.
 pub(super) fn name_of(node: &Node) -> String {
     if node.status == NodeStatus::Pending || node.display_name.is_empty() {
@@ -194,6 +218,19 @@ impl Entry {
             when: ago(job.created_at.0, now),
             at: job.created_at.0,
             state: first.map_or_else(|| state("Not sent", "off"), outcome),
+        }
+    }
+}
+
+impl From<&Entry> for desk::Job {
+    fn from(job: &Entry) -> Self {
+        Self {
+            id: job.id.clone(),
+            command: job.command.clone(),
+            computers: job.computers.clone(),
+            who: job.who.clone(),
+            when: job.when.clone(),
+            state: (&job.state).into(),
         }
     }
 }

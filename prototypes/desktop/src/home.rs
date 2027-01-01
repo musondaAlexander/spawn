@@ -1,0 +1,769 @@
+//! The list of computers, and connecting one: by its code, by calling it,
+//! and by confirming one that was set up with your own file.
+
+use std::time::Duration;
+
+use gpui::{
+    Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Stateful, Window, div,
+    linear_color_stop, linear_gradient, prelude::*, px, rgb,
+};
+use spawn_api::desk;
+
+use crate::{
+    Place, Way,
+    door::Answer,
+    input::TextInput,
+    look::{Kind, Look, Select, button, every, field, heading, panel, soft, title, work},
+    scrolling,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Show {
+    All,
+    Online,
+    Offline,
+}
+
+pub struct Home {
+    way: Way,
+    now: Option<desk::Home>,
+    show: Show,
+    find: Entity<TextInput>,
+    typed: String,
+    wrong: Option<String>,
+    calling: bool,
+    code: FocusHandle,
+    fresh: bool,
+}
+
+impl Home {
+    pub fn new(way: Way, cx: &mut Context<Self>) -> Self {
+        let find = cx.new(|cx| TextInput::new("Find by name, person or code", cx));
+        cx.observe(&find, |_, _, cx| cx.notify()).detach();
+        Self {
+            way,
+            now: None,
+            show: Show::All,
+            find,
+            typed: String::new(),
+            wrong: None,
+            calling: false,
+            code: cx.focus_handle(),
+            fresh: true,
+        }
+    }
+
+    pub fn set(&mut self, now: desk::Home, cx: &mut Context<Self>) {
+        self.now = Some(now);
+        cx.notify();
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        if key == "enter" {
+            self.connect(cx);
+        } else if key == "backspace" {
+            self.typed.pop();
+        } else if event.keystroke.modifiers.control && key == "v" {
+            let text = cx.read_from_clipboard().and_then(|item| item.text());
+            self.typed = text
+                .unwrap_or_default()
+                .chars()
+                .filter(char::is_ascii_digit)
+                .take(9)
+                .collect();
+        } else if key.len() == 1 && self.typed.len() < 9 {
+            self.typed.extend(key.chars().filter(char::is_ascii_digit));
+        }
+        cx.notify();
+    }
+
+    fn connect(&mut self, cx: &mut Context<Self>) {
+        if self.typed.len() != 9 || self.calling {
+            return;
+        }
+        self.calling = true;
+        self.wrong = None;
+        cx.notify();
+        let (door, code) = (self.way.door.clone(), self.typed.clone());
+        work(
+            cx,
+            move || door.post::<desk::Home>("/connect", &[("code", &code)]),
+            |home, answer, cx| {
+                home.calling = false;
+                match answer {
+                    Ok(Answer::Go(to)) => {
+                        home.typed.clear();
+                        home.way.follow(&to, cx);
+                    }
+                    Ok(Answer::Page(page)) => home.wrong = page.error,
+                    Err(why) => home.wrong = Some(why),
+                }
+            },
+        );
+    }
+
+    /// Three blocks of three, the missing figures dimmed.
+    fn figures(&self, focused: bool) -> Div {
+        let mut row = div().flex().items_center().gap(px(20.));
+        for block in 0..3 {
+            let mut figures = div().flex();
+            for at in block * 3..block * 3 + 3 {
+                let typed = self.typed.as_bytes().get(at).map(|d| char::from(*d));
+                figures = figures.child(
+                    div()
+                        .w(px(28.))
+                        .flex()
+                        .justify_center()
+                        .border_b_2()
+                        .border_color(if focused && at == self.typed.len() {
+                            rgb(0xf2f3f4)
+                        } else {
+                            rgb(0x0026_282b)
+                        })
+                        .text_color(rgb(if typed.is_some() { 0xf2f3f4 } else { 0x4d5056 }))
+                        .child(typed.unwrap_or('0').to_string()),
+                );
+            }
+            row = row.child(figures);
+        }
+        row
+    }
+
+    fn display(&self, look: &Look, window: &Window, cx: &mut Context<Self>) -> Div {
+        let whole = self.typed.len() == 9 && !self.calling;
+        let help = self.wrong.clone().unwrap_or_else(|| {
+            "Nine digits, shown in the Spawn window on their computer.".to_owned()
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .p(px(24.))
+            .rounded(px(16.))
+            .bg(look.lcd)
+            .border_1()
+            .border_color(look.lcd_edge)
+            .text_color(rgb(0xf2f3f4))
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Type the code from their screen"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap(px(24.))
+                    .child(
+                        div()
+                            .id("code")
+                            .track_focus(&self.code)
+                            .on_key_down(cx.listener(Self::key))
+                            .cursor_text()
+                            .on_click(cx.listener(|home, _, window, cx| {
+                                window.focus(&home.code, cx);
+                                cx.notify();
+                            }))
+                            .px(px(20.))
+                            .py(px(10.))
+                            .rounded(px(12.))
+                            .bg(rgb(0x26282b))
+                            .text_size(px(42.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .line_height(px(52.))
+                            .child(self.figures(self.code.is_focused(window))),
+                    )
+                    .child(
+                        div()
+                            .id("connect")
+                            .px(px(28.))
+                            .h(px(74.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(12.))
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .when(whole, |d| {
+                                d.bg(rgb(0xf2f3f4))
+                                    .text_color(rgb(0x17181a))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(0xffffff)))
+                                    .on_click(cx.listener(|home, _, _, cx| home.connect(cx)))
+                            })
+                            .when(!whole, |d| d.bg(rgb(0x26282b)).text_color(rgb(0x8b9097)))
+                            .child(if self.calling { "Looking" } else { "Connect" }),
+                    ),
+            )
+            .child(
+                div()
+                    .text_color(rgb(if self.wrong.is_some() {
+                        0xff9d92
+                    } else {
+                        0xb4b8be
+                    }))
+                    .child(help),
+            )
+    }
+
+    fn tile(
+        at: usize,
+        computer: &desk::Computer,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = computer.id.clone();
+        let live = computer.state.class == "live";
+        let glass = if live {
+            linear_gradient(
+                160.,
+                linear_color_stop(rgb(0xffffff), 0.),
+                linear_color_stop(rgb(0xd3d7dc), 1.),
+            )
+        } else {
+            rgb(0x121314).into()
+        };
+        let ink = look.ink;
+        div()
+            .id(("tile", at))
+            .group("tile")
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .cursor_pointer()
+            .child(
+                div()
+                    .relative()
+                    .h(px(148.))
+                    .flex()
+                    .flex_col()
+                    .p(px(8.))
+                    .rounded(px(14.))
+                    .bg(rgb(0x1f2123))
+                    .border_1()
+                    .border_color(rgb(0x3a3d41))
+                    .group_hover("tile", move |s| s.border_color(ink))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(7.))
+                            .bg(glass)
+                            .text_size(px(25.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(if live { 0x17181a } else { 0x7d8188 }))
+                            .child(computer.code.clone()),
+                    )
+                    .child(div().h(px(10.)).pt(px(7.)).flex().justify_center().child(
+                        div().w(px(28.)).h(px(3.)).rounded_full().bg(rgb(if live {
+                            0x52c98a
+                        } else {
+                            0x5d6167
+                        })),
+                    ))
+                    .when(computer.asks, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(15.))
+                                .right(px(15.))
+                                .px(px(9.))
+                                .py(px(2.))
+                                .rounded_full()
+                                .bg(rgb(0xb3261e))
+                                .text_color(rgb(0xffffff))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child("Asks for help"),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .pt(px(10.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(computer.name.clone()),
+            )
+            .child(soft(computer.detail.clone(), look).truncate())
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .truncate()
+                    .text_color(crate::look::state_colour(&computer.state, look))
+                    .child(computer.state.words.clone()),
+            )
+            .on_click(cx.listener(move |home, _, _, cx| {
+                home.way.go(Place::Computer(id.clone()), cx);
+            }))
+    }
+
+    fn waiting(&self, now: &desk::Home, look: &Look, cx: &mut Context<Self>) -> Option<Div> {
+        if now.waiting.is_empty() {
+            return None;
+        }
+        let rows = now.waiting.iter().enumerate().map(|(at, computer)| {
+            let id = computer.id.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(20.))
+                .px(px(18.))
+                .py(px(12.))
+                .when(at > 0, |d| d.border_t_1().border_color(look.rule))
+                .child(
+                    div()
+                        .text_size(px(21.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(computer.code.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(computer.name.clone()),
+                        )
+                        .child(soft(
+                            format!("{}, asked {}", computer.detail, computer.since),
+                            look,
+                        )),
+                )
+                .when(now.can_connect, |d| {
+                    d.child(
+                        button(format!("confirm-{at}"), "Connect", Kind::Main, look).on_click(
+                            cx.listener(move |home, _, _, cx| {
+                                home.way.go(Place::Confirm(id.clone()), cx);
+                            }),
+                        ),
+                    )
+                })
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(heading("Waiting to be connected"))
+                .child(panel(look).children(rows)),
+        )
+    }
+}
+
+impl Render for Home {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = Look::of(window.appearance());
+        if std::mem::take(&mut self.fresh) {
+            window.focus(&self.code, cx);
+        }
+        let Some(now) = &self.now else {
+            return scrolling("home").child(soft("Opening Spawn", &look));
+        };
+        let words = self.find.read(cx).text().trim().to_lowercase();
+        let figures = words.replace(' ', "");
+        let shown: Vec<&desk::Computer> = now
+            .computers
+            .iter()
+            .filter(|computer| {
+                let live = computer.state.class == "live";
+                match self.show {
+                    Show::All => true,
+                    Show::Online => live,
+                    Show::Offline => !live,
+                }
+            })
+            .filter(|computer| {
+                words.is_empty()
+                    || computer.name.to_lowercase().contains(&words)
+                    || computer.detail.to_lowercase().contains(&words)
+                    || computer.code.replace(' ', "").contains(&figures)
+            })
+            .collect();
+        let online = now
+            .computers
+            .iter()
+            .filter(|computer| computer.state.class == "live")
+            .count();
+        let nothing = if now.computers.is_empty() {
+            Some("None yet. Type the code somebody reads to you, and their computer appears here.")
+        } else if shown.is_empty() {
+            Some("No computer matches that.")
+        } else {
+            None
+        };
+        let choice = |show: Show, name: &'static str, cx: &mut Context<Self>| {
+            let here = self.show == show;
+            div()
+                .id(name)
+                .px(px(13.))
+                .py(px(4.))
+                .rounded_full()
+                .cursor_pointer()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if here { look.ink } else { look.soft })
+                .when(here, |d| d.bg(look.sunk))
+                .child(name)
+                .on_click(cx.listener(move |home, _, _, cx| {
+                    home.show = show;
+                    cx.notify();
+                }))
+        };
+        let columns = if window.viewport_size().width > px(1160.) {
+            4
+        } else {
+            3
+        };
+        scrolling("home").child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(24.))
+                .when(now.can_connect, |d| {
+                    d.child(self.display(&look, window, cx))
+                })
+                .children(self.waiting(now, &look, cx))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .items_baseline()
+                                .gap(px(10.))
+                                .child(heading("Your computers"))
+                                .child(soft(
+                                    format!("{online} of {} online", now.computers.len()),
+                                    &look,
+                                )),
+                        )
+                        .child(
+                            panel(&look)
+                                .w(px(250.))
+                                .px(px(13.))
+                                .py(px(6.))
+                                .rounded_full()
+                                .child(self.find.clone()),
+                        )
+                        .child(
+                            panel(&look)
+                                .flex()
+                                .p(px(3.))
+                                .rounded_full()
+                                .child(choice(Show::All, "All", cx))
+                                .child(choice(Show::Online, "Online", cx))
+                                .child(choice(Show::Offline, "Offline", cx)),
+                        ),
+                )
+                .children(nothing.map(|words| soft(words, &look)))
+                .child(
+                    div()
+                        .grid()
+                        .grid_cols(columns)
+                        .gap_x(px(18.))
+                        .gap_y(px(24.))
+                        .children(
+                            shown
+                                .into_iter()
+                                .enumerate()
+                                .map(|(at, computer)| Self::tile(at, computer, &look, cx)),
+                        ),
+                ),
+        )
+    }
+}
+
+// ------------------------------------------------------- calling a computer
+
+pub struct Call {
+    way: Way,
+    id: String,
+    now: Option<desk::Call>,
+    asking: bool,
+}
+
+impl Call {
+    pub fn new(way: Way, id: String, cx: &mut Context<Self>) -> Self {
+        let mut call = Self {
+            way,
+            id,
+            now: None,
+            asking: false,
+        };
+        call.look(cx);
+        every(cx, Duration::from_millis(900), Self::look);
+        call
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        if self.asking || self.now.as_ref().is_some_and(|now| now.finished) {
+            return;
+        }
+        self.asking = true;
+        let (door, path) = (self.way.door.clone(), format!("/calls/{}", self.id));
+        work(
+            cx,
+            move || door.get::<desk::Call>(&path, true),
+            |call, answer, cx| {
+                call.asking = false;
+                match answer {
+                    Ok(Answer::Page(now)) => call.now = Some(now),
+                    Ok(Answer::Go(to)) => call.way.follow(&to, cx),
+                    Err(why) => call.way.trouble(why, cx),
+                }
+            },
+        );
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        let (door, path) = (self.way.door.clone(), format!("/calls/{}/cancel", self.id));
+        work(
+            cx,
+            move || door.act(&path, &[]),
+            |call, _, cx| call.way.go(Place::Home, cx),
+        );
+    }
+}
+
+impl Render for Call {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = Look::of(window.appearance());
+        let Some(now) = &self.now else {
+            return scrolling("call").child(soft("Calling their computer", &look));
+        };
+        scrolling("call").child(
+            div()
+                .max_w(px(620.))
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(14.))
+                .p(px(26.))
+                .rounded(px(16.))
+                .bg(look.lcd)
+                .border_1()
+                .border_color(look.lcd_edge)
+                .text_color(rgb(0xf2f3f4))
+                .child(
+                    div()
+                        .text_color(rgb(0xb4b8be))
+                        .child(format!("Code {}", now.code)),
+                )
+                .child(title(now.heading.clone()))
+                .child(now.detail.clone())
+                .when(now.ringing, |d| {
+                    d.child(div().text_color(rgb(0xb4b8be)).child(
+                        "They see this number beside the question. Read it to them, so that they know it is you:",
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(42.))
+                            .line_height(px(50.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(now.number.clone()),
+                    )
+                })
+                .child(
+                    button(
+                        "hang-up",
+                        if now.finished { "Back" } else { "Cancel" },
+                        Kind::Plain,
+                        &look,
+                    )
+                    .on_click(cx.listener(|call, _, _, cx| call.cancel(cx))),
+                ),
+        )
+    }
+}
+
+// --------------------------------------------------- confirming a computer
+
+pub struct Confirm {
+    way: Way,
+    id: String,
+    now: Option<desk::Confirm>,
+    name: Entity<TextInput>,
+    owner: Entity<TextInput>,
+    kind: Entity<Select>,
+    purpose: Entity<Select>,
+    /// Refusing is for good, so it takes a reason and a second click.
+    refusing: bool,
+    reason: Entity<TextInput>,
+}
+
+impl Confirm {
+    pub fn new(way: Way, id: String, cx: &mut Context<Self>) -> Self {
+        let (door, path) = (way.door.clone(), format!("/connect/{id}"));
+        work(
+            cx,
+            move || door.get::<desk::Confirm>(&path, false),
+            |page: &mut Self, answer, cx| page.set(answer, cx),
+        );
+        Self {
+            way,
+            id,
+            now: None,
+            name: cx.new(|cx| TextInput::new("Grace’s laptop", cx)),
+            owner: cx.new(|cx| TextInput::new("Optional", cx)),
+            kind: cx.new(|_| Select::new(Vec::new())),
+            purpose: cx.new(|_| Select::new(Vec::new())),
+            refusing: false,
+            reason: cx.new(|cx| TextInput::new("For example: nobody knows this computer", cx)),
+        }
+    }
+
+    fn set(&mut self, answer: Result<Answer<desk::Confirm>, String>, cx: &mut Context<Self>) {
+        match answer {
+            Ok(Answer::Page(now)) => {
+                self.name.update(cx, |name, cx| name.set(&now.name, cx));
+                self.kind.update(cx, |select, _| {
+                    select.set(now.device_types.clone(), Some("laptop"));
+                });
+                self.purpose.update(cx, |select, _| {
+                    select.set(now.purposes.clone(), Some("support"));
+                });
+                self.now = Some(now);
+            }
+            Ok(Answer::Go(to)) => self.way.follow(&to, cx),
+            Err(why) => self.way.trouble(why, cx),
+        }
+    }
+
+    fn send(&mut self, cx: &mut Context<Self>) {
+        let (door, path) = (self.way.door.clone(), format!("/connect/{}", self.id));
+        let name = self.name.read(cx).text().to_owned();
+        let owner = self.owner.read(cx).text().to_owned();
+        let kind = self.kind.read(cx).value().to_owned();
+        let purpose = self.purpose.read(cx).value().to_owned();
+        work(
+            cx,
+            move || {
+                let fields = [
+                    ("name", name.as_str()),
+                    ("owner", &owner),
+                    ("device_type", &kind),
+                    ("purpose", &purpose),
+                ];
+                door.post::<desk::Confirm>(&path, &fields)
+            },
+            |page, answer, cx| page.set(answer, cx),
+        );
+    }
+
+    fn refuse(&mut self, cx: &mut Context<Self>) {
+        let reason = self.reason.read(cx).text().trim().to_owned();
+        if reason.is_empty() {
+            return;
+        }
+        let (door, path) = (
+            self.way.door.clone(),
+            format!("/connect/{}/refuse", self.id),
+        );
+        work(
+            cx,
+            move || door.act(&path, &[("reason", &reason)]),
+            |page, done, cx| match done {
+                Ok(to) => page.way.follow(&to, cx),
+                Err(why) => page.way.trouble(why, cx),
+            },
+        );
+    }
+}
+
+impl Render for Confirm {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = Look::of(window.appearance());
+        let Some(now) = &self.now else {
+            return scrolling("confirm").child(soft("Opening the computer", &look));
+        };
+        let list = |name: &'static str, select: &Entity<Select>| {
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                .child(select.clone())
+        };
+        scrolling("confirm").child(
+            div()
+                .max_w(px(620.))
+                .flex()
+                .flex_col()
+                .gap(px(18.))
+                .child(title(format!("Is {} the right computer?", now.hostname)))
+                .child(soft(
+                    format!(
+                        "{}, asked {}. Compare the code with the one on their screen.",
+                        now.system, now.since
+                    ),
+                    &look,
+                ))
+                .child(
+                    div()
+                        .text_size(px(42.))
+                        .line_height(px(50.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(now.code.clone()),
+                )
+                .children(
+                    now.error
+                        .clone()
+                        .map(|why| div().text_color(look.bad).child(why)),
+                )
+                .child(field("Name shown in Spawn", &self.name, &look))
+                .child(field("Who uses it", &self.owner, &look))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(16.))
+                        .child(list("Kind", &self.kind))
+                        .child(list("Used for", &self.purpose)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .child(
+                            button("connect", "Connect", Kind::Main, &look)
+                                .on_click(cx.listener(|page, _, _, cx| page.send(cx))),
+                        )
+                        .child(
+                            button("refuse", "This is not it", Kind::Plain, &look).on_click(
+                                cx.listener(|page, _, _, cx| {
+                                    page.refusing = !page.refusing;
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                )
+                .when(self.refusing, |d| {
+                    d.child(
+                        panel(&look)
+                            .p(px(18.))
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap(px(12.))
+                            .child("Refusing turns this computer away for good. To come back, it needs a new code.")
+                            .child(field("Why are you refusing it?", &self.reason, &look).w_full())
+                            .child(
+                                button("refuse-now", "Refuse this computer", Kind::Danger, &look)
+                                    .on_click(cx.listener(|page, _, _, cx| page.refuse(cx))),
+                            ),
+                    )
+                })
+                .child(
+                    soft(format!("Key fingerprint {}", now.fingerprint), &look).text_size(px(12.5)),
+                ),
+        )
+    }
+}

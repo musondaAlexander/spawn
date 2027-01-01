@@ -522,14 +522,15 @@ The user wants a desktop version with a UI as good as Rustyfiles'. That one is w
 | egui, as in the Spawn window | In the tree already | Text and layout stay behind the other two |
 
 **Order:**
-1. Computers ✅, running commands with live output, *Stop* and history ✅. Connecting by code opens the dashboard with the code on the clipboard: doing it in the app needs a new route in the HTTPS API (guard G7, for the user's sign-off).
-2. Tickets, read, answered and closed ✅. Still to come: activity, notices from Windows when somebody asks for help.
-3. Files and the assistant. Until then, and for the screen, its buttons open the dashboard.
-4. The screen: Windows' own decoder, drawn by the app. To be tried before it is promised.
+1. Computers, connecting by code, commands with live output and *Stop* ✅.
+2. Tickets, activity ✅. Still to come: notices from Windows when somebody asks for help.
+3. Files, this computer beside the other one (asked for by the user), and the assistant with its models ✅.
+4. The screen, with mouse and keyboard ✅.
+5. Setup files, the server, its controllers and updates of Spawn ✅.
 
-- **Tried on this PC (2027-01-01)** against the demo's real agents: the list, health, history, a command, output as it comes, *Stop*, a failing command. Light and dark were looked at. The ticket pages were tried with a stand-in for `spawn` that gives the published documents. **Not tried:** Linux, a ticket from a real person, two real computers.
-- **Human-eyes for the user:** `prototypes/desktop/src/spawn.rs`, which runs the commands.
-- **Needs the user:** guard G1 (a crate for the app in the workspace, which brings it into the setup files) and guard G7 (the route for connecting by code).
+- **Tried on this PC (2027-01-01)** against the demo's real agents: commands, files both ways (14 files compared byte by byte; 300 MB only part of the way), the assistant with a pretend model and a command that was held and refused, and this PC's own screen, looking only. **Not tried:** the mouse and keyboard of another computer, connecting by code, joining a server, renaming and removing, tickets since the change, two real computers, Linux (no screen there yet).
+- **Human-eyes for the user:** in `prototypes/desktop/src`: `door.rs` (the session), `transfers.rs` (names from elsewhere) and `video.rs` (`unsafe`); in `spawn-orch-web`: `as_data` and `page`.
+- **Needs the user:** guard G1 (a crate for the app in the workspace, which brings it into the setup files).
 
 ### From an early release to a finished support tool (2026-12-31): proposed, awaiting approval
 The user wants Spawn as complete as Strict (strict.ai), and said that Spawn is built around support. So no build runners: what follows is what a person needs before trusting Spawn with a stranger's computer, and what a team needs before relying on it.

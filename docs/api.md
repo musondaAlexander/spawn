@@ -91,6 +91,8 @@ The dashboard is a web page for people, on `127.0.0.1` of the control machine on
 
 `POST /api/v1/dashboard-links` makes a login link: it works once, for a short time (`expires_at`), and signs the browser in with the permissions of the token that asked for it. Revoking the token ends the session. The link is a credential until it is used, so it is never logged. `503 unavailable` means the dashboard is turned off or could not open its port. `spawn dashboard` does all this and opens the browser.
 
+**For the desktop app, the same pages are data.** With `Accept: application/json`, every address of the dashboard answers with what its page shows (`desk-page` in `docs/json-schemas/`; `spawn_api::desk` says which type belongs to which address), and every problem with its title and what to do. Nothing else differs: the app signs in with the same kind of link, sends the same forms with the same `csrf` value, follows the same redirects, and every check and audit row is the page's own. Files travel as the body of one request (`/computers/{id}/files/send`, `…/fetch`), and a screen through a WebSocket (`…/screen/live`), as for the browser.
+
 ## CLI
 The `spawn` command is part of Spawn Control. On the control machine it needs no setup: the installer writes the user's `client.conf` (`%APPDATA%\Spawn` or `~/.config/spawn`, readable only by that user) with the URL, fingerprint and an admin token. Elsewhere, set the environment; this wins over the file:
 ```sh

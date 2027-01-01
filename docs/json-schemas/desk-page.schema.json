@@ -1,0 +1,1858 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Page",
+  "description": "Every page, for the published schema.",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Activity"
+    },
+    {
+      "$ref": "#/$defs/Add"
+    },
+    {
+      "$ref": "#/$defs/Assistant"
+    },
+    {
+      "$ref": "#/$defs/Call"
+    },
+    {
+      "$ref": "#/$defs/Chat"
+    },
+    {
+      "$ref": "#/$defs/ComputerPage"
+    },
+    {
+      "$ref": "#/$defs/Confirm"
+    },
+    {
+      "$ref": "#/$defs/Controllers"
+    },
+    {
+      "$ref": "#/$defs/FileSaved"
+    },
+    {
+      "$ref": "#/$defs/Files"
+    },
+    {
+      "$ref": "#/$defs/Home"
+    },
+    {
+      "$ref": "#/$defs/JobPage"
+    },
+    {
+      "$ref": "#/$defs/Models"
+    },
+    {
+      "$ref": "#/$defs/Offers"
+    },
+    {
+      "$ref": "#/$defs/Problem"
+    },
+    {
+      "$ref": "#/$defs/Server"
+    },
+    {
+      "$ref": "#/$defs/TicketPage"
+    },
+    {
+      "$ref": "#/$defs/Tickets"
+    },
+    {
+      "$ref": "#/$defs/Update"
+    }
+  ],
+  "$defs": {
+    "Activity": {
+      "description": "`/activity?before=…`",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "jobs": {
+          "description": "Newest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Job"
+          }
+        },
+        "older": {
+          "description": "Pass as `before` for older ones.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "frame",
+        "jobs"
+      ]
+    },
+    "Add": {
+      "description": "`/add`: setup files this Spawn can make.",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "linux": {
+          "description": "For Linux, from `/add/linux`.",
+          "type": "boolean"
+        },
+        "windows": {
+          "description": "For Windows, from `/add/windows`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "frame",
+        "windows",
+        "linux"
+      ]
+    },
+    "Asks": {
+      "description": "An open ticket of a computer.",
+      "type": "object",
+      "properties": {
+        "about": {
+          "description": "The first message (untrusted text).",
+          "type": "string"
+        },
+        "ticket": {
+          "description": "Ticket id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ticket",
+        "about"
+      ]
+    },
+    "Assistant": {
+      "description": "`/assistant`",
+      "type": "object",
+      "properties": {
+        "can_set_up": {
+          "description": "May set up models.",
+          "type": "boolean"
+        },
+        "chats": {
+          "description": "Newest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChatRow"
+          }
+        },
+        "error": {
+          "description": "Why the message that was sent was not taken.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "models": {
+          "description": "Models to choose from.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelChoice"
+          }
+        }
+      },
+      "required": [
+        "frame",
+        "models",
+        "chats",
+        "can_set_up"
+      ]
+    },
+    "Block": {
+      "description": "A part of a model's answer.",
+      "oneOf": [
+        {
+          "description": "Lines of text.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Span"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "description": "A heading.",
+          "type": "object",
+          "properties": {
+            "heading": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Span"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "heading"
+          ]
+        },
+        {
+          "description": "Code, as it is.",
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "code"
+          ]
+        },
+        {
+          "description": "A list, numbered from `first` if that is given.",
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "object",
+              "properties": {
+                "first": {
+                  "description": "The first number.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "items": {
+                  "description": "The items.",
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/Span"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "items"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "list"
+          ]
+        },
+        {
+          "description": "A table.",
+          "type": "object",
+          "properties": {
+            "table": {
+              "type": "object",
+              "properties": {
+                "head": {
+                  "description": "Names of the columns.",
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/Span"
+                    }
+                  }
+                },
+                "rows": {
+                  "description": "Row by row, cell by cell.",
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/Span"
+                      }
+                    }
+                  }
+                }
+              },
+              "required": [
+                "head",
+                "rows"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "table"
+          ]
+        }
+      ]
+    },
+    "Call": {
+      "description": "`/calls/{id}`: a computer is being called. Once accepted, the answer is a\nredirect to its page.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "The code that was typed.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "What to do.",
+          "type": "string"
+        },
+        "finished": {
+          "description": "It ended without access.",
+          "type": "boolean"
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "heading": {
+          "description": "What happens now, or why it ended.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The call.",
+          "type": "string"
+        },
+        "number": {
+          "description": "The number the person sees beside the question.",
+          "type": "string"
+        },
+        "ringing": {
+          "description": "The question is on their screen.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "frame",
+        "id",
+        "code",
+        "heading",
+        "detail",
+        "number",
+        "ringing",
+        "finished"
+      ]
+    },
+    "Chat": {
+      "description": "`/assistant/{id}`",
+      "type": "object",
+      "properties": {
+        "can_set_up": {
+          "description": "May set up models.",
+          "type": "boolean"
+        },
+        "chats": {
+          "description": "All conversations.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChatRow"
+          }
+        },
+        "error": {
+          "description": "Why the message that was sent was not taken.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "held": {
+          "description": "A command waits for a person.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Held"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "Conversation id.",
+          "type": "string"
+        },
+        "models": {
+          "description": "Models to go on with.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelChoice"
+          }
+        },
+        "note": {
+          "description": "Why it stopped.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parts": {
+          "description": "The conversation, oldest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Part"
+          }
+        },
+        "title": {
+          "description": "Its title.",
+          "type": "string"
+        },
+        "working": {
+          "description": "While the model works.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatNow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "frame",
+        "id",
+        "title",
+        "parts",
+        "chats",
+        "models",
+        "can_set_up"
+      ]
+    },
+    "ChatNow": {
+      "description": "What the model does now.",
+      "type": "object",
+      "properties": {
+        "runs": {
+          "description": "The command that runs: the computer, and the command line.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "stopping": {
+          "description": "It was told to stop.",
+          "type": "boolean"
+        },
+        "words": {
+          "description": "What it has written so far.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        }
+      },
+      "required": [
+        "words",
+        "stopping"
+      ]
+    },
+    "ChatRow": {
+      "description": "A conversation in the list.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Conversation id.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Its title.",
+          "type": "string"
+        },
+        "when": {
+          "description": "When it was last used.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "when"
+      ]
+    },
+    "Choice": {
+      "description": "A value to choose, and its label.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "description": "For people.",
+          "type": "string"
+        },
+        "value": {
+          "description": "Goes back with the form.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ]
+    },
+    "Computer": {
+      "description": "A computer in the list.",
+      "type": "object",
+      "properties": {
+        "asks": {
+          "description": "Somebody there has an open ticket.",
+          "type": "boolean"
+        },
+        "code": {
+          "description": "Its nine-digit code.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "Its system, and who uses it.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Node id.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What people here call it.",
+          "type": "string"
+        },
+        "since": {
+          "description": "When it asked to be connected.",
+          "type": "string"
+        },
+        "state": {
+          "description": "Connected or not.",
+          "$ref": "#/$defs/State"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "detail",
+        "state",
+        "code",
+        "since",
+        "asks"
+      ]
+    },
+    "ComputerPage": {
+      "description": "`/computers/{id}`",
+      "type": "object",
+      "properties": {
+        "agent_ver": {
+          "description": "The version of its Spawn.",
+          "type": "string"
+        },
+        "asks": {
+          "description": "Somebody there asks for help.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Asks"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_call": {
+          "description": "May ask for access again.",
+          "type": "boolean"
+        },
+        "can_move": {
+          "description": "May move files.",
+          "type": "boolean"
+        },
+        "can_remove": {
+          "description": "May remove it.",
+          "type": "boolean"
+        },
+        "can_rename": {
+          "description": "May rename it.",
+          "type": "boolean"
+        },
+        "can_run": {
+          "description": "May run commands on it.",
+          "type": "boolean"
+        },
+        "can_see": {
+          "description": "May ask to see its screen.",
+          "type": "boolean"
+        },
+        "error": {
+          "description": "Why the command that was sent did not run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "facts": {
+          "description": "More about it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Fact"
+          }
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "id": {
+          "description": "Node id.",
+          "type": "string"
+        },
+        "identity_flag": {
+          "description": "Its hardware changed since it was added.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "What people here call it.",
+          "type": "string"
+        },
+        "old_spawn": {
+          "description": "Its Spawn can or should be updated.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OldSpawn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "owner": {
+          "description": "Who uses it.",
+          "type": "string"
+        },
+        "recent": {
+          "description": "The last commands; absent for those who may not read them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Job"
+          }
+        },
+        "shells": {
+          "description": "Shells to choose from.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          }
+        },
+        "state": {
+          "description": "Connected or not.",
+          "$ref": "#/$defs/State"
+        },
+        "vitals": {
+          "description": "While it is connected.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Vitals"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "frame",
+        "id",
+        "name",
+        "state",
+        "identity_flag",
+        "can_run",
+        "can_see",
+        "can_move",
+        "can_call",
+        "can_remove",
+        "can_rename",
+        "agent_ver",
+        "owner",
+        "shells",
+        "facts"
+      ]
+    },
+    "Confirm": {
+      "description": "`/connect/{id}`: a computer that waits to be confirmed.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "Its code, to compare.",
+          "type": "string"
+        },
+        "device_types": {
+          "description": "Kinds of computers.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          }
+        },
+        "error": {
+          "description": "Why it was not connected.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fingerprint": {
+          "description": "Its key's fingerprint.",
+          "type": "string"
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "hostname": {
+          "description": "What it calls itself.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Node id.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name to offer.",
+          "type": "string"
+        },
+        "purposes": {
+          "description": "What computers are for.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          }
+        },
+        "since": {
+          "description": "When it asked.",
+          "type": "string"
+        },
+        "system": {
+          "description": "Its system.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "frame",
+        "id",
+        "code",
+        "hostname",
+        "system",
+        "since",
+        "fingerprint",
+        "name",
+        "device_types",
+        "purposes"
+      ]
+    },
+    "Controller": {
+      "description": "A controller of a server.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "Its code, to compare.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Controller id.",
+          "type": "string"
+        },
+        "machine": {
+          "description": "The computer.",
+          "type": "string"
+        },
+        "since": {
+          "description": "When it asked.",
+          "type": "string"
+        },
+        "who": {
+          "description": "Who uses it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "who",
+        "machine",
+        "code",
+        "since"
+      ]
+    },
+    "Controllers": {
+      "description": "`/controllers`",
+      "type": "object",
+      "properties": {
+        "approved": {
+          "description": "At work.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Controller"
+          }
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "number": {
+          "description": "This server's number.",
+          "type": "string"
+        },
+        "removed": {
+          "description": "Turned away or removed.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Controller"
+          }
+        },
+        "waiting": {
+          "description": "To be approved.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Controller"
+          }
+        }
+      },
+      "required": [
+        "frame",
+        "number",
+        "waiting",
+        "approved",
+        "removed"
+      ]
+    },
+    "Fact": {
+      "description": "A name and a value.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "What it is.",
+          "type": "string"
+        },
+        "value": {
+          "description": "What it says.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ]
+    },
+    "FileRow": {
+      "description": "A file or folder.",
+      "type": "object",
+      "properties": {
+        "detail": {
+          "description": "Size and age.",
+          "type": "string"
+        },
+        "folder": {
+          "description": "It is a folder.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Its path, percent-encoded for a query.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "folder",
+        "detail"
+      ]
+    },
+    "FileSaved": {
+      "description": "The answer to a file that was sent and arrived.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Where it is on that computer.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "Files": {
+      "description": "`/computers/{id}/files?folder=…`",
+      "type": "object",
+      "properties": {
+        "error": {
+          "description": "Why the folder cannot be shown.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "folder": {
+          "description": "Where files go that are sent now, percent-encoded for a query.",
+          "type": "string"
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "id": {
+          "description": "Node id.",
+          "type": "string"
+        },
+        "more": {
+          "description": "There is more than is listed.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The computer's name.",
+          "type": "string"
+        },
+        "parent": {
+          "description": "One folder up, percent-encoded for a query.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The same for people.",
+          "type": "string"
+        },
+        "places": {
+          "description": "Drives to start from.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Place"
+          }
+        },
+        "rows": {
+          "description": "What is in it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileRow"
+          }
+        },
+        "shared": {
+          "description": "It is the folder *Spawn Files*, which the person there sees.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "frame",
+        "id",
+        "name",
+        "folder",
+        "path",
+        "shared",
+        "places",
+        "rows",
+        "more"
+      ]
+    },
+    "Frame": {
+      "description": "What every page carries: who is signed in, and what they are offered.",
+      "type": "object",
+      "properties": {
+        "assistant": {
+          "description": "Offer the assistant.",
+          "type": "boolean"
+        },
+        "can_join": {
+          "description": "This controller can join a server.",
+          "type": "boolean"
+        },
+        "controllers": {
+          "description": "Offer the page with the controllers of this server.",
+          "type": "boolean"
+        },
+        "csrf": {
+          "description": "Goes back with every form (`csrf`), and with a file in the header\n`X-Spawn-Csrf`.",
+          "type": "string"
+        },
+        "place": {
+          "description": "The server's name, on a server.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tickets": {
+          "description": "Tickets that are not closed; absent for those who may not read them.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "title": {
+          "description": "The page's title.",
+          "type": "string"
+        },
+        "update": {
+          "description": "A new version of Spawn that this person may install.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "user": {
+          "description": "The user's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "user",
+        "csrf",
+        "can_join",
+        "controllers",
+        "assistant"
+      ]
+    },
+    "Held": {
+      "description": "A command that waits for a person.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "description": "The command line.",
+          "type": "string"
+        },
+        "computer": {
+          "description": "The computer's name.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Goes back with *Run* or *Do not run* (`held`), so that no other\ncommand is decided.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why it waits.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "computer",
+        "command",
+        "why"
+      ]
+    },
+    "Home": {
+      "description": "`/`",
+      "type": "object",
+      "properties": {
+        "can_connect": {
+          "description": "May connect computers.",
+          "type": "boolean"
+        },
+        "computers": {
+          "description": "The others, connected ones first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Computer"
+          }
+        },
+        "error": {
+          "description": "Why the code that was sent led nowhere.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "waiting": {
+          "description": "Computers that wait to be connected.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Computer"
+          }
+        }
+      },
+      "required": [
+        "frame",
+        "can_connect",
+        "waiting",
+        "computers"
+      ]
+    },
+    "Job": {
+      "description": "A command in a list.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "description": "The command line.",
+          "type": "string"
+        },
+        "computers": {
+          "description": "Where it ran.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Job id.",
+          "type": "string"
+        },
+        "state": {
+          "description": "How it stands, or ended.",
+          "$ref": "#/$defs/State"
+        },
+        "when": {
+          "description": "When, in words.",
+          "type": "string"
+        },
+        "who": {
+          "description": "Who ran it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "computers",
+        "who",
+        "when",
+        "state"
+      ]
+    },
+    "JobPage": {
+      "description": "`/activity/{id}`. What it prints comes as plain text, while it runs, from\n`/activity/{id}/output?computer=…&stream=stdout` (or `stderr`).",
+      "type": "object",
+      "properties": {
+        "can_stop": {
+          "description": "It runs and may be stopped.",
+          "type": "boolean"
+        },
+        "command": {
+          "description": "The command line.",
+          "type": "string"
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "id": {
+          "description": "Job id.",
+          "type": "string"
+        },
+        "parts": {
+          "description": "One per computer.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobPart"
+          }
+        },
+        "when": {
+          "description": "When, in words.",
+          "type": "string"
+        },
+        "who": {
+          "description": "Who ran it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "frame",
+        "id",
+        "command",
+        "who",
+        "when",
+        "can_stop",
+        "parts"
+      ]
+    },
+    "JobPart": {
+      "description": "A computer's part of a command.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Node id.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "running": {
+          "description": "Still running.",
+          "type": "boolean"
+        },
+        "state": {
+          "description": "How it stands, or ended.",
+          "$ref": "#/$defs/State"
+        },
+        "took": {
+          "description": "How long it took.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "truncated": {
+          "description": "Output beyond 10 MB was not kept.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "state",
+        "running",
+        "truncated"
+      ]
+    },
+    "Joined": {
+      "description": "The server this controller works through.",
+      "type": "object",
+      "properties": {
+        "can_open": {
+          "description": "Its computers can be opened (`/server/open`).",
+          "type": "boolean"
+        },
+        "code": {
+          "description": "This controller's own code, which the server shows.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "What to do.",
+          "type": "string"
+        },
+        "heading": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "number": {
+          "description": "Its twenty-digit number.",
+          "type": "string"
+        },
+        "state": {
+          "description": "How it stands.",
+          "$ref": "#/$defs/State"
+        }
+      },
+      "required": [
+        "heading",
+        "number",
+        "code",
+        "state",
+        "detail",
+        "can_open"
+      ]
+    },
+    "Model": {
+      "description": "A model that is set up.",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "Where it answers.",
+          "type": "string"
+        },
+        "has_key": {
+          "description": "It has an API key, which is never shown.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Model id.",
+          "type": "string"
+        },
+        "model": {
+          "description": "The provider's name for it; empty until one is chosen.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "address",
+        "model",
+        "has_key"
+      ]
+    },
+    "ModelChoice": {
+      "description": "A model to choose, and where the conversation goes.",
+      "type": "object",
+      "properties": {
+        "chosen": {
+          "description": "Offered first.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Model id, for the form.",
+          "type": "string"
+        },
+        "words": {
+          "description": "For people.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "words",
+        "chosen"
+      ]
+    },
+    "Models": {
+      "description": "`/assistant/models`",
+      "type": "object",
+      "properties": {
+        "error": {
+          "description": "Why it was not added.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "models": {
+          "description": "Set up already.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Model"
+          }
+        },
+        "providers": {
+          "description": "To add one from: the value for the form, and a label. `other` takes\nan address.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          }
+        }
+      },
+      "required": [
+        "frame",
+        "models",
+        "providers"
+      ]
+    },
+    "Offers": {
+      "description": "`/assistant/models/{id}`: what a provider offers.",
+      "type": "object",
+      "properties": {
+        "chosen": {
+          "description": "The one in use; may be empty.",
+          "type": "string"
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "host": {
+          "description": "The provider's host.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Model id.",
+          "type": "string"
+        },
+        "offers": {
+          "description": "To choose from.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          }
+        }
+      },
+      "required": [
+        "frame",
+        "id",
+        "host",
+        "chosen",
+        "offers"
+      ]
+    },
+    "OldSpawn": {
+      "description": "The Spawn on a computer is older than this one.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "description": "The command that updates it; absent if it is too old for that.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "Part": {
+      "description": "A part of a conversation with the assistant.",
+      "oneOf": [
+        {
+          "description": "What the person wrote.",
+          "type": "object",
+          "properties": {
+            "person": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "person"
+          ]
+        },
+        {
+          "description": "What the model answered (untrusted).",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Block"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "model"
+          ]
+        },
+        {
+          "description": "What it looked at.",
+          "type": "object",
+          "properties": {
+            "looked": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "looked"
+          ]
+        },
+        {
+          "description": "A command it ran, or that was not run.",
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "description": "The command line.",
+                  "type": "string"
+                },
+                "computer": {
+                  "description": "The computer's name.",
+                  "type": "string"
+                },
+                "errors": {
+                  "description": "Its errors (untrusted).",
+                  "type": "string"
+                },
+                "job": {
+                  "description": "Job id, if it ran.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "note": {
+                  "description": "Why it was not run; may be empty.",
+                  "type": "string"
+                },
+                "output": {
+                  "description": "What it printed (untrusted).",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "How it ended.",
+                  "$ref": "#/$defs/State"
+                }
+              },
+              "required": [
+                "computer",
+                "command",
+                "state",
+                "note",
+                "output",
+                "errors"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "command"
+          ]
+        }
+      ]
+    },
+    "Place": {
+      "description": "A drive or folder to start from.",
+      "type": "object",
+      "properties": {
+        "here": {
+          "description": "The folder shown is in it.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "For people.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Its path, percent-encoded for a query.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "here"
+      ]
+    },
+    "Problem": {
+      "description": "Something went wrong: what, and what to do next. Any page may answer with\nit, with the HTTP status that fits.",
+      "type": "object",
+      "properties": {
+        "message": {
+          "description": "What to do.",
+          "type": "string"
+        },
+        "title": {
+          "description": "What happened.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "message"
+      ]
+    },
+    "Said": {
+      "description": "One message of a ticket.",
+      "type": "object",
+      "properties": {
+        "person": {
+          "description": "It is from the person at the computer.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The text (untrusted).",
+          "type": "string"
+        },
+        "when": {
+          "description": "When, in words.",
+          "type": "string"
+        },
+        "who": {
+          "description": "Who wrote it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "who",
+        "person",
+        "text",
+        "when"
+      ]
+    },
+    "Server": {
+      "description": "`/server`",
+      "type": "object",
+      "properties": {
+        "error": {
+          "description": "Why it did not join.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "joined": {
+          "description": "Joined, or joining.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Joined"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "number": {
+          "description": "The number that was typed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "frame",
+        "number"
+      ]
+    },
+    "Span": {
+      "description": "Words in a line of an answer.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "It is code.",
+          "type": "boolean"
+        },
+        "strong": {
+          "description": "It matters.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "strong",
+        "code"
+      ]
+    },
+    "State": {
+      "description": "A state in words.",
+      "type": "object",
+      "properties": {
+        "class": {
+          "description": "`live`, `busy`, `off` or `bad`.",
+          "type": "string"
+        },
+        "words": {
+          "description": "For people.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "words",
+        "class"
+      ]
+    },
+    "Ticket": {
+      "description": "A ticket in the list.",
+      "type": "object",
+      "properties": {
+        "about": {
+          "description": "The first message (untrusted text).",
+          "type": "string"
+        },
+        "computer": {
+          "description": "The computer's name.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Ticket id.",
+          "type": "string"
+        },
+        "number": {
+          "description": "Its number.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "state": {
+          "description": "New, taken, answered or closed.",
+          "$ref": "#/$defs/State"
+        },
+        "when": {
+          "description": "When something last happened.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "number",
+        "about",
+        "computer",
+        "when",
+        "state"
+      ]
+    },
+    "TicketPage": {
+      "description": "`/tickets/{id}`",
+      "type": "object",
+      "properties": {
+        "can_answer": {
+          "description": "May answer.",
+          "type": "boolean"
+        },
+        "can_take": {
+          "description": "May take it.",
+          "type": "boolean"
+        },
+        "computer": {
+          "description": "The computer's name.",
+          "type": "string"
+        },
+        "computer_id": {
+          "description": "Its node id, unless it was removed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "id": {
+          "description": "Ticket id.",
+          "type": "string"
+        },
+        "is_open": {
+          "description": "Not closed.",
+          "type": "boolean"
+        },
+        "number": {
+          "description": "Its number.",
+          "type": "integer",
+          "format": "int64"
+        },
+        "said": {
+          "description": "The conversation.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Said"
+          }
+        },
+        "state": {
+          "description": "New, taken, answered or closed.",
+          "$ref": "#/$defs/State"
+        }
+      },
+      "required": [
+        "frame",
+        "id",
+        "number",
+        "computer",
+        "state",
+        "said",
+        "is_open",
+        "can_answer",
+        "can_take"
+      ]
+    },
+    "Tickets": {
+      "description": "`/tickets`",
+      "type": "object",
+      "properties": {
+        "closed": {
+          "description": "The last closed ones.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ticket"
+          }
+        },
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "open": {
+          "description": "Longest waiting first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ticket"
+          }
+        }
+      },
+      "required": [
+        "frame",
+        "open",
+        "closed"
+      ]
+    },
+    "Update": {
+      "description": "`/update`",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "description": "Around the page.",
+          "$ref": "#/$defs/Frame"
+        },
+        "installed": {
+          "description": "The version that runs.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Where to read about it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problem": {
+          "description": "Why the last try failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The new one, if there is one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "working": {
+          "description": "It is being installed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "frame",
+        "installed",
+        "working"
+      ]
+    },
+    "Vitals": {
+      "description": "How a computer is doing.",
+      "type": "object",
+      "properties": {
+        "cpu": {
+          "description": "Processor in use.",
+          "type": "string"
+        },
+        "memory": {
+          "description": "Memory in use.",
+          "type": "string"
+        },
+        "uptime": {
+          "description": "Switched on for.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cpu",
+        "memory",
+        "uptime"
+      ]
+    }
+  }
+}

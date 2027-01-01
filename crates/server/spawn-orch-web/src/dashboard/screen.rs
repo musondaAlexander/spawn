@@ -25,7 +25,7 @@ use tokio::time::{MissedTickBehavior, interval};
 
 use super::{
     Dashboard, Signed, cookie,
-    pages::{Frame, Problem, page},
+    pages::{Data, Frame, Problem, page},
     view,
 };
 
@@ -40,6 +40,14 @@ struct ScreenPage {
     frame: Frame,
     id: String,
     name: String,
+}
+
+/// The app goes straight to the WebSocket.
+impl Data for ScreenPage {
+    type Page = spawn_api::desk::Frame;
+    fn data(&self) -> Self::Page {
+        (&self.frame).into()
+    }
 }
 
 /// `GET /computers/{id}/screen`

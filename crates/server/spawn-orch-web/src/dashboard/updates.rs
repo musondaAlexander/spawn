@@ -9,7 +9,7 @@ use spawn_orch_registry::{Node, Scope};
 
 use super::{
     Checked, Dashboard, Nothing, Signed,
-    pages::{Frame, Problem, page, see_other},
+    pages::{Data, Frame, Problem, page, see_other},
 };
 
 /// How far an update of this control machine is.
@@ -59,6 +59,20 @@ struct UpdatePage {
     notes: Option<String>,
     working: bool,
     problem: Option<&'static str>,
+}
+
+impl Data for UpdatePage {
+    type Page = spawn_api::desk::Update;
+    fn data(&self) -> Self::Page {
+        spawn_api::desk::Update {
+            frame: (&self.frame).into(),
+            installed: self.installed.to_owned(),
+            version: self.version.clone(),
+            notes: self.notes.clone(),
+            working: self.working,
+            problem: self.problem.map(str::to_owned),
+        }
+    }
 }
 
 fn updates(dashboard: &Dashboard, signed: &Signed) -> Result<std::sync::Arc<dyn Updates>, Problem> {

@@ -3,6 +3,8 @@
 //! text, because text from elsewhere can lead a model. Nothing here is HTML;
 //! the templates escape every word.
 
+use spawn_api::desk;
+
 /// A piece of an answer.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Block {
@@ -21,6 +23,43 @@ pub(super) enum Span {
     Plain(String),
     Strong(String),
     Code(String),
+}
+
+fn line(spans: &[Span]) -> Vec<desk::Span> {
+    spans
+        .iter()
+        .map(|span| {
+            let (text, strong, code) = match span {
+                Span::Plain(text) => (text, false, false),
+                Span::Strong(text) => (text, true, false),
+                Span::Code(text) => (text, false, true),
+            };
+            desk::Span {
+                text: text.clone(),
+                strong,
+                code,
+            }
+        })
+        .collect()
+}
+
+impl From<&Block> for desk::Block {
+    fn from(block: &Block) -> Self {
+        let lines = |all: &[Vec<Span>]| all.iter().map(|spans| line(spans)).collect();
+        match block {
+            Block::Text(spans) => Self::Text(line(spans)),
+            Block::Heading(spans) => Self::Heading(line(spans)),
+            Block::Code(code) => Self::Code(code.clone()),
+            Block::List(first, items) => Self::List {
+                first: *first,
+                items: lines(items),
+            },
+            Block::Table(head, rows) => Self::Table {
+                head: lines(head),
+                rows: rows.iter().map(|row| lines(row)).collect(),
+            },
+        }
+    }
 }
 
 pub(super) fn read(text: &str) -> Vec<Block> {

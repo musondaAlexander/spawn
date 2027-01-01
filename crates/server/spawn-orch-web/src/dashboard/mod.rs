@@ -61,6 +61,20 @@ use sessions::Store;
 pub use updates::{UpdateStage, UpdateView, Updates};
 
 const COOKIE: &str = "spawn_session";
+tokio::task_local! {
+    /// The desktop app asked: pages answer with their data
+    /// ([`spawn_api::desk`]) instead of HTML.
+    static AS_DATA: bool;
+}
+
+/// Lets handlers know that the desktop app asked. What a request may do does
+/// not depend on it.
+async fn as_data(request: Request, next: Next) -> Response {
+    let asked = request.headers().get(header::ACCEPT);
+    let asked = asked.is_some_and(|kinds| kinds == "application/json");
+    AS_DATA.scope(asked, next.run(request)).await
+}
+
 /// Sent by a page that refreshes itself: such requests do not count as use.
 const REFRESH: &str = "x-spawn-refresh";
 /// The largest form: a 32 KiB command, percent-encoded.
@@ -688,6 +702,7 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
                 .layer(telemetry::trace_layer())
                 .layer(middleware::from_fn(telemetry::record_http_metrics))
                 .layer(middleware::from_fn_with_state(dashboard.clone(), guard))
+                .layer(middleware::from_fn(as_data))
                 .layer(CatchPanicLayer::custom(panicked)),
         )
         .with_state(dashboard)

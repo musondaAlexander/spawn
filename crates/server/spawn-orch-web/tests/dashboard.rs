@@ -379,6 +379,74 @@ async fn owner(app: &App) -> Browser {
     app.browser(&token).await
 }
 
+/// The desktop app asks for the same addresses and gets their data. It can
+/// see and do exactly what the same session can in a browser.
+#[tokio::test]
+async fn the_app_gets_data_behind_the_same_checks() {
+    use spawn_api::desk;
+
+    let app = app().await;
+    let (id, code) = app.waiting(7, "FRONT-DESK").await;
+    let browser = owner(&app).await;
+    let ask = async |path: &str, cookie: Option<&str>| {
+        let mut request = Request::get(path)
+            .header(header::HOST, HOST)
+            .header(header::ACCEPT, "application/json");
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        call(&app.pages, request.body(Body::empty()).unwrap()).await
+    };
+
+    let pages = [
+        "/",
+        "/activity",
+        "/tickets",
+        "/assistant",
+        "/assistant/models",
+        "/add",
+        "/update",
+    ];
+    for path in pages {
+        let refused = ask(path, None).await;
+        assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{path}");
+        serde_json::from_str::<desk::Problem>(&refused.text).unwrap();
+        let given = ask(path, Some(&browser.cookie)).await;
+        assert_eq!(given.status, StatusCode::OK, "{path}: {}", given.text);
+        assert_eq!(given.headers[header::CONTENT_TYPE], "application/json");
+        assert!(given.headers.contains_key(header::CONTENT_SECURITY_POLICY));
+        serde_json::from_str::<desk::Page>(&given.text).unwrap();
+    }
+
+    let home = ask("/", Some(&browser.cookie)).await;
+    let home: desk::Home = serde_json::from_str(&home.text).unwrap();
+    assert_eq!(home.waiting[0].code, code);
+    assert_eq!(home.frame.csrf, browser.csrf);
+    // A change goes through the same form, so without the value it is refused.
+    let path = format!("/connect/{id}");
+    let fields = "name=Front+desk&owner=&device_type=laptop&purpose=support";
+    let wrong = app
+        .post(&path, &browser.cookie, &format!("csrf=x&{fields}"), &[])
+        .await;
+    assert_eq!(wrong.status, StatusCode::FORBIDDEN);
+    let done = app.submit(&browser, &path, fields).await;
+    assert_eq!(done.location(), format!("/computers/{id}"));
+    let page = ask(&format!("/computers/{id}"), Some(&browser.cookie)).await;
+    let page: desk::ComputerPage = serde_json::from_str(&page.text).unwrap();
+    assert_eq!(page.name, "Front desk");
+
+    // Claude's kind of key is offered no more than in a browser.
+    let (token, _) = issue(&app.registry, "claude", Role::Technician, None).await;
+    let claude = app.browser(&token).await;
+    for path in ["/assistant/models", "/update", path.as_str()] {
+        let refused = ask(path, Some(&claude.cookie)).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let home = ask("/", Some(&claude.cookie)).await;
+    let home: desk::Home = serde_json::from_str(&home.text).unwrap();
+    assert!(!home.can_connect);
+}
+
 /// The support flow: the code the person reads out finds their computer,
 /// one more click connects it, and it is audited as the signed-in user.
 #[tokio::test]

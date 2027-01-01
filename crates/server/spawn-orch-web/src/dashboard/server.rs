@@ -17,12 +17,13 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use serde::Deserialize;
+use spawn_api::desk;
 use spawn_orch_registry::{Controller, ControllerStatus, Decider, Scope, ServerAction};
 use spawn_orch_relay::{FindError, Uplink, UplinkError, UplinkStage};
 
 use super::{
     Checked, Dashboard, Nothing, Signed,
-    pages::{Frame, Problem, ReasonForm, now, page, see_other},
+    pages::{Data, Frame, Problem, ReasonForm, all, now, page, see_other},
     view,
 };
 
@@ -55,6 +56,25 @@ struct Joined {
     state: view::State,
     detail: &'static str,
     can_open: bool,
+}
+
+impl Data for ServerPage {
+    type Page = desk::Server;
+    fn data(&self) -> Self::Page {
+        desk::Server {
+            frame: (&self.frame).into(),
+            joined: self.joined.as_ref().map(|joined| desk::Joined {
+                heading: joined.heading.clone(),
+                number: joined.number.clone(),
+                code: joined.code.clone(),
+                state: (&joined.state).into(),
+                detail: joined.detail.to_owned(),
+                can_open: joined.can_open,
+            }),
+            number: self.number.clone(),
+            error: self.error.clone(),
+        }
+    }
 }
 
 fn uplink(dashboard: &Dashboard) -> Result<&Uplink, Problem> {
@@ -288,6 +308,31 @@ struct Row {
     machine: String,
     code: String,
     since: String,
+}
+
+impl From<&Row> for desk::Controller {
+    fn from(row: &Row) -> Self {
+        Self {
+            id: row.id.clone(),
+            who: row.who.clone(),
+            machine: row.machine.clone(),
+            code: row.code.clone(),
+            since: row.since.clone(),
+        }
+    }
+}
+
+impl Data for ControllersPage {
+    type Page = desk::Controllers;
+    fn data(&self) -> Self::Page {
+        desk::Controllers {
+            frame: (&self.frame).into(),
+            number: self.number.clone(),
+            waiting: all(&self.waiting),
+            approved: all(&self.approved),
+            removed: all(&self.removed),
+        }
+    }
 }
 
 pub(super) async fn controllers(

@@ -11,6 +11,7 @@ use axum::{
     response::Response,
 };
 use serde::Deserialize;
+use spawn_api::desk;
 use spawn_orch_assistant::{
     Chat, Chats, ChatsError, Decision, Did, Entry, Key, ModelsError, Offer, PROVIDERS, Provider,
     Saved, View, WorkError, Working,
@@ -20,7 +21,7 @@ use spawn_orch_scheduler::JobStatus;
 
 use super::{
     Checked, Dashboard, Nothing, Signed,
-    pages::{Frame, Problem, now, page, see_other},
+    pages::{Data, Frame, Problem, all, now, page, see_other},
     prose::{self, Block, Span},
     view::{self, State},
 };
@@ -151,6 +152,39 @@ struct HomePage {
     can_set_up: bool,
     text: String,
     error: Option<String>,
+}
+
+impl From<&Choice> for desk::ModelChoice {
+    fn from(choice: &Choice) -> Self {
+        Self {
+            id: choice.id.clone(),
+            words: choice.words.clone(),
+            chosen: choice.chosen,
+        }
+    }
+}
+
+impl From<&Row> for desk::ChatRow {
+    fn from(row: &Row) -> Self {
+        Self {
+            id: row.id.clone(),
+            title: row.title.clone(),
+            when: row.when.clone(),
+        }
+    }
+}
+
+impl Data for HomePage {
+    type Page = desk::Assistant;
+    fn data(&self) -> Self::Page {
+        desk::Assistant {
+            frame: (&self.frame).into(),
+            models: all(&self.models),
+            chats: all(&self.chats),
+            can_set_up: self.can_set_up,
+            error: self.error.clone(),
+        }
+    }
 }
 
 async fn home_page(
@@ -325,6 +359,61 @@ struct ChatPage {
     error: Option<String>,
 }
 
+impl From<&Part> for desk::Part {
+    fn from(part: &Part) -> Self {
+        match part {
+            Part::Person(text) => Self::Person(text.clone()),
+            Part::Model(blocks) => Self::Model(all(blocks)),
+            Part::Looked(text) => Self::Looked(text.clone()),
+            Part::Command {
+                computer,
+                command,
+                state,
+                note,
+                job,
+                output,
+                errors,
+            } => Self::Command {
+                computer: computer.clone(),
+                command: command.clone(),
+                state: state.into(),
+                note: note.clone(),
+                job: job.clone(),
+                output: output.clone(),
+                errors: errors.clone(),
+            },
+        }
+    }
+}
+
+impl Data for ChatPage {
+    type Page = desk::Chat;
+    fn data(&self) -> Self::Page {
+        desk::Chat {
+            frame: (&self.frame).into(),
+            id: self.id.clone(),
+            title: self.title.clone(),
+            parts: all(&self.parts),
+            working: self.working.as_ref().map(|now| desk::ChatNow {
+                words: all(&now.words),
+                runs: now.runs.clone(),
+                stopping: now.stopping,
+            }),
+            held: self.held.as_ref().map(|held| desk::Held {
+                id: held.id.clone(),
+                computer: held.computer.clone(),
+                command: held.command.clone(),
+                why: held.why.clone(),
+            }),
+            note: self.note.clone(),
+            chats: all(&self.chats),
+            models: all(&self.models),
+            can_set_up: self.can_set_up,
+            error: self.error.clone(),
+        }
+    }
+}
+
 async fn chat_page(
     dashboard: &Dashboard,
     signed: &Signed,
@@ -497,6 +586,40 @@ struct ModelsPage {
     error: Option<String>,
 }
 
+impl Data for ModelsPage {
+    type Page = desk::Models;
+    fn data(&self) -> Self::Page {
+        let other = desk::Choice {
+            value: "other".to_owned(),
+            label: "Another address".to_owned(),
+        };
+        desk::Models {
+            frame: (&self.frame).into(),
+            models: self
+                .models
+                .iter()
+                .map(|model| desk::Model {
+                    id: model.id.clone(),
+                    name: model.name.clone(),
+                    address: model.address.clone(),
+                    model: model.model.clone(),
+                    has_key: model.has_key,
+                })
+                .collect(),
+            providers: self
+                .providers
+                .iter()
+                .map(|one| desk::Choice {
+                    value: one.id.to_owned(),
+                    label: one.name.to_owned(),
+                })
+                .chain([other])
+                .collect(),
+            error: self.error.clone(),
+        }
+    }
+}
+
 /// No `Debug`: it holds a key.
 #[derive(Default, Deserialize)]
 pub(super) struct ModelForm {
@@ -583,6 +706,26 @@ struct ChoosePage {
     host: String,
     chosen: String,
     offers: Vec<Offer>,
+}
+
+impl Data for ChoosePage {
+    type Page = desk::Offers;
+    fn data(&self) -> Self::Page {
+        desk::Offers {
+            frame: (&self.frame).into(),
+            id: self.id.clone(),
+            host: self.host.clone(),
+            chosen: self.chosen.clone(),
+            offers: self
+                .offers
+                .iter()
+                .map(|offer| desk::Choice {
+                    value: offer.id.clone(),
+                    label: offer.name.clone(),
+                })
+                .collect(),
+        }
+    }
 }
 
 pub(super) async fn offers(

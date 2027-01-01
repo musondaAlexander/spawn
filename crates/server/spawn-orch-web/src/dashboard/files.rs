@@ -23,14 +23,15 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_core::Stream;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use spawn_api::desk;
 use spawn_orch_relay::FilesProblem;
 use spawn_orch_scheduler::{FileDownload, FileUpload, FilesError, SchedulerError, may_move_files};
 use tokio::sync::mpsc;
 
 use super::{
     Dashboard, Signed, cookie,
-    pages::{Frame, Problem, now, page},
+    pages::{Data, Frame, Problem, now, page},
     sessions, view,
 };
 
@@ -138,6 +139,42 @@ struct FilesPage {
     error: Option<&'static str>,
 }
 
+impl Data for FilesPage {
+    type Page = desk::Files;
+    fn data(&self) -> Self::Page {
+        desk::Files {
+            frame: (&self.frame).into(),
+            id: self.id.clone(),
+            name: self.name.clone(),
+            folder: self.folder.clone(),
+            path: self.path.clone(),
+            shared: self.shared,
+            parent: self.parent.clone(),
+            places: self
+                .places
+                .iter()
+                .map(|place| desk::Place {
+                    name: place.name.clone(),
+                    path: place.path.clone(),
+                    here: place.here,
+                })
+                .collect(),
+            rows: self
+                .rows
+                .iter()
+                .map(|row| desk::FileRow {
+                    name: row.name.clone(),
+                    path: row.path.clone(),
+                    folder: row.folder,
+                    detail: row.detail.clone(),
+                })
+                .collect(),
+            more: self.more,
+            error: self.error.map(str::to_owned),
+        }
+    }
+}
+
 /// `GET /computers/{id}/files?folder=…`
 pub(super) async fn files(
     Shared(dashboard): Shared<Dashboard>,
@@ -207,12 +244,6 @@ pub(super) struct Drop {
     name: String,
 }
 
-/// A file that arrived.
-#[derive(Serialize)]
-struct Saved {
-    path: String,
-}
-
 /// An answer that the page's script shows as it is.
 fn say(status: StatusCode, text: &'static str) -> Response {
     (status, text).into_response()
@@ -277,7 +308,7 @@ pub(super) async fn send(
         Err(err) => Err(refused(err)),
     };
     match result {
-        Ok(path) => Json(Saved { path }).into_response(),
+        Ok(path) => Json(desk::FileSaved { path }).into_response(),
         Err(answer) => {
             let mut read = 0;
             while let Some(bytes) = piece(&mut body).await {

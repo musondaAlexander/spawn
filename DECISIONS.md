@@ -329,3 +329,12 @@ The pin moved from 1.97.1 to 1.100.0 everywhere at once (`rust-toolchain.toml`, 
 - **The app calls the installed `spawn` program** and reads its `--json` documents, instead of using `spawn-cli` or the HTTPS API itself. It never sees a key, every command goes through the same checks and the same audit rows as in a terminal, and no crate rule (G1) is touched. Cost: a short-lived process for each question, one or two every 3 seconds while the window is open.
 - **Tickets are read only when the app opens and when somebody opens that page,** because each reading is an audit row.
 - **It stays in `prototypes/desktop`,** outside the workspace and the setup files, until the user signs off its crate in guard G1. What it cannot do yet opens the dashboard; connecting copies the code first.
+
+### 2027-01-01: Everything of the dashboard in the desktop app, natively (user decision)
+The user wants nothing to open in the browser any more: connecting, chat, screen and files included. This replaces the same day's choice to call the `spawn` program for everything, which has none of these.
+
+- **One door.** The app signs in to the dashboard's own address with a one-time link, as a browser does, and asks with `Accept: application/json`. The same handlers answer with the page's data (`spawn_api::desk`) instead of HTML. So every permission check, anti-forgery value and audit row is the page's own, there is no new route, and the guards G1 and G7 are unchanged. A test (`the_app_gets_data_behind_the_same_checks`) holds both to the same answers. **Rejected:** new routes in the HTTPS API (a second set of checks to keep in step), reading the HTML, and a web view in the window (the user chose a native app).
+- **The link and the session stay in memory,** and the app only follows a link to an address of this computer.
+- **The screen:** Windows' H.264 decoder, the counterpart of the encoder on the other side, then pixels for GPUI, which has no video surface on Windows. Measured on the user's PC with its own 1920x1080 screen: 30 pictures a second, steadily, with about one processor core in a debug build; picture and screen correlate at 0.994.
+- **Files as in an FTP program (asked for by the user):** this computer on the left, the other on the right, dragged either way, whole folders too. Names from the other computer are made safe (`safe_name`), nothing is replaced, and a file gets its name only when it is whole.
+- **The app needs a Spawn Control of 0.6.3 or newer** and says so otherwise.

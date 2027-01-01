@@ -41,6 +41,10 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// Shows dots: for keys.
+    hidden: bool,
+    /// How far a long line is moved to the left.
+    moved: Pixels,
 }
 
 /// *Enter* was pressed in the field.
@@ -79,6 +83,35 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            hidden: false,
+            moved: px(0.),
+        }
+    }
+
+    /// For something that nobody should read over the shoulder.
+    pub fn hidden(mut self) -> Self {
+        self.hidden = true;
+        self
+    }
+
+    /// Where a place in the text is in what is shown.
+    fn shown(&self, at: usize) -> usize {
+        if self.hidden {
+            self.content[..at].chars().count() * DOT.len()
+        } else {
+            at
+        }
+    }
+
+    fn typed(&self, shown: usize) -> usize {
+        if self.hidden {
+            let count = shown / DOT.len();
+            self.content
+                .char_indices()
+                .nth(count)
+                .map_or(self.content.len(), |(at, _)| at)
+        } else {
+            shown
         }
     }
 
@@ -234,7 +267,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        self.typed(line.closest_index_for_x(position.x - bounds.left() + self.moved))
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -304,15 +337,21 @@ impl TextInput {
             .unwrap_or(self.content.len())
     }
 
-    pub fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.content = "".into();
-        self.selected_range = 0..0;
+    /// Empties the field and gives back what was in it.
+    pub fn take(&mut self, cx: &mut Context<Self>) -> String {
+        let text = self.content.to_string();
+        self.set("", cx);
+        text
+    }
+
+    pub fn set(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.content = text.to_owned().into();
+        self.selected_range = self.content.len()..self.content.len();
         self.selection_reversed = false;
         self.marked_range = None;
         self.last_layout = None;
         self.last_bounds = None;
         self.is_selecting = false;
-        window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
 }
@@ -447,7 +486,7 @@ impl EntityInputHandler for TextInput {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        if self.hidden || last_layout.text != self.content {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
@@ -484,13 +523,16 @@ impl EntityInputHandler for TextInput {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
 
-        if last_layout.text != self.content {
+        if self.hidden || last_layout.text != self.content {
             return None;
         }
         let utf8_index = last_layout.closest_index_for_x(line_point.x);
         Some(self.offset_to_utf16(utf8_index))
     }
 }
+
+/// Stands for a letter of a hidden text.
+const DOT: &str = "•";
 
 struct TextElement {
     input: Entity<TextInput>,
@@ -500,6 +542,7 @@ struct PrepaintState {
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
+    moved: Pixels,
 }
 
 impl Element for TextElement {
@@ -537,9 +580,15 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
-        let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+        let content: SharedString = if input.hidden {
+            DOT.repeat(input.content.chars().count()).into()
+        } else {
+            input.content.clone()
+        };
+        let range = input.selected_range.clone();
+        let selected_range = input.shown(range.start)..input.shown(range.end);
+        let cursor = input.shown(input.cursor_offset());
+        let before = input.moved;
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
@@ -556,7 +605,8 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
+        let runs = if let Some(marked_range) = input.marked_range.as_ref().filter(|_| !input.hidden)
+        {
             vec![
                 TextRun {
                     len: marked_range.start,
@@ -589,15 +639,19 @@ impl Element for TextElement {
             .shape_line(display_text, font_size, &runs, None);
 
         let cursor_pos = line.x_for_index(cursor);
+        // A line that is too long follows the cursor.
+        let room = bounds.size.width - px(3.);
+        let moved = before.min(cursor_pos).max(cursor_pos - room).max(px(0.));
+        let bounds = Bounds::new(point(bounds.left() - moved, bounds.top()), bounds.size);
         let (selection, cursor) = if selected_range.is_empty() {
             (
                 None,
                 Some(fill(
                     Bounds::new(
-                        point(bounds.left() + cursor_pos - px(2.), bounds.top()),
+                        point(bounds.left() + cursor_pos, bounds.top()),
                         size(px(2.), bounds.bottom() - bounds.top()),
                     ),
-                    rgb(0xf2f3f4),
+                    style.color,
                 )),
             )
         } else {
@@ -622,6 +676,7 @@ impl Element for TextElement {
             line: Some(line),
             cursor,
             selection,
+            moved,
         }
     }
 
@@ -641,30 +696,33 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        if let Some(selection) = prepaint.selection.take() {
-            window.paint_quad(selection)
-        }
+        let (selection, cursor) = (prepaint.selection.take(), prepaint.cursor.take());
         let Some(line) = prepaint.line.take() else {
             return;
         };
-        let _ = line.paint(
-            bounds.origin,
-            window.line_height(),
-            gpui::TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
-
-        if focus_handle.is_focused(window)
-            && let Some(cursor) = prepaint.cursor.take()
-        {
-            window.paint_quad(cursor);
-        }
+        let moved = prepaint.moved;
+        let focused = focus_handle.is_focused(window);
+        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            if let Some(selection) = selection {
+                window.paint_quad(selection);
+            }
+            let _ = line.paint(
+                point(bounds.left() - moved, bounds.top()),
+                window.line_height(),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+            if focused && let Some(cursor) = cursor {
+                window.paint_quad(cursor);
+            }
+        });
 
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
+            input.moved = moved;
         });
     }
 }

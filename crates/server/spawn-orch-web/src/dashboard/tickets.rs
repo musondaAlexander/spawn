@@ -12,12 +12,13 @@ use axum::{
     response::Response,
 };
 use serde::Deserialize;
+use spawn_api::desk;
 use spawn_orch_registry::{NodeFilter, Principal, Scope, short_name};
 use spawn_orch_tickets::{Status, Ticket, TicketError, Tickets};
 
 use super::{
     Checked, Dashboard, Nothing, Signed,
-    pages::{Frame, Problem, now, page, see_other},
+    pages::{Data, Frame, Problem, all, now, page, see_other},
     view::{self, State},
 };
 
@@ -113,6 +114,30 @@ struct TicketsPage {
     closed: Vec<Row>,
 }
 
+impl From<&Row> for desk::Ticket {
+    fn from(row: &Row) -> Self {
+        Self {
+            id: row.id.clone(),
+            number: row.number,
+            about: row.about.clone(),
+            computer: row.computer.clone(),
+            when: row.when.clone(),
+            state: (&row.state).into(),
+        }
+    }
+}
+
+impl Data for TicketsPage {
+    type Page = desk::Tickets;
+    fn data(&self) -> Self::Page {
+        desk::Tickets {
+            frame: (&self.frame).into(),
+            open: all(&self.open),
+            closed: all(&self.closed),
+        }
+    }
+}
+
 pub(super) async fn tickets(
     Shared(dashboard): Shared<Dashboard>,
     Extension(signed): Extension<Signed>,
@@ -175,6 +200,33 @@ struct TicketPage {
     can_answer: bool,
     /// Offer to take it: nobody or somebody else has it.
     can_take: bool,
+}
+
+impl Data for TicketPage {
+    type Page = desk::TicketPage;
+    fn data(&self) -> Self::Page {
+        desk::TicketPage {
+            frame: (&self.frame).into(),
+            id: self.id.clone(),
+            number: self.number,
+            computer: self.computer.clone(),
+            computer_id: self.computer_id.clone(),
+            state: (&self.state).into(),
+            said: self
+                .said
+                .iter()
+                .map(|said| desk::Said {
+                    who: said.who.clone(),
+                    person: said.person,
+                    text: said.text.clone(),
+                    when: said.when.clone(),
+                })
+                .collect(),
+            is_open: self.is_open,
+            can_answer: self.can_answer,
+            can_take: self.can_take,
+        }
+    }
 }
 
 pub(super) async fn ticket(

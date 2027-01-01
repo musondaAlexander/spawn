@@ -10,13 +10,14 @@ use std::{
 
 use askama::Template;
 use axum::{
-    Extension,
+    Extension, Json,
     body::{Body, Bytes},
     extract::{Path, Query, State as Shared},
     http::{HeaderValue, StatusCode, header},
     response::{Html, IntoResponse, Response},
 };
 use serde::Deserialize;
+use spawn_api::desk;
 use spawn_orch_registry::{
     Approval, Choice, NewInstallerToken, Node, NodeFilter, NodeStatus, RegistryError, Scope,
     Vocabulary,
@@ -28,7 +29,7 @@ use spawn_orch_scheduler::{
 use tokio::sync::mpsc;
 
 use super::{
-    Checked, Dashboard, Nothing, SetupPlatform, Signed,
+    AS_DATA, Checked, Dashboard, Nothing, SetupPlatform, Signed,
     view::{self, Computer, Entry, State},
 };
 use crate::{
@@ -82,6 +83,13 @@ struct ProblemPage<'a> {
 
 impl IntoResponse for Problem {
     fn into_response(self) -> Response {
+        if as_data() {
+            let data = desk::Problem {
+                title: self.title.to_owned(),
+                message: self.message,
+            };
+            return (self.status, Json(data)).into_response();
+        }
         let page = ProblemPage {
             title: self.title,
             message: &self.message,
@@ -284,7 +292,31 @@ pub(super) async fn missing() -> Problem {
     )
 }
 
-pub(super) fn page(status: StatusCode, template: &impl Template) -> Result<Response, Problem> {
+/// The desktop app asked for this.
+fn as_data() -> bool {
+    AS_DATA.try_with(|asked| *asked).unwrap_or(false)
+}
+
+/// A page that is also there as data, for the desktop app.
+pub(super) trait Data {
+    /// What the app gets.
+    type Page: serde::Serialize;
+    fn data(&self) -> Self::Page;
+}
+
+/// Each item as what the desktop app gets.
+pub(super) fn all<'a, T, U: From<&'a T>>(items: &'a [T]) -> Vec<U> {
+    items.iter().map(U::from).collect()
+}
+
+/// Answers with a page: as HTML, or as its data.
+pub(super) fn page(
+    status: StatusCode,
+    template: &(impl Template + Data),
+) -> Result<Response, Problem> {
+    if as_data() {
+        return Ok((status, Json(template.data())).into_response());
+    }
     match template.render() {
         Ok(html) => Ok((status, Html(html)).into_response()),
         Err(err) => {
@@ -331,6 +363,22 @@ impl Frame {
     }
 }
 
+impl From<&Frame> for desk::Frame {
+    fn from(frame: &Frame) -> Self {
+        Self {
+            title: frame.title.clone(),
+            user: frame.user.clone(),
+            csrf: frame.csrf.clone(),
+            place: frame.place.clone(),
+            can_join: frame.can_join,
+            controllers: frame.controllers,
+            tickets: frame.tickets,
+            assistant: frame.assistant,
+            update: frame.update.clone(),
+        }
+    }
+}
+
 // --------------------------------------------------------------- computers
 
 #[derive(Template)]
@@ -343,6 +391,19 @@ struct Home {
     waiting: Vec<Computer>,
     computers: Vec<Computer>,
     online: usize,
+}
+
+impl Data for Home {
+    type Page = desk::Home;
+    fn data(&self) -> Self::Page {
+        desk::Home {
+            frame: (&self.frame).into(),
+            error: self.error.clone(),
+            can_connect: self.can_connect,
+            waiting: all(&self.waiting),
+            computers: all(&self.computers),
+        }
+    }
 }
 
 async fn home_page(
@@ -476,6 +537,22 @@ struct CallPage {
     finished: bool,
 }
 
+impl Data for CallPage {
+    type Page = desk::Call;
+    fn data(&self) -> Self::Page {
+        desk::Call {
+            frame: (&self.frame).into(),
+            id: self.id.clone(),
+            code: self.code.clone(),
+            heading: self.heading.to_owned(),
+            detail: self.detail.to_owned(),
+            number: self.number.clone(),
+            ringing: self.ringing,
+            finished: self.finished,
+        }
+    }
+}
+
 fn why_words(why: Why) -> (&'static str, &'static str) {
     match why {
         Why::UnknownCode => (
@@ -607,6 +684,34 @@ struct Confirm {
     device_type: String,
     purpose: String,
     error: Option<String>,
+}
+
+fn choices(list: &[Choice]) -> Vec<desk::Choice> {
+    list.iter()
+        .map(|one| desk::Choice {
+            value: one.value.clone(),
+            label: one.label.clone(),
+        })
+        .collect()
+}
+
+impl Data for Confirm {
+    type Page = desk::Confirm;
+    fn data(&self) -> Self::Page {
+        desk::Confirm {
+            frame: (&self.frame).into(),
+            id: self.id.clone(),
+            code: self.code.clone(),
+            hostname: self.hostname.clone(),
+            system: self.system.clone(),
+            since: self.since.clone(),
+            fingerprint: self.fingerprint.clone(),
+            name: self.name.clone(),
+            device_types: choices(&self.device_types),
+            purposes: choices(&self.purposes),
+            error: self.error.clone(),
+        }
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -807,6 +912,57 @@ struct ComputerPage {
     limits: &'static [(u32, &'static str)],
     recent: Option<Vec<Entry>>,
     facts: Vec<(&'static str, String)>,
+}
+
+impl Data for ComputerPage {
+    type Page = desk::ComputerPage;
+    fn data(&self) -> Self::Page {
+        desk::ComputerPage {
+            frame: (&self.frame).into(),
+            id: self.id.clone(),
+            name: self.name.clone(),
+            state: (&self.state).into(),
+            identity_flag: self.identity_flag,
+            vitals: self.vitals.as_ref().map(|vitals| desk::Vitals {
+                cpu: vitals.cpu.clone(),
+                memory: vitals.memory.clone(),
+                uptime: vitals.uptime.clone(),
+            }),
+            can_run: self.can_run,
+            can_see: self.can_see,
+            can_move: self.can_move,
+            can_call: self.can_call,
+            can_remove: self.can_remove,
+            can_rename: self.can_rename,
+            asks: self.asks.as_ref().map(|(ticket, about)| desk::Asks {
+                ticket: ticket.clone(),
+                about: about.clone(),
+            }),
+            old_spawn: self.old_spawn.map(|command| desk::OldSpawn {
+                command: command.map(str::to_owned),
+            }),
+            agent_ver: self.agent_ver.clone(),
+            owner: self.owner.clone(),
+            error: self.error.clone(),
+            shells: self
+                .shells
+                .iter()
+                .map(|shell| desk::Choice {
+                    value: shell.value.to_owned(),
+                    label: shell.label.to_owned(),
+                })
+                .collect(),
+            recent: self.recent.as_deref().map(all),
+            facts: self
+                .facts
+                .iter()
+                .map(|(name, value)| desk::Fact {
+                    name: (*name).to_owned(),
+                    value: value.clone(),
+                })
+                .collect(),
+        }
+    }
 }
 
 fn facts(node: &Node, now: i64) -> Vec<(&'static str, String)> {
@@ -1046,6 +1202,17 @@ struct Activity {
     first_page: bool,
 }
 
+impl Data for Activity {
+    type Page = desk::Activity;
+    fn data(&self) -> Self::Page {
+        desk::Activity {
+            frame: (&self.frame).into(),
+            jobs: all(&self.jobs),
+            older: self.older.clone(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct ActivityQuery {
     before: Option<String>,
@@ -1125,6 +1292,32 @@ struct JobPage {
     can_run: bool,
     can_stop: bool,
     parts: Vec<Part>,
+}
+
+impl Data for JobPage {
+    type Page = desk::JobPage;
+    fn data(&self) -> Self::Page {
+        desk::JobPage {
+            frame: (&self.frame).into(),
+            id: self.id.clone(),
+            command: self.command.clone(),
+            who: self.who.clone(),
+            when: self.when.clone(),
+            can_stop: self.can_stop,
+            parts: self
+                .parts
+                .iter()
+                .map(|part| desk::JobPart {
+                    id: part.id.clone(),
+                    name: part.name.clone(),
+                    state: (&part.state).into(),
+                    running: part.running,
+                    took: part.took.clone(),
+                    truncated: part.truncated,
+                })
+                .collect(),
+        }
+    }
 }
 
 pub(super) async fn job(
@@ -1293,6 +1486,17 @@ struct Add {
     frame: Frame,
     windows: bool,
     linux: bool,
+}
+
+impl Data for Add {
+    type Page = desk::Add;
+    fn data(&self) -> Self::Page {
+        desk::Add {
+            frame: (&self.frame).into(),
+            windows: self.windows,
+            linux: self.linux,
+        }
+    }
 }
 
 pub(super) async fn add(
