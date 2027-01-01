@@ -201,6 +201,12 @@ pub(crate) fn apply(ctx: &Context) {
             style.animation_time = 0.0;
         });
     }
+    // To try the other one without changing Windows' settings.
+    match std::env::var("SPAWN_LOOK").as_deref() {
+        Ok("light") => ctx.set_theme(Theme::Light),
+        Ok("dark") => ctx.set_theme(Theme::Dark),
+        _ => {}
+    }
     set_fonts(ctx);
 }
 
