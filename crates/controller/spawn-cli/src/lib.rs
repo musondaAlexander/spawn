@@ -461,7 +461,6 @@ fn encode(text: &str) -> String {
 
 /// Runs a client command, prints its result and returns the exit code.
 /// `exec` streams; everything else prints one document.
-#[must_use]
 pub fn execute(args: &ClientArgs, command: ClientCommand, json: bool) -> ExitCode {
     match command {
         ClientCommand::Exec {
@@ -1040,7 +1039,6 @@ fn path_segment(node_id: &str) -> Result<&str, ApiError> {
 }
 
 /// Prints a command's result and returns the exit code.
-#[must_use]
 pub fn finish(result: Result<(serde_json::Value, String), ApiError>, json: bool) -> ExitCode {
     match result {
         Ok((document, text)) => {

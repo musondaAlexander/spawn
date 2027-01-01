@@ -10,14 +10,14 @@
 # Needs Docker and internet access, and Linux builds of `spawn` and
 # `spawn-agent` in target/linux-out (or $SPAWN_LINUX_BIN), e.g.:
 #   docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target/linux \
-#     rust:1.97.1 cargo build -p spawn-agent -p spawn-orchestrator --release --locked
+#     rust:1.100.0 cargo build -p spawn-agent -p spawn-orchestrator --release --locked
 #   mkdir -p target/linux-out && cp target/linux/release/{spawn,spawn-agent} target/linux-out/
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BIN=${SPAWN_LINUX_BIN:-$ROOT/target/linux-out}
-IMAGE=${SPAWN_E2E_IMAGE:-rust:1.97.1}
+IMAGE=${SPAWN_E2E_IMAGE:-rust:1.100.0}
 P=spawn-xnet
 PY=
 for candidate in python3 python; do

@@ -320,3 +320,12 @@ The user asked for the website to look like strict.ai/compare, "the professional
 - **One palette in four places:** `site/site.css`, `spawn-orch-web/assets/app.css`, `spawn-tray/src/look.rs`, and the desktop trial. Light and dark follow the system everywhere.
 - **Geist (SIL OFL)** is served by the website and by the dashboard itself (53 KB in the control program; `font-src 'self'` was added to its content security policy). The Spawn window keeps the fonts Windows has, so the agent's setup does not grow. Barlow stays in `site/fonts` only for the videos.
 - **The website's pictures are taken by `site/_pictures.py`** from the demo dashboards. What the picture of a seen screen shows is the videos' made-up desktop, put into the real page, not a recorded connection.
+
+### 2027-01-01: Rust 1.100.0 (user decision)
+The pin moved from 1.97.1 to 1.100.0 everywhere at once (`rust-toolchain.toml`, `rust-version`, the Docker image of `cargo xtask dist` and of the cross-network test), because GPUI 0.3 does not compile with 1.97.1. One version for the whole project, not a second one for the desktop app alone.
+
+### 2027-01-01: The desktop app starts with GPUI, through the `spawn` command (user decision on GPUI)
+- **GPUI 0.3 from crates.io,** the toolkit Rustyfiles uses in a fork of its own. The user saw the trial and said to go on.
+- **The app calls the installed `spawn` program** and reads its `--json` documents, instead of using `spawn-cli` or the HTTPS API itself. It never sees a key, every command goes through the same checks and the same audit rows as in a terminal, and no crate rule (G1) is touched. Cost: a short-lived process for each question, one or two every 3 seconds while the window is open.
+- **Tickets are read only when the app opens and when somebody opens that page,** because each reading is an audit row.
+- **It stays in `prototypes/desktop`,** outside the workspace and the setup files, until the user signs off its crate in guard G1. What it cannot do yet opens the dashboard; connecting copies the code first.

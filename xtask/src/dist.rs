@@ -24,7 +24,7 @@ use std::{
 use crate::workspace_root;
 
 const MAGIC: &[u8; 8] = b"SPWNBDL1";
-const RUST_IMAGE: &str = "rust:1.97.1";
+const RUST_IMAGE: &str = "rust:1.100.0";
 /// The build stamp's bundle entry; `spawn` reads it as
 /// `spawn_orchestrator::setup::BUILD_ENTRY`, so a double-clicked setup can
 /// tell whether it is newer than the installed program.
@@ -134,7 +134,7 @@ fn linux_agent(root: &Path) -> Result<Vec<u8>, String> {
             "/src",
             // Use the image's toolchain as is, so the build never goes online for it.
             "-e",
-            "RUSTUP_TOOLCHAIN=1.97.1",
+            "RUSTUP_TOOLCHAIN=1.100.0",
         ])
         .arg(RUST_IMAGE)
         .args([

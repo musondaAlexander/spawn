@@ -2,7 +2,7 @@
 
 What changes for people who use Spawn, newest version first. Versions follow [semantic versioning](https://semver.org); before 1.0, any version may change how things work.
 
-## Next version
+## 0.6.3
 
 - **A new look** for the dashboard, the Spawn window and the icon: neutral colours, light and dark, a clearer typeface, and green only for what is connected. Nothing works differently.
 - The bar on a screen that somebody sees is a stronger green, so that it is noticed on any desktop.

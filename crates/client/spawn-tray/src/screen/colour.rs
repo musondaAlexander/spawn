@@ -15,7 +15,7 @@ pub(super) fn to_nv12(bgra: &[u8], pitch: usize, width: usize, nv12: &mut [u8]) 
         )
     };
     for (row, to) in bgra.chunks_exact(pitch).zip(light.chunks_exact_mut(width)) {
-        for (pixel, to) in row.chunks_exact(4).zip(to) {
+        for (pixel, to) in row.as_chunks::<4>().0.iter().zip(to) {
             let (b, g, r) = parts(pixel);
             *to = clamp((16 * b + 157 * g + 47 * r + 4224) >> 8);
         }
@@ -24,7 +24,7 @@ pub(super) fn to_nv12(bgra: &[u8], pitch: usize, width: usize, nv12: &mut [u8]) 
         .chunks_exact(pitch * 2)
         .zip(colours.chunks_exact_mut(width))
     {
-        for (pixel, to) in row.chunks_exact(8).zip(to.chunks_exact_mut(2)) {
+        for (pixel, to) in row.as_chunks::<8>().0.iter().zip(to.as_chunks_mut::<2>().0) {
             let (b, g, r) = parts(pixel);
             to[0] = clamp((112 * b - 86 * g - 26 * r + 32896) >> 8);
             to[1] = clamp((-10 * b - 102 * g + 112 * r + 32896) >> 8);

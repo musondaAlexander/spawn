@@ -190,7 +190,7 @@ Starting is cheap with an agent; finishing is the scarce resource. These rules p
 
 | Directive | Concrete Choice for This Project |
 |---|---|
-| Language / framework | Rust 1.97.1 (pinned, `rust-toolchain.toml`), edition 2024 · `tokio` · `iroh` (node transport: QUIC dialled by public key, NAT traversal, relay fallback; replaced `quinn` 2026-12-14) · `axum` (HTTPS API + dashboard) |
+| Language / framework | Rust 1.100.0 (pinned, `rust-toolchain.toml`), edition 2024 · `tokio` · `iroh` (node transport: QUIC dialled by public key, NAT traversal, relay fallback; replaced `quinn` 2026-12-14) · `axum` (HTTPS API + dashboard) |
 | Formatter | `rustfmt` — `cargo fmt --all --check` |
 | Static analyzer | `cargo clippy --workspace --all-targets -- -D warnings` with `[workspace.lints]` · `cargo-deny` (advisories, licenses, bans, sources) |
 | Test framework | `cargo test` / `cargo-nextest` · `proptest` · `insta` (JSON snapshots) · docker-compose e2e · `cargo-fuzz` (frame decoder) |

@@ -23,7 +23,7 @@ macOS can only be tested in CI (there is no local Mac).
 
 | Directive | Concrete choice for Spawn |
 |---|---|
-| Language / framework | Rust 1.97.1 (pinned in `rust-toolchain.toml`), edition 2024 · `tokio` · `iroh` (node transport, QUIC; `quinn` until the iroh sprint) · `axum` (API and dashboard) |
+| Language / framework | Rust 1.100.0 (pinned in `rust-toolchain.toml`), edition 2024 · `tokio` · `iroh` (node transport, QUIC; `quinn` until the iroh sprint) · `axum` (API and dashboard) |
 | Formatter | `rustfmt` (`cargo fmt --check` in CI) |
 | Static analyzer | `clippy -D warnings` with `[workspace.lints]` (clippy::all plus selected pedantic; `unsafe_code = "deny"` by default and allowed per module only with a recorded reason) · `cargo-deny` (advisories, licenses, bans, sources) |
 | Test framework | `cargo test` / `cargo-nextest` · `proptest` (protocol round trips) · `insta` (snapshots of `--json` output, so the schema stays stable) · Docker-compose e2e · `cargo-fuzz` on the frame decoder (later, Linux CI) |
@@ -185,7 +185,7 @@ I draft each one in the sprint listed, you review it line by line, and then it i
 ## 10. Stated assumptions (AGENT §5.3)
 
 - A1: Edition **2024** instead of the spec's 2021. It is the current `cargo new` default and has been stable since Rust 1.85.
-- A2: Toolchain pinned to 1.97.1. Bumps are deliberate and recorded.
+- A2: Toolchain pinned to 1.100.0 (1.97.1 until 2027-01-01). Bumps are deliberate and recorded.
 - A3: ~~License stays "Proprietary" (spec §13).~~ Apache-2.0 since 2026-12-24 (DECISIONS.md).
 - A4: Linux is tested locally through Docker. macOS is tested only in CI.
 
@@ -508,26 +508,28 @@ Goal: a person can be allowed at a computer for good, so that nobody has to acce
 ### One professional look (2027-01-01), asked for by the user
 - **Displaces:** the start of 0.7.
 - ✅ Website, dashboard, Spawn window and icon in one neutral palette, light and dark. Reasons in DECISIONS.md.
-- **Publish in this order:** a release first, then the website. Its pictures show the new look, which 0.6.2 does not have.
+- **0.6.3** has it. **Publish in this order:** the release first, then the website. Its pictures show the new look, which 0.6.2 does not have.
 - **Human-eyes for the user:** the content security policy and the two font routes in `spawn-orch-web` `dashboard/mod.rs`.
 - **Not done:** the videos still have the old colours.
 
-### Spawn as a desktop app (2027-01-01): explored for the user, awaiting approval
-The user wants a desktop version with a UI as good as Rustyfiles'. That one is written in Rust with GPUI, the toolkit of the Zed editor (its own fork of it). `prototypes/desktop` is a trial with GPUI 0.3 from crates.io and made-up computers; its pictures are beside it.
+### Spawn as a desktop app (2027-01-01): started, with GPUI, on the user's word
+The user wants a desktop version with a UI as good as Rustyfiles'. That one is written in Rust with GPUI, the toolkit of the Zed editor (its own fork of it). `prototypes/desktop` is a trial with GPUI 0.3 from crates.io; its pictures are beside it.
 
 | Way | For it | Against it |
 |---|---|---|
-| **GPUI** (proposed) | A real native window, looks as it should, Rust only, Apache-2.0, the trial took about 900 lines | Needs Rust 1.100 (we are pinned to 1.97.1). Young: 0.3 came out in December 2026. A second interface beside the dashboard, which the server edition still needs. Its video surface is for macOS only, so *View screen* needs a solution of its own on Windows |
+| **GPUI** (chosen) | A real native window, looks as it should, Rust only, Apache-2.0, the trial took about 900 lines | Needs Rust 1.100 (ours since 2027-01-01). Young: 0.3 came out in December 2026. A second interface beside the dashboard, which the server edition still needs. Its video surface is for macOS only, so *View screen* needs a solution of its own on Windows |
 | A window around the dashboard (WebView2) | Everything works from the first day, also the screen | Still a web page in a window. Linux has another browser engine |
 | egui, as in the Spawn window | In the tree already | Text and layout stay behind the other two |
 
-**Proposed order:**
-1. Computers, connecting by code, running commands with live output. The HTTPS API has the first and the last; connecting by code is only in the dashboard, so it needs a new route (guard G7, for the user's sign-off).
-2. Tickets, activity, notices from Windows when somebody asks for help.
+**Order:**
+1. Computers ✅, running commands with live output, *Stop* and history ✅. Connecting by code opens the dashboard with the code on the clipboard: doing it in the app needs a new route in the HTTPS API (guard G7, for the user's sign-off).
+2. Tickets, read, answered and closed ✅. Still to come: activity, notices from Windows when somebody asks for help.
 3. Files and the assistant. Until then, and for the screen, its buttons open the dashboard.
 4. The screen: Windows' own decoder, drawn by the app. To be tried before it is promised.
 
-- **Needs the user:** the choice, the newer Rust for the whole project or for the app alone, guard G1 for the new crate, and whether this goes before 0.7.
+- **Tried on this PC (2027-01-01)** against the demo's real agents: the list, health, history, a command, output as it comes, *Stop*, a failing command. Light and dark were looked at. The ticket pages were tried with a stand-in for `spawn` that gives the published documents. **Not tried:** Linux, a ticket from a real person, two real computers.
+- **Human-eyes for the user:** `prototypes/desktop/src/spawn.rs`, which runs the commands.
+- **Needs the user:** guard G1 (a crate for the app in the workspace, which brings it into the setup files) and guard G7 (the route for connecting by code).
 
 ### From an early release to a finished support tool (2026-12-31): proposed, awaiting approval
 The user wants Spawn as complete as Strict (strict.ai), and said that Spawn is built around support. So no build runners: what follows is what a person needs before trusting Spawn with a stranger's computer, and what a team needs before relying on it.

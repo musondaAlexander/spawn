@@ -28,8 +28,8 @@ members = [
 
 [workspace.package]
 edition = "2024"
-version = "0.6.2"
-rust-version = "1.97"
+version = "0.6.3"
+rust-version = "1.100"
 license = "Apache-2.0"
 repository = "https://github.com/musondaAlexander/spawn"
 publish = false
@@ -46,14 +46,11 @@ spawn-orch-registry  = { path = "crates/server/spawn-orch-registry" }
 spawn-orch-policy    = { path = "crates/server/spawn-orch-policy" }
 spawn-orch-relay     = { path = "crates/server/spawn-orch-relay" }
 spawn-orch-scheduler = { path = "crates/server/spawn-orch-scheduler" }
-spawn-orch-artifacts = { path = "crates/server/spawn-orch-artifacts" }
 spawn-orch-tickets   = { path = "crates/server/spawn-orch-tickets" }
 spawn-orch-assistant = { path = "crates/server/spawn-orch-assistant" }
 spawn-orch-web       = { path = "crates/server/spawn-orch-web" }
-# Test-only edges: end-to-end tests run a real agent, and the CLI's tests
-# run against an in-process orchestrator.
+# Test-only edge: end-to-end tests run a real agent.
 spawn-agent          = { path = "crates/client/spawn-agent" }
-spawn-orchestrator   = { path = "crates/controller/spawn-orchestrator" }
 
 # External (versions verified against crates.io on 2026-12-07; add others per sprint)
 anyhow             = "1.0.105"
