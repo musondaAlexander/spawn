@@ -4,7 +4,7 @@ Send files to a computer you support and fetch files from it, by drag and drop. 
 
 ## From your dashboard
 1. Open the computer and choose *Files*.
-2. Drop files or whole folders on the green area, or use *Choose files*. They go to the folder that is open below it, at first **Spawn Files**.
+2. Drop files or whole folders on the dark area, or use *Choose files*. They go to the folder that is open below it, at first **Spawn Files**.
 3. To fetch a file, choose it in the list. In Edge and Chrome you can also drag it from the list to your desktop.
 
 You can open other folders and drives of that computer too. While you see its screen, drop files on the picture: they go to Spawn Files.

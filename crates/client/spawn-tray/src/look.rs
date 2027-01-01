@@ -1,7 +1,7 @@
 //! How the window looks: the dashboard's colours and type (`app.css`), so
 //! both ends of a support call look like one product. The one loud element
-//! is the display at the top, coloured like a desk phone's caller display;
-//! everything else is quiet.
+//! is the display at the top, dark like a switched-on device; everything else
+//! is quiet.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -20,14 +20,18 @@ pub(crate) const MIN_SIZE: Vec2 = egui::vec2(380.0, 540.0);
 const COLUMN: f32 = 620.0;
 /// Space at the sides.
 pub(crate) const MARGIN: i8 = 28;
+/// How round a button's corners are.
+const ROUND: u8 = 12;
 
 pub(crate) struct Colours {
     pub ground: Color32,
     pub ink: Color32,
     pub soft: Color32,
     pub rule: Color32,
+    pub edge: Color32,
     pub lcd: Color32,
     pub lcd_ink: Color32,
+    pub lcd_edge: Color32,
     pub action: Color32,
     pub action_ink: Color32,
     pub live: Color32,
@@ -40,29 +44,33 @@ const fn rgb(hex: u32) -> Color32 {
 }
 
 static LIGHT: Colours = Colours {
-    ground: rgb(0x00f3_f5f1),
-    ink: rgb(0x001c_2a20),
-    soft: rgb(0x0055_635a),
-    rule: rgb(0x00d3_dace),
-    lcd: rgb(0x00c4_d6ad),
-    lcd_ink: rgb(0x001c_2a20),
-    action: rgb(0x001c_2a20),
+    ground: rgb(0x00f5_f5f5),
+    ink: rgb(0x0017_181a),
+    soft: rgb(0x0055_585d),
+    rule: rgb(0x00df_e0e2),
+    edge: rgb(0x00c4_c6ca),
+    lcd: rgb(0x0017_181a),
+    lcd_ink: rgb(0x00f2_f3f4),
+    lcd_edge: rgb(0x004d_5056),
+    action: rgb(0x0017_181a),
     action_ink: rgb(0x00ff_ffff),
-    live: rgb(0x0017_693b),
-    bad: rgb(0x00a5_2a1a),
+    live: rgb(0x0013_7a45),
+    bad: rgb(0x00b3_261e),
 };
 
 static DARK: Colours = Colours {
-    ground: rgb(0x0012_1713),
-    ink: rgb(0x00e6_ece3),
-    soft: rgb(0x00a5_b1a7),
-    rule: rgb(0x0034_4038),
-    lcd: rgb(0x00a9_bd90),
-    lcd_ink: rgb(0x001c_2a20),
-    action: rgb(0x00db_e7cb),
-    action_ink: rgb(0x001c_2a20),
-    live: rgb(0x007c_cf98),
-    bad: rgb(0x00f0_917f),
+    ground: rgb(0x000d_0e0f),
+    ink: rgb(0x00ee_eff0),
+    soft: rgb(0x00a3_a7ad),
+    rule: rgb(0x002a_2c2f),
+    edge: rgb(0x0045_484d),
+    lcd: rgb(0x001b_1d1f),
+    lcd_ink: rgb(0x00f2_f3f4),
+    lcd_edge: rgb(0x004d_5056),
+    action: rgb(0x00f2_f3f4),
+    action_ink: rgb(0x0017_181a),
+    live: rgb(0x0052_c98a),
+    bad: rgb(0x00ff_8f84),
 };
 
 /// The colours for the light or dark mode Windows is in.
@@ -78,7 +86,7 @@ fn family(name: &str) -> FontFamily {
     FontFamily::Name(name.into())
 }
 
-/// Figures and headings (Bahnschrift, the road sign typeface).
+/// Figures and headings.
 fn digits(size: f32) -> FontId {
     FontId::new(size, family("digits"))
 }
@@ -119,9 +127,9 @@ fn set_fonts(ctx: &Context) -> bool {
     );
     add(
         "digits",
-        load(&["bahnschrift.ttf", "seguisb.ttf"]).map(|data| {
+        load(&["SegUIVar.ttf", "seguisb.ttf"]).map(|data| {
             data.tweak(FontTweak {
-                coords: VariationCoords::new([(b"wght", 600.0)]),
+                coords: VariationCoords::new([(b"wght", 600.0), (b"opsz", 36.0)]),
                 ..FontTweak::default()
             })
         }),
@@ -226,8 +234,8 @@ pub(crate) fn number_field(
     visuals.extreme_bg_color = colours.lcd;
     visuals.selection.stroke = Stroke::new(2.0, colours.lcd_ink);
     visuals.text_cursor.stroke = Stroke::new(2.0, colours.lcd_ink);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, colours.lcd_ink);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, colours.lcd_ink);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, colours.lcd_edge);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, colours.lcd_edge);
     let field = ui
         .add(
             egui::TextEdit::singleline(typed)
@@ -286,7 +294,7 @@ pub(crate) fn said(ui: &mut Ui, words: &str, theirs: bool) {
     Frame::new()
         .fill(fill)
         .stroke(Stroke::new(1.0, if theirs { fill } else { colours.rule }))
-        .corner_radius(CornerRadius::same(6))
+        .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -303,7 +311,7 @@ pub(crate) fn message_field(ui: &mut Ui, label: &Response, typed: &mut String, e
         visuals.extreme_bg_color = colours.ground;
         visuals.selection.stroke = Stroke::new(2.0, colours.live);
         visuals.text_cursor.stroke = Stroke::new(2.0, colours.ink);
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, colours.soft);
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, colours.edge);
         ui.add_enabled(
             enabled,
             egui::TextEdit::multiline(typed)
@@ -339,8 +347,8 @@ pub(crate) fn button(ui: &mut Ui, kind: Kind, words: &str, width: f32, enabled: 
     let colours = colours(ui);
     let (fill, ink, line) = match kind {
         Kind::Main => (colours.action, colours.action_ink, colours.action),
-        Kind::Plain | Kind::Restore => (Color32::TRANSPARENT, colours.ink, colours.ink),
-        Kind::OnDisplay => (Color32::TRANSPARENT, colours.lcd_ink, colours.lcd_ink),
+        Kind::Plain | Kind::Restore => (Color32::TRANSPARENT, colours.ink, colours.edge),
+        Kind::OnDisplay => (Color32::TRANSPARENT, colours.lcd_ink, colours.lcd_edge),
         Kind::Danger => (Color32::TRANSPARENT, colours.bad, colours.bad),
         Kind::Quiet => (Color32::TRANSPARENT, colours.soft, Color32::TRANSPARENT),
     };
@@ -363,7 +371,7 @@ pub(crate) fn button(ui: &mut Ui, kind: Kind, words: &str, width: f32, enabled: 
     let button = Button::new(label)
         .fill(fill)
         .stroke(Stroke::new(1.0, line))
-        .corner_radius(CornerRadius::same(6))
+        .corner_radius(CornerRadius::same(ROUND))
         .min_size(egui::vec2(width, height));
     // A button of a set width has its words in the middle; in a row they
     // are already, and the button grows to fit them.
@@ -381,12 +389,12 @@ pub(crate) fn button(ui: &mut Ui, kind: Kind, words: &str, width: f32, enabled: 
         let ring = if kind == Kind::OnDisplay {
             colours.lcd_ink
         } else {
-            colours.live
+            colours.ink
         };
         ui.painter().rect_stroke(
             response.rect.expand(3.0),
-            CornerRadius::same(8),
-            Stroke::new(3.0, ring),
+            CornerRadius::same(ROUND + 3),
+            Stroke::new(2.0, ring),
             StrokeKind::Middle,
         );
     }
@@ -450,9 +458,9 @@ pub(crate) fn rule(ui: &mut Ui) {
 /// three figures on it. `lit` is how it looks while someone is connected.
 pub(crate) fn icon(size: u32, lit: bool) -> IconData {
     let (case, screen, marks): ([u8; 3], [u8; 3], [u8; 3]) = if lit {
-        ([0x1c, 0x2a, 0x20], [0x5f, 0xd0, 0x85], [0x0b, 0x2a, 0x17])
+        ([0x17, 0x18, 0x1a], [0x52, 0xc9, 0x8a], [0x0b, 0x2a, 0x17])
     } else {
-        ([0x1c, 0x2a, 0x20], [0xc4, 0xd6, 0xad], [0x1c, 0x2a, 0x20])
+        ([0x17, 0x18, 0x1a], [0xf2, 0xf3, 0xf4], [0x17, 0x18, 0x1a])
     };
     // Coordinates are those of the 32-unit drawing; four samples a pixel
     // give smooth edges.
@@ -462,7 +470,7 @@ pub(crate) fn icon(size: u32, lit: bool) -> IconData {
         dx * dx + dy * dy <= radius * radius
     };
     let colour_at = |x: f32, y: f32| {
-        if !inside(x, y, 0.0, 0.0, 32.0, 32.0, 6.0) {
+        if !inside(x, y, 0.0, 0.0, 32.0, 32.0, 7.0) {
             None
         } else if [8.0, 14.0, 20.0]
             .iter()
@@ -517,7 +525,7 @@ mod tests {
                 <[u8; 4]>::try_from(&icon.rgba[start..start + 4]).unwrap()
             };
             assert_eq!(at(0, 0)[3], 0, "round corners");
-            assert_eq!(at(2, 16), [0x1c, 0x2a, 0x20, 255], "the case");
+            assert_eq!(at(2, 16), [0x17, 0x18, 0x1a, 255], "the case");
             assert_ne!(at(6, 16), at(2, 16), "the display");
             assert_ne!(at(10, 16), at(6, 16), "a figure on it");
         }

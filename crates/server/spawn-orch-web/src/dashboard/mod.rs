@@ -69,7 +69,7 @@ const MAX_FORM: usize = 128 * 1024;
 const SECURITY_HEADERS: [(header::HeaderName, &str); 7] = [
     (
         header::CONTENT_SECURITY_POLICY,
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; \
          connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     ),
     (header::X_FRAME_OPTIONS, "DENY"),
@@ -579,6 +579,22 @@ async fn icon() -> Response {
         .into_response()
 }
 
+async fn font() -> Response {
+    (
+        [(header::CONTENT_TYPE, "font/woff2")],
+        include_bytes!("../../assets/geist.woff2").as_slice(),
+    )
+        .into_response()
+}
+
+async fn code_font() -> Response {
+    (
+        [(header::CONTENT_TYPE, "font/woff2")],
+        include_bytes!("../../assets/geist-mono.woff2").as_slice(),
+    )
+        .into_response()
+}
+
 async fn script() -> Response {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
@@ -662,6 +678,8 @@ pub fn dashboard_router(dashboard: Dashboard) -> Router {
         .route("/assets/screen.js", get(screen_script))
         .route("/assets/files.js", get(files_script))
         .route("/assets/icon.svg", get(icon))
+        .route("/assets/geist.woff2", get(font))
+        .route("/assets/geist-mono.woff2", get(code_font))
         .merge(signed)
         .layer(
             ServiceBuilder::new()

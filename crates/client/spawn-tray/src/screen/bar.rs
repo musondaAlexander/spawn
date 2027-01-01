@@ -31,9 +31,10 @@ use windows::{
     core::{HSTRING, PCWSTR, Result, w},
 };
 
-/// The display's colours, as in the Spawn window (blue, green, red).
-const GROUND: COLORREF = COLORREF(0x00AD_D6C4);
-const INK: COLORREF = COLORREF(0x0020_2A1C);
+/// The green that stands for a connection everywhere in Spawn (blue, green,
+/// red): it has to be noticed on any desktop.
+const GROUND: COLORREF = COLORREF(0x008A_C952);
+const INK: COLORREF = COLORREF(0x0014_1F0B);
 
 pub(super) fn words(who: &str, control: bool) -> String {
     let who = if who.is_empty() { "Support" } else { who };
