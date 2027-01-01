@@ -58,7 +58,7 @@ impl Dragged {
 struct Ghost(SharedString);
 
 impl Render for Ghost {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         div()
             .px(px(12.))
@@ -94,28 +94,16 @@ pub struct Files {
 /// Places of this computer to start from.
 fn places() -> Vec<(String, PathBuf)> {
     let known = [
-        ("Desktop", dirs::desktop_dir()),
-        ("Documents", dirs::document_dir()),
-        ("Downloads", dirs::download_dir()),
-        ("Home", dirs::home_dir()),
+        ("Desktop", crate::folders::desktop()),
+        ("Documents", crate::folders::documents()),
+        ("Downloads", crate::folders::downloads()),
+        ("Home", crate::folders::home()),
     ];
     let mut places: Vec<(String, PathBuf)> = known
         .into_iter()
         .filter_map(|(name, path)| Some((name.to_owned(), path?)))
         .collect();
-    #[cfg(windows)]
-    {
-        // SAFETY: takes nothing and gives one bit for each letter.
-        let letters = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
-        for (at, letter) in ('A'..='Z').enumerate() {
-            if letters & (1 << at) != 0 {
-                let drive = format!("{letter}:\\");
-                places.push((drive.clone(), drive.into()));
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    places.push(("/".to_owned(), "/".into()));
+    places.extend(crate::folders::drives().map(|drive| (drive.clone(), drive.into())));
     places
 }
 
@@ -131,16 +119,10 @@ fn age(at: SystemTime) -> String {
     format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
 }
 
-#[cfg(windows)]
 fn is_hidden(about: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
     about.file_attributes() & HIDDEN_OR_SYSTEM != 0
-}
-
-#[cfg(not(windows))]
-fn is_hidden(_: &fs::Metadata) -> bool {
-    false
 }
 
 fn read(path: PathBuf) -> Folder {
@@ -184,7 +166,7 @@ fn read(path: PathBuf) -> Folder {
 }
 
 impl Files {
-    pub fn new(way: Way, id: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, id: String, cx: &mut Context<'_, Self>) -> Self {
         cx.subscribe(&way.transfers, |page, _, _: &Arrived, cx| {
             page.look_here(page.here.path.clone(), cx);
             let folder = page.there.as_ref().map(|there| there.folder.clone());
@@ -194,8 +176,8 @@ impl Files {
         // Another folder to start in, for trying this.
         let start = std::env::var_os("SPAWN_FOLDER")
             .map(PathBuf::from)
-            .or_else(dirs::download_dir)
-            .or_else(dirs::home_dir)
+            .or_else(crate::folders::downloads)
+            .or_else(crate::folders::home)
             .unwrap_or_else(|| PathBuf::from("/"));
         let mut page = Self {
             way,
@@ -215,7 +197,7 @@ impl Files {
         page
     }
 
-    fn look_here(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    fn look_here(&mut self, path: PathBuf, cx: &mut Context<'_, Self>) {
         work(
             cx,
             move || read(path),
@@ -231,7 +213,7 @@ impl Files {
     }
 
     /// Opens a folder there (percent-encoded), or the shared one.
-    fn look_there(&mut self, folder: Option<String>, cx: &mut Context<Self>) {
+    fn look_there(&mut self, folder: Option<String>, cx: &mut Context<'_, Self>) {
         self.asking = true;
         let door = self.way.door.clone();
         let path = folder.map_or_else(
@@ -262,7 +244,7 @@ impl Files {
 
     /// Sends files of this computer into a folder there; the open one if
     /// none is named.
-    fn send(&mut self, paths: Vec<PathBuf>, folder: Option<String>, cx: &mut Context<Self>) {
+    fn send(&mut self, paths: Vec<PathBuf>, folder: Option<String>, cx: &mut Context<'_, Self>) {
         let Some(there) = &self.there else { return };
         let folder = folder.unwrap_or_else(|| there.folder.clone());
         let (door, id, name) = (self.way.door.clone(), self.id.clone(), there.name.clone());
@@ -272,7 +254,7 @@ impl Files {
     }
 
     /// Fetches files of the other computer into a folder here.
-    fn fetch(&mut self, items: Vec<There>, into: &Path, cx: &mut Context<Self>) {
+    fn fetch(&mut self, items: Vec<There>, into: &Path, cx: &mut Context<'_, Self>) {
         let Some(there) = &self.there else { return };
         let (door, id, name) = (self.way.door.clone(), self.id.clone(), there.name.clone());
         self.way.transfers.update(cx, |transfers, cx| {
@@ -301,7 +283,7 @@ impl Files {
         at: usize,
         (name, detail, folder): (&str, &str, bool),
         look: &Look,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
         let picked = if ours {
             &self.picked_here
@@ -378,7 +360,7 @@ impl Files {
     }
 
     /// Opens a folder that was clicked twice. A file is moved across.
-    fn enter(&mut self, ours: bool, at: usize, cx: &mut Context<Self>) {
+    fn enter(&mut self, ours: bool, at: usize, cx: &mut Context<'_, Self>) {
         if ours {
             let Some(row) = self.here.rows.get(at).cloned() else {
                 return;
@@ -473,7 +455,7 @@ impl Files {
             .child(icon(name, look.soft))
     }
 
-    fn here(&self, look: &Look, cx: &mut Context<Self>) -> Div {
+    fn here(&self, look: &Look, cx: &mut Context<'_, Self>) -> Div {
         let places = places()
             .into_iter()
             .enumerate()
@@ -551,7 +533,7 @@ impl Files {
         )
     }
 
-    fn there(&self, look: &Look, cx: &mut Context<Self>) -> Div {
+    fn there(&self, look: &Look, cx: &mut Context<'_, Self>) -> Div {
         let Some(there) = &self.there else {
             return panel(look)
                 .flex_1()
@@ -679,7 +661,7 @@ fn item(row: &desk::FileRow) -> There {
 }
 
 impl Render for Files {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let name = self
             .there

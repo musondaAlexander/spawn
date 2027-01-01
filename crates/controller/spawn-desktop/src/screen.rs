@@ -89,7 +89,6 @@ fn hear(
     slot: &Slot,
     tell: &UnboundedSender<Heard>,
 ) -> Result<(), String> {
-    #[cfg(windows)]
     let mut decoder = {
         crate::video::prepare().map_err(|err| err.to_string())?;
         crate::video::Decoder::new().map_err(|err| {
@@ -114,11 +113,9 @@ fn hear(
             // 1 for a whole picture, its number, then the picture.
             Ok(Message::Binary(bytes)) if bytes.len() > 5 => {
                 let number = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
-                #[cfg(windows)]
                 let picture = decoder
                     .decode(&bytes[5..], size.0, size.1)
                     .map_err(|err| format!("The picture could not be shown ({err})."))?;
-                #[cfg(windows)]
                 if let Some(picture) = picture
                     && let Some(image) = image(picture)
                 {
@@ -128,8 +125,6 @@ fn hear(
                         return Ok(());
                     }
                 }
-                #[cfg(not(windows))]
-                let _ = (slot, size);
                 if say.send(Say::Shown(number)).is_err() {
                     return Ok(());
                 }
@@ -140,7 +135,6 @@ fn hear(
     }
 }
 
-#[cfg(windows)]
 fn image(picture: crate::video::Picture) -> Option<Arc<RenderImage>> {
     let (width, height) = (picture.width, picture.height);
     // GPUI takes blue first, as the decoder gives it, in this container.
@@ -219,7 +213,7 @@ pub struct Screen {
 }
 
 impl Screen {
-    pub fn new(way: Way, id: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, id: String, cx: &mut Context<'_, Self>) -> Self {
         let monitors = cx.new(|_| Select::new(Vec::new()));
         cx.subscribe(&monitors, |page, select, _: &Chosen, cx| {
             if let Ok(monitor) = select.read(cx).value().parse() {
@@ -269,7 +263,7 @@ impl Screen {
     }
 
     /// Asks to see it, from the start.
-    fn ask(&mut self, cx: &mut Context<Self>) {
+    fn ask(&mut self, cx: &mut Context<'_, Self>) {
         self.stage = Stage::Connecting;
         self.allowed = false;
         self.control = false;
@@ -299,7 +293,7 @@ impl Screen {
         .detach();
     }
 
-    fn heard(&mut self, heard: Heard, cx: &mut Context<Self>) {
+    fn heard(&mut self, heard: Heard, cx: &mut Context<'_, Self>) {
         match heard {
             Heard::Picture => {
                 let new = self
@@ -407,7 +401,7 @@ impl Screen {
         self.tell(Say::LetGo);
     }
 
-    fn set_control(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_control(&mut self, on: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.let_go();
         self.control = on && self.allowed;
         if self.control {
@@ -416,7 +410,7 @@ impl Screen {
         cx.notify();
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<'_, Self>) {
         if !self.control {
             return;
         }
@@ -431,7 +425,7 @@ impl Screen {
         }
     }
 
-    fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
         if self.control {
             cx.stop_propagation();
             for say in key(&event.keystroke, false) {
@@ -440,7 +434,12 @@ impl Screen {
         }
     }
 
-    fn modifiers(&mut self, event: &ModifiersChangedEvent, _: &mut Window, _: &mut Context<Self>) {
+    fn modifiers(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        _: &mut Window,
+        _: &mut Context<'_, Self>,
+    ) {
         if !self.control {
             return;
         }
@@ -450,7 +449,7 @@ impl Screen {
         self.held = event.modifiers;
     }
 
-    fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
         if !self.control {
             return;
         }
@@ -470,14 +469,14 @@ impl Screen {
         }
     }
 
-    fn drop_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    fn drop_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<'_, Self>) {
         let (door, id, name) = (self.way.door.clone(), self.id.clone(), self.name.clone());
         self.way.transfers.update(cx, |transfers, cx| {
             transfers.send(&door, &id, &name, "", paths, cx);
         });
     }
 
-    fn leave(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn leave(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
         if window.is_fullscreen() {
             window.toggle_fullscreen();
         }
@@ -485,7 +484,7 @@ impl Screen {
         self.way.go(Place::Computer(self.id.clone()), cx);
     }
 
-    fn bar(&self, look: &Look, full: bool, cx: &mut Context<Self>) -> Div {
+    fn bar(&self, look: &Look, full: bool, cx: &mut Context<'_, Self>) -> Div {
         let live = matches!(self.stage, Stage::Live);
         let (words, colour) = match &self.stage {
             Stage::Connecting => ("Connecting", look.busy),
@@ -578,7 +577,7 @@ impl Screen {
     }
 
     /// In front of the picture: what is happening while there is none.
-    fn curtain(&self, look: &Look, cx: &mut Context<Self>) -> Option<Div> {
+    fn curtain(&self, look: &Look, cx: &mut Context<'_, Self>) -> Option<Div> {
         let (title, text, again) = match &self.stage {
             Stage::Live if self.picture.is_some() => return None,
             Stage::Live => (
@@ -727,7 +726,7 @@ fn number(key: &str) -> Option<u8> {
 }
 
 impl Render for Screen {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         for old in self.old.drain(..) {
             let _ = window.drop_image(old);

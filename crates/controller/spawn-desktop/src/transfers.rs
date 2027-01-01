@@ -167,7 +167,7 @@ impl Transfers {
         name: &str,
         folder: &str,
         paths: Vec<PathBuf>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         for path in paths {
             let course = Arc::new(Course::default());
@@ -199,7 +199,7 @@ impl Transfers {
         name: &str,
         items: Vec<There>,
         into: &Path,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         for item in items {
             let course = Arc::new(Course::default());
@@ -217,7 +217,7 @@ impl Transfers {
         }
     }
 
-    fn add(&mut self, name: String, to: String, course: &Arc<Course>, cx: &mut Context<Self>) {
+    fn add(&mut self, name: String, to: String, course: &Arc<Course>, cx: &mut Context<'_, Self>) {
         self.batches.push(Batch {
             name,
             to,
@@ -451,7 +451,7 @@ pub fn safe_name(name: &str) -> String {
 }
 
 impl Render for Transfers {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         if self.batches.is_empty() {
             return div().id("transfers");

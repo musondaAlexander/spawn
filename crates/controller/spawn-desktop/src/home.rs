@@ -37,7 +37,7 @@ pub struct Home {
 }
 
 impl Home {
-    pub fn new(way: Way, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, cx: &mut Context<'_, Self>) -> Self {
         let find = cx.new(|cx| TextInput::new("Find by name, person or code", cx));
         cx.observe(&find, |_, _, cx| cx.notify()).detach();
         Self {
@@ -53,12 +53,12 @@ impl Home {
         }
     }
 
-    pub fn set(&mut self, now: desk::Home, cx: &mut Context<Self>) {
+    pub fn set(&mut self, now: desk::Home, cx: &mut Context<'_, Self>) {
         self.now = Some(now);
         cx.notify();
     }
 
-    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
         let key = event.keystroke.key.as_str();
         if key == "enter" {
             self.connect(cx);
@@ -78,7 +78,7 @@ impl Home {
         cx.notify();
     }
 
-    fn connect(&mut self, cx: &mut Context<Self>) {
+    fn connect(&mut self, cx: &mut Context<'_, Self>) {
         if self.typed.len() != 9 || self.calling {
             return;
         }
@@ -130,7 +130,7 @@ impl Home {
         row
     }
 
-    fn display(&self, look: &Look, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn display(&self, look: &Look, window: &Window, cx: &mut Context<'_, Self>) -> Div {
         let whole = self.typed.len() == 9 && !self.calling;
         let help = self.wrong.clone().unwrap_or_else(|| {
             "Nine digits, shown in the Spawn window on their computer.".to_owned()
@@ -210,7 +210,7 @@ impl Home {
         at: usize,
         computer: &desk::Computer,
         look: &Look,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
         let id = computer.id.clone();
         let live = computer.state.class == "live";
@@ -300,7 +300,7 @@ impl Home {
             }))
     }
 
-    fn waiting(&self, now: &desk::Home, look: &Look, cx: &mut Context<Self>) -> Option<Div> {
+    fn waiting(&self, now: &desk::Home, look: &Look, cx: &mut Context<'_, Self>) -> Option<Div> {
         if now.waiting.is_empty() {
             return None;
         }
@@ -356,7 +356,7 @@ impl Home {
 }
 
 impl Render for Home {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         if std::mem::take(&mut self.fresh) {
             window.focus(&self.code, cx);
@@ -396,7 +396,7 @@ impl Render for Home {
         } else {
             None
         };
-        let choice = |show: Show, name: &'static str, cx: &mut Context<Self>| {
+        let choice = |show: Show, name: &'static str, cx: &mut Context<'_, Self>| {
             let here = self.show == show;
             div()
                 .id(name)
@@ -491,7 +491,7 @@ pub struct Call {
 }
 
 impl Call {
-    pub fn new(way: Way, id: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, id: String, cx: &mut Context<'_, Self>) -> Self {
         let mut call = Self {
             way,
             id,
@@ -503,7 +503,7 @@ impl Call {
         call
     }
 
-    fn look(&mut self, cx: &mut Context<Self>) {
+    fn look(&mut self, cx: &mut Context<'_, Self>) {
         if self.asking || self.now.as_ref().is_some_and(|now| now.finished) {
             return;
         }
@@ -523,7 +523,7 @@ impl Call {
         );
     }
 
-    fn cancel(&mut self, cx: &mut Context<Self>) {
+    fn cancel(&mut self, cx: &mut Context<'_, Self>) {
         let (door, path) = (self.way.door.clone(), format!("/calls/{}/cancel", self.id));
         work(
             cx,
@@ -534,7 +534,7 @@ impl Call {
 }
 
 impl Render for Call {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let Some(now) = &self.now else {
             return scrolling("call").child(soft("Calling their computer", &look));
@@ -600,7 +600,7 @@ pub struct Confirm {
 }
 
 impl Confirm {
-    pub fn new(way: Way, id: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, id: String, cx: &mut Context<'_, Self>) -> Self {
         let (door, path) = (way.door.clone(), format!("/connect/{id}"));
         work(
             cx,
@@ -620,15 +620,15 @@ impl Confirm {
         }
     }
 
-    fn set(&mut self, answer: Result<Answer<desk::Confirm>, String>, cx: &mut Context<Self>) {
+    fn set(&mut self, answer: Result<Answer<desk::Confirm>, String>, cx: &mut Context<'_, Self>) {
         match answer {
             Ok(Answer::Page(now)) => {
                 self.name.update(cx, |name, cx| name.set(&now.name, cx));
                 self.kind.update(cx, |select, _| {
-                    select.set(now.device_types.clone(), Some("laptop"));
+                    select.set(now.device_types.clone(), None);
                 });
                 self.purpose.update(cx, |select, _| {
-                    select.set(now.purposes.clone(), Some("support"));
+                    select.set(now.purposes.clone(), None);
                 });
                 self.now = Some(now);
             }
@@ -637,7 +637,7 @@ impl Confirm {
         }
     }
 
-    fn send(&mut self, cx: &mut Context<Self>) {
+    fn send(&mut self, cx: &mut Context<'_, Self>) {
         let (door, path) = (self.way.door.clone(), format!("/connect/{}", self.id));
         let name = self.name.read(cx).text().to_owned();
         let owner = self.owner.read(cx).text().to_owned();
@@ -658,7 +658,7 @@ impl Confirm {
         );
     }
 
-    fn refuse(&mut self, cx: &mut Context<Self>) {
+    fn refuse(&mut self, cx: &mut Context<'_, Self>) {
         let reason = self.reason.read(cx).text().trim().to_owned();
         if reason.is_empty() {
             return;
@@ -679,7 +679,7 @@ impl Confirm {
 }
 
 impl Render for Confirm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let Some(now) = &self.now else {
             return scrolling("confirm").child(soft("Opening the computer", &look));

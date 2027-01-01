@@ -16,7 +16,7 @@ This page installs the controller, called *Spawn Control* on your computer. For 
 
 1. Download [Spawn Control Setup for Windows](https://github.com/musondaAlexander/spawn/releases/latest/download/Spawn-Control-Setup-windows-x86_64.exe).
 2. Open it and choose *Yes* when Windows asks. If Windows says it protected your PC, first [check your download](#check-your-download), then choose *More info* and *Run anyway*. Spawn is not signed with a publisher certificate yet.
-3. The dashboard opens by itself. Later, find *Spawn Dashboard* in the Start menu.
+3. *Spawn Control* opens by itself. Later, find it in the Start menu. *Spawn Dashboard*, also there, opens the same in your browser.
 
 Spawn is built for 64-bit Windows and tested on Windows 11.
 

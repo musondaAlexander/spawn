@@ -513,7 +513,7 @@ Goal: a person can be allowed at a computer for good, so that nobody has to acce
 - **Not done:** the videos still have the old colours.
 
 ### Spawn as a desktop app (2027-01-01): started, with GPUI, on the user's word
-The user wants a desktop version with a UI as good as Rustyfiles'. That one is written in Rust with GPUI, the toolkit of the Zed editor (its own fork of it). `prototypes/desktop` is a trial with GPUI 0.3 from crates.io; its pictures are beside it.
+The user wants a desktop version with a UI as good as Rustyfiles'. That one is written in Rust with GPUI, the toolkit of the Zed editor (its own fork of it). `crates/controller/spawn-desktop` uses GPUI 0.3 from crates.io.
 
 | Way | For it | Against it |
 |---|---|---|
@@ -527,10 +527,11 @@ The user wants a desktop version with a UI as good as Rustyfiles'. That one is w
 3. Files, this computer beside the other one (asked for by the user), and the assistant with its models ✅.
 4. The screen, with mouse and keyboard ✅.
 5. Setup files, the server, its controllers and updates of Spawn ✅.
+6. In the setup files for Windows, with a Start menu entry ✅ (guard G1 signed off by the user on 2027-01-01).
 
 - **Tried on this PC (2027-01-01)** against the demo's real agents: commands, files both ways (14 files compared byte by byte; 300 MB only part of the way), the assistant with a pretend model and a command that was held and refused, and this PC's own screen, looking only. **Not tried:** the mouse and keyboard of another computer, connecting by code, joining a server, renaming and removing, tickets since the change, two real computers, Linux (no screen there yet).
-- **Human-eyes for the user:** in `prototypes/desktop/src`: `door.rs` (the session), `transfers.rs` (names from elsewhere) and `video.rs` (`unsafe`); in `spawn-orch-web`: `as_data` and `page`.
-- **Needs the user:** guard G1 (a crate for the app in the workspace, which brings it into the setup files).
+- **Human-eyes for the user:** in `crates/controller/spawn-desktop/src`: `door.rs` (the session), `transfers.rs` (names from elsewhere), and `folders.rs` and `video.rs` (`unsafe`); in `spawn-orch-web`: `as_data` and `page`.
+- **Needs the user:** a first installation of the new setup file, and a test with a second computer.
 
 ### From an early release to a finished support tool (2026-12-31): proposed, awaiting approval
 The user wants Spawn as complete as Strict (strict.ai), and said that Spawn is built around support. So no build runners: what follows is what a person needs before trusting Spawn with a stranger's computer, and what a team needs before relying on it.

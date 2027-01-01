@@ -67,7 +67,7 @@ fn choice(value: &str, label: &str) -> desk::Choice {
 }
 
 impl Computer {
-    pub fn new(way: Way, id: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, id: String, cx: &mut Context<'_, Self>) -> Self {
         let line = cx.new(|cx| TextInput::new("Run a command on this computer", cx));
         cx.subscribe(&line, |page, _, _: &Entered, cx| page.run(cx))
             .detach();
@@ -100,7 +100,7 @@ impl Computer {
     }
 
     /// It is shown again.
-    pub fn opened(&mut self, cx: &mut Context<Self>) {
+    pub fn opened(&mut self, cx: &mut Context<'_, Self>) {
         self.more = false;
         self.console.scroll_to_bottom();
         self.look(false, cx);
@@ -112,7 +112,7 @@ impl Computer {
         });
     }
 
-    fn look(&mut self, quiet: bool, cx: &mut Context<Self>) {
+    fn look(&mut self, quiet: bool, cx: &mut Context<'_, Self>) {
         if self.asking {
             return;
         }
@@ -133,7 +133,7 @@ impl Computer {
         );
     }
 
-    fn set(&mut self, now: desk::ComputerPage, cx: &mut Context<Self>) {
+    fn set(&mut self, now: desk::ComputerPage, cx: &mut Context<'_, Self>) {
         if self.now.is_none() {
             self.name.update(cx, |name, cx| name.set(&now.name, cx));
             self.owner.update(cx, |owner, cx| owner.set(&now.owner, cx));
@@ -145,7 +145,7 @@ impl Computer {
     }
 
     /// Runs what is typed.
-    fn run(&mut self, cx: &mut Context<Self>) {
+    fn run(&mut self, cx: &mut Context<'_, Self>) {
         if self.line.read(cx).text().trim().is_empty() {
             return;
         }
@@ -153,7 +153,7 @@ impl Computer {
         self.start(line, cx);
     }
 
-    fn start(&mut self, line: String, cx: &mut Context<Self>) {
+    fn start(&mut self, line: String, cx: &mut Context<'_, Self>) {
         let at = self.runs.len();
         self.runs.push(Run {
             line: line.clone(),
@@ -209,7 +209,7 @@ impl Computer {
         .detach();
     }
 
-    fn stop(&mut self, job: &str, cx: &mut Context<Self>) {
+    fn stop(&mut self, job: &str, cx: &mut Context<'_, Self>) {
         let (door, path) = (self.way.door.clone(), format!("/activity/{job}/stop"));
         work(
             cx,
@@ -223,7 +223,7 @@ impl Computer {
     }
 
     /// Sends one of the page's forms and goes where it leads.
-    fn act(&mut self, what: &str, fields: Vec<(&'static str, String)>, cx: &mut Context<Self>) {
+    fn act(&mut self, what: &str, fields: Vec<(&'static str, String)>, cx: &mut Context<'_, Self>) {
         let door = self.way.door.clone();
         let path = format!("/computers/{}/{what}", self.id);
         work(
@@ -245,7 +245,7 @@ impl Computer {
         );
     }
 
-    fn head(&self, now: &desk::ComputerPage, look: &Look, cx: &mut Context<Self>) -> Div {
+    fn head(&self, now: &desk::ComputerPage, look: &Look, cx: &mut Context<'_, Self>) -> Div {
         let to = |place: Place| {
             cx.listener(move |page: &mut Self, _: &gpui::ClickEvent, _, cx| {
                 page.way.go(place.clone(), cx);
@@ -333,7 +333,7 @@ impl Computer {
     }
 
     /// Its name, what is known about it, and removing it.
-    fn details(&self, now: &desk::ComputerPage, look: &Look, cx: &mut Context<Self>) -> Div {
+    fn details(&self, now: &desk::ComputerPage, look: &Look, cx: &mut Context<'_, Self>) -> Div {
         div()
             .flex()
             .flex_col()
@@ -395,7 +395,7 @@ impl Computer {
             })
     }
 
-    fn console(&self, now: &desk::ComputerPage, look: &Look, cx: &mut Context<Self>) -> Div {
+    fn console(&self, now: &desk::ComputerPage, look: &Look, cx: &mut Context<'_, Self>) -> Div {
         let row = || {
             div()
                 .px(px(18.))
@@ -601,7 +601,7 @@ fn run(
 }
 
 impl Render for Computer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         self.shown = true;
         let Some(now) = &self.now else {

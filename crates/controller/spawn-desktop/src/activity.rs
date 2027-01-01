@@ -21,7 +21,7 @@ pub struct Activity {
 }
 
 impl Activity {
-    pub fn new(way: Way, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, cx: &mut Context<'_, Self>) -> Self {
         let mut page = Self {
             way,
             jobs: Vec::new(),
@@ -32,7 +32,7 @@ impl Activity {
         page
     }
 
-    fn look(&mut self, before: Option<String>, cx: &mut Context<Self>) {
+    fn look(&mut self, before: Option<String>, cx: &mut Context<'_, Self>) {
         let door = self.way.door.clone();
         let path = before.map_or_else(
             || "/activity".to_owned(),
@@ -56,7 +56,7 @@ impl Activity {
 }
 
 impl Render for Activity {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let nothing = match (self.read, self.jobs.is_empty()) {
             (false, _) => Some("Looking"),
@@ -144,7 +144,7 @@ pub struct Job {
 const STREAMS: [(&str, &str); 2] = [("stdout", "Output"), ("stderr", "Errors")];
 
 impl Job {
-    pub fn new(way: Way, id: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, id: String, cx: &mut Context<'_, Self>) -> Self {
         let mut page = Self {
             way,
             id,
@@ -161,7 +161,7 @@ impl Job {
         page
     }
 
-    fn look(&mut self, cx: &mut Context<Self>) {
+    fn look(&mut self, cx: &mut Context<'_, Self>) {
         let (door, path) = (self.way.door.clone(), format!("/activity/{}", self.id));
         work(
             cx,
@@ -178,7 +178,7 @@ impl Job {
 
     /// Follows both streams, of the first computer. Once: reading output is
     /// recorded.
-    fn read(&mut self, cx: &mut Context<Self>) {
+    fn read(&mut self, cx: &mut Context<'_, Self>) {
         let first = self.now.as_ref().and_then(|now| now.parts.first());
         let Some(computer) = first.map(|part| part.id.clone()) else {
             return;
@@ -213,7 +213,7 @@ impl Job {
         }
     }
 
-    fn stop(&mut self, cx: &mut Context<Self>) {
+    fn stop(&mut self, cx: &mut Context<'_, Self>) {
         let (door, path) = (self.way.door.clone(), format!("/activity/{}/stop", self.id));
         work(
             cx,
@@ -227,7 +227,7 @@ impl Job {
 }
 
 impl Render for Job {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let Some(now) = &self.now else {
             return scrolling("job").child(soft("Opening the command", &look));

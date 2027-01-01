@@ -59,6 +59,35 @@ jobs:
         with:
           command: check advisories bans licenses sources
 
+  # The desktop app has a workspace of its own and is for Windows.
+  desktop:
+    name: desktop app
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: crates/controller/spawn-desktop
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/controller/spawn-desktop -> ../../../target/desktop
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  desktop-deny:
+    name: cargo-deny (desktop app)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: crates/controller/spawn-desktop/Cargo.toml
+          arguments: --target x86_64-pc-windows-msvc
+          command: check advisories bans licenses sources
+
   # Release-blocking guards (PLAN.md §7). Owned by the user: never weaken.
   guards:
     name: guards (${{ matrix.os }})

@@ -1,0 +1,73 @@
+# Spawn Control as a desktop app (Windows), drawn with GPUI, the toolkit of the
+# Zed editor.
+#
+# It builds on its own, with its own lock file. In the workspace, GPUI would
+# switch on features of libraries that the rest of Spawn shares (serde_json's
+# `preserve_order`), so the tests there would no longer check what ships; and
+# it cannot share a lock file with the client's egui. Guard G1 checks it all
+# the same. See DECISIONS.md, 2027-01-01.
+[package]
+name = "spawn-desktop"
+description = "Spawn Control as a desktop app: everything of the dashboard, in a window of its own."
+# The same as the workspace's: a test in xtask holds them together.
+version = "0.6.3"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/musondaAlexander/spawn"
+publish = false
+
+[workspace]
+
+[dependencies]
+futures = { version = "0.3", default-features = false, features = ["std"] }
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false }
+image = { version = "0.25", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smallvec = "1"
+spawn-api = { path = "../../shared/spawn-api" }
+# HTTP and WebSocket only ever go to this computer, so neither has TLS.
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+unicode-segmentation = "1"
+ureq = { version = "3", default-features = false, features = ["json"] }
+# Windows' own video decoder, for the screen of another computer, and where
+# this person's folders are.
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Media_MediaFoundation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+] }
+
+[build-dependencies]
+winresource = { version = "0.1.31", default-features = false }
+
+[lints.rust]
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
+# Turning video into pixels is slow without it.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+panic = "abort"
+strip = true

@@ -50,7 +50,7 @@ impl Chat {
         way: Way,
         id: Option<String>,
         prefer: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> Self {
         let hint = "Ask about your computers, or say what should be done";
         let text = cx.new(|cx| TextInput::new(hint, cx));
@@ -90,7 +90,7 @@ impl Chat {
         page
     }
 
-    fn look(&mut self, quiet: bool, cx: &mut Context<Self>) {
+    fn look(&mut self, quiet: bool, cx: &mut Context<'_, Self>) {
         if self.asking {
             return;
         }
@@ -129,7 +129,7 @@ impl Chat {
         );
     }
 
-    fn set_models(&mut self, models: &[desk::ModelChoice], cx: &mut Context<Self>) {
+    fn set_models(&mut self, models: &[desk::ModelChoice], cx: &mut Context<'_, Self>) {
         self.has_model = !models.is_empty();
         let first = models.iter().find(|model| model.chosen);
         let first = first.map(|model| model.id.clone());
@@ -144,7 +144,7 @@ impl Chat {
             .update(cx, |select, _| select.set(choices, first.as_deref()));
     }
 
-    fn set_home(&mut self, now: desk::Assistant, cx: &mut Context<Self>) {
+    fn set_home(&mut self, now: desk::Assistant, cx: &mut Context<'_, Self>) {
         self.read = true;
         self.set_models(&now.models, cx);
         self.chats = now.chats;
@@ -152,7 +152,7 @@ impl Chat {
         self.wrong = now.error;
     }
 
-    fn set(&mut self, now: desk::Chat, cx: &mut Context<Self>) {
+    fn set(&mut self, now: desk::Chat, cx: &mut Context<'_, Self>) {
         self.read = true;
         self.set_models(&now.models, cx);
         self.chats.clone_from(&now.chats);
@@ -166,7 +166,7 @@ impl Chat {
         self.now = Some(now);
     }
 
-    fn send(&mut self, cx: &mut Context<Self>) {
+    fn send(&mut self, cx: &mut Context<'_, Self>) {
         let busy = self.now.as_ref().is_some_and(|now| now.working.is_some());
         if self.sending || busy || self.text.read(cx).text().trim().is_empty() {
             return;
@@ -216,7 +216,7 @@ impl Chat {
         );
     }
 
-    fn act(&mut self, what: &str, held: Option<String>, cx: &mut Context<Self>) {
+    fn act(&mut self, what: &str, held: Option<String>, cx: &mut Context<'_, Self>) {
         let Some(id) = &self.id else { return };
         let (door, path) = (self.way.door.clone(), format!("/assistant/{id}/{what}"));
         work(
@@ -233,7 +233,7 @@ impl Chat {
         );
     }
 
-    fn side(&self, look: &Look, cx: &mut Context<Self>) -> Div {
+    fn side(&self, look: &Look, cx: &mut Context<'_, Self>) -> Div {
         div()
             .w(px(230.))
             .flex_none()
@@ -286,7 +286,7 @@ impl Chat {
             })
     }
 
-    fn compose(&self, look: &Look, cx: &mut Context<Self>) -> Div {
+    fn compose(&self, look: &Look, cx: &mut Context<'_, Self>) -> Div {
         div()
             .flex()
             .flex_col()
@@ -325,7 +325,7 @@ impl Chat {
             )
     }
 
-    fn start(&self, look: &Look, cx: &mut Context<Self>) -> Div {
+    fn start(&self, look: &Look, cx: &mut Context<'_, Self>) -> Div {
         let page = div()
             .flex_1()
             .min_w_0()
@@ -384,7 +384,7 @@ impl Chat {
         at: usize,
         part: &desk::Part,
         look: &Look,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> Option<Div> {
         let desk::Part::Command {
             computer,
@@ -460,7 +460,7 @@ impl Chat {
         )
     }
 
-    fn thread(&self, now: &desk::Chat, look: &Look, cx: &mut Context<Self>) -> Div {
+    fn thread(&self, now: &desk::Chat, look: &Look, cx: &mut Context<'_, Self>) -> Div {
         let parts: Vec<Div> = now
             .parts
             .iter()
@@ -722,7 +722,7 @@ fn prose(blocks: &[desk::Block], look: &Look) -> Div {
 }
 
 impl Render for Chat {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         if std::mem::take(&mut self.fresh) {
             window.focus(&self.text.focus_handle(cx), cx);

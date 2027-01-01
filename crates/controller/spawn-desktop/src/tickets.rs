@@ -18,7 +18,7 @@ pub struct Tickets {
 }
 
 impl Tickets {
-    pub fn new(way: Way, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, cx: &mut Context<'_, Self>) -> Self {
         let door = way.door.clone();
         work(
             cx,
@@ -33,12 +33,12 @@ impl Tickets {
 }
 
 impl Render for Tickets {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let Some(now) = &self.now else {
             return scrolling("tickets").child(soft("Looking for tickets", &look));
         };
-        let list = |name: &'static str, tickets: &[desk::Ticket], cx: &mut Context<Self>| {
+        let list = |name: &'static str, tickets: &[desk::Ticket], cx: &mut Context<'_, Self>| {
             panel(&look).children(tickets.iter().enumerate().map(|(at, ticket)| {
                 let id = ticket.id.clone();
                 div()
@@ -111,7 +111,7 @@ pub struct Ticket {
 }
 
 impl Ticket {
-    pub fn new(way: Way, id: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, id: String, cx: &mut Context<'_, Self>) -> Self {
         let answer = cx.new(|cx| TextInput::new("Write an answer", cx));
         cx.subscribe(&answer, |page, _, _: &Entered, cx| page.send(cx))
             .detach();
@@ -128,7 +128,7 @@ impl Ticket {
         page
     }
 
-    fn look(&mut self, quiet: bool, cx: &mut Context<Self>) {
+    fn look(&mut self, quiet: bool, cx: &mut Context<'_, Self>) {
         let (door, path) = (self.way.door.clone(), format!("/tickets/{}", self.id));
         work(
             cx,
@@ -141,7 +141,7 @@ impl Ticket {
         );
     }
 
-    fn act(&mut self, what: &str, fields: Vec<(&'static str, String)>, cx: &mut Context<Self>) {
+    fn act(&mut self, what: &str, fields: Vec<(&'static str, String)>, cx: &mut Context<'_, Self>) {
         let door = self.way.door.clone();
         let path = format!("/tickets/{}/{what}", self.id);
         work(
@@ -164,7 +164,7 @@ impl Ticket {
         );
     }
 
-    fn send(&mut self, cx: &mut Context<Self>) {
+    fn send(&mut self, cx: &mut Context<'_, Self>) {
         if self.sending || self.answer.read(cx).text().trim().is_empty() {
             return;
         }
@@ -175,7 +175,7 @@ impl Ticket {
 }
 
 impl Render for Ticket {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         if std::mem::take(&mut self.fresh) {
             window.focus(&self.answer.focus_handle(cx), cx);

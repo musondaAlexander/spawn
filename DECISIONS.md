@@ -317,7 +317,7 @@ The user asked for the website to look like strict.ai/compare, "the professional
 - **Taken from Strict:** neutral greys with near-black buttons, tight headlines, squared paper behind the opening, panels with thin lines, the product itself as the main picture, the name at full size in the footer. **Not taken:** their typeface, words, pictures or code.
 - **Spawn's own:** the lit screen with the nine-digit code. The homepage shows both ends of one call, with the same code in both windows.
 - **Green means connected, and nothing else.** So the bar on a screen that somebody sees became green, while everything around it became neutral: it has to be noticed on any desktop.
-- **One palette in four places:** `site/site.css`, `spawn-orch-web/assets/app.css`, `spawn-tray/src/look.rs`, and the desktop trial. Light and dark follow the system everywhere.
+- **One palette in four places:** `site/site.css`, `spawn-orch-web/assets/app.css`, `spawn-tray/src/look.rs`, and the desktop app. Light and dark follow the system everywhere.
 - **Geist (SIL OFL)** is served by the website and by the dashboard itself (53 KB in the control program; `font-src 'self'` was added to its content security policy). The Spawn window keeps the fonts Windows has, so the agent's setup does not grow. Barlow stays in `site/fonts` only for the videos.
 - **The website's pictures are taken by `site/_pictures.py`** from the demo dashboards. What the picture of a seen screen shows is the videos' made-up desktop, put into the real page, not a recorded connection.
 
@@ -338,3 +338,9 @@ The user wants nothing to open in the browser any more: connecting, chat, screen
 - **The screen:** Windows' H.264 decoder, the counterpart of the encoder on the other side, then pixels for GPUI, which has no video surface on Windows. Measured on the user's PC with its own 1920x1080 screen: 30 pictures a second, steadily, with about one processor core in a debug build; picture and screen correlate at 0.994.
 - **Files as in an FTP program (asked for by the user):** this computer on the left, the other on the right, dragged either way, whole folders too. Names from the other computer are made safe (`safe_name`), nothing is replaced, and a file gets its name only when it is whole.
 - **The app needs a Spawn Control of 0.6.3 or newer** and says so otherwise.
+
+### 2027-01-01: The desktop app is in the setup files (user sign-off on guard G1)
+- **`crates/controller/spawn-desktop`, with a workspace and lock file of its own.** Inside the shared workspace, GPUI switches on `serde_json`'s `preserve_order` for every crate, so the tests would check something else than what ships. GPUI and the client's egui also demand different versions of `unicode-properties`. **Cost:** a version number in a second place (a test in `xtask` compares them) and checks of its own in CI.
+- **Guard G1** now reads the app's own list of dependencies too: of Spawn's crates it may use `spawn-api` only, and nothing of the server. No other crate may use GPUI.
+- **Setup writes it beside `spawn.exe`** and adds *Spawn Control* to the Start menu, also when an installed Spawn updates itself. If that fails, the rest of Spawn is installed all the same and setup says so. *Spawn Dashboard* stays in the Start menu while the app is new.
+- **Licences are checked for Windows only,** the one system it is built for. For a Mac, GPUI would need a build tool under MPL-2.0.

@@ -54,6 +54,12 @@ pub const AGENT_ENTRIES: [(&str, &str); 2] = [
 /// A Windows node setup file is that program with the agent and the join
 /// code appended, so the person sees a window rather than a terminal.
 pub const WINDOW_ENTRY: &str = "window-windows-x86_64";
+/// The desktop app (Windows), which a full Windows build also carries.
+pub const APP_ENTRY: &str = "app-windows-x86_64";
+/// Its file, beside this program: it looks for `spawn.exe` there.
+const APP_FILE: &str = "spawn-desktop.exe";
+/// Its name in the Start menu.
+const APP_SHORTCUT: &str = "Spawn Control";
 /// Node setup files work for 30 days…
 pub const NODE_SETUP_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 /// …for up to this many machines.
@@ -570,6 +576,7 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
         })?;
     }
     progress.say(format!("  program        {}", program.display()));
+    install_app(&bytes, &paths::control_install_dir(), progress);
 
     if spawn_core::update::updating() {
         // An installed Spawn replaces itself, with nobody at the screen: the
@@ -727,12 +734,14 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
                  1. Send them the setup file and ask them to run it (double-click on\n     \
                  Windows; `sudo` on Linux).\n  \
                  2. It shows them a code. Ask them to read it to you.\n  \
-                 3. Type the code into the dashboard: {}`spawn dashboard`.\n\
-                 The dashboard also makes new setup files.",
-                if cfg!(windows) {
-                    "Start menu > Spawn Dashboard, or "
+                 3. Type the code into {}.\n\
+                 New setup files are made there too.",
+                if installed_app().is_some() {
+                    "Spawn Control (in the Start menu)"
+                } else if cfg!(windows) {
+                    "the dashboard: Start menu > Spawn Dashboard, or `spawn dashboard`"
                 } else {
-                    ""
+                    "the dashboard: `spawn dashboard`"
                 }
             ));
         }
@@ -754,6 +763,50 @@ pub fn install(invoker: &Invoker, progress: &mut Progress) -> anyhow::Result<()>
     }
     progress.say("\nSpawn Control is installed and running.");
     Ok(())
+}
+
+/// The installed desktop app, if there is one.
+#[must_use]
+pub fn installed_app() -> Option<PathBuf> {
+    let app = paths::control_install_dir().join(APP_FILE);
+    (cfg!(windows) && app.is_file()).then_some(app)
+}
+
+/// Writes the desktop app that `setup` carries into `dir`. Whether it did.
+fn write_app(setup: &[u8], dir: &Path) -> Result<bool, String> {
+    let bundle = Bundle::parse(setup).map_err(|err| err.to_string())?;
+    let Some(app) = bundle.get(APP_ENTRY) else {
+        return Ok(false);
+    };
+    install::install_file(app, &dir.join(APP_FILE), true).map_err(|err| err.to_string())?;
+    Ok(true)
+}
+
+/// Installs the desktop app and its Start menu entry, also during an update
+/// by the service. Spawn Control works without it: a failure is a warning.
+fn install_app(setup: &[u8], dir: &Path, progress: &mut Progress) {
+    if !cfg!(windows) {
+        return;
+    }
+    let added = write_app(setup, dir).and_then(|written| {
+        if written {
+            install::add_start_menu_shortcut(
+                APP_SHORTCUT,
+                &dir.join(APP_FILE),
+                "",
+                "See your machines, help the people at them and run commands",
+            )
+            .map_err(|err| err.to_string())?;
+        }
+        Ok(written)
+    });
+    match added {
+        Ok(true) => progress.say(format!("  app            Start menu > {APP_SHORTCUT}")),
+        Ok(false) => {}
+        Err(err) => progress.say(format!(
+            "  warning        the desktop app was not installed ({err}); use `spawn dashboard`"
+        )),
+    }
 }
 
 /// Lists this version under Apps & Features.
@@ -784,6 +837,7 @@ pub fn uninstall(invoker: &Invoker, progress: &mut Progress, purge: bool) -> any
     #[cfg(windows)]
     install::unregister_uninstall(UNINSTALL_KEY);
     install::remove_start_menu_shortcut(dashboard::SHORTCUT);
+    install::remove_start_menu_shortcut(APP_SHORTCUT);
     let _ = fs::remove_file(invoker.config_dir.join(CLIENT_CONF));
     let _ = fs::remove_file(invoker.config_dir.join(paths::CLAUDE_CONF));
     install::remove_spawn_dir_if_empty(&invoker.config_dir);
@@ -1047,6 +1101,23 @@ mod tests {
         let linux = Bundle::read(&dir.path().join("spawn-node-setup-linux-x86_64")).unwrap();
         assert_eq!(linux.exe, b"linux agent");
         assert_eq!(linux.get(join::AGENT_ENTRY), None);
+    }
+
+    /// The app is written from a setup file that carries it, over an older
+    /// one, and a build without it leaves things as they are.
+    #[test]
+    fn setup_writes_the_app_it_carries() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join(APP_FILE);
+        assert_eq!(write_app(b"plain program", dir.path()), Ok(false));
+        let without = Bundle::assemble(b"control", &[(BUILD_ENTRY, b"unix = 1\n")]);
+        assert_eq!(write_app(&without, dir.path()), Ok(false));
+        assert!(!app.exists());
+        for version in [&b"first"[..], b"second"] {
+            let setup = Bundle::assemble(b"control", &[(APP_ENTRY, version)]);
+            assert_eq!(write_app(&setup, dir.path()), Ok(true));
+            assert_eq!(fs::read(&app).unwrap(), version);
+        }
     }
 
     /// A setup file as `cargo xtask dist` makes it, built at `unix`.

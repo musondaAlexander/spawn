@@ -72,7 +72,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 impl TextInput {
-    pub fn new(placeholder: &'static str, cx: &mut Context<Self>) -> Self {
+    pub fn new(placeholder: &'static str, cx: &mut Context<'_, Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
             content: "".into(),
@@ -119,11 +119,11 @@ impl TextInput {
         &self.content
     }
 
-    fn enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
+    fn enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<'_, Self>) {
         cx.emit(Entered);
     }
 
-    fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
+    fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.selected_range.is_empty() {
             self.move_to(self.previous_boundary(self.cursor_offset()), window, cx);
         } else {
@@ -131,7 +131,7 @@ impl TextInput {
         }
     }
 
-    fn right(&mut self, _: &Right, window: &mut Window, cx: &mut Context<Self>) {
+    fn right(&mut self, _: &Right, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.selected_range.is_empty() {
             self.move_to(self.next_boundary(self.selected_range.end), window, cx);
         } else {
@@ -139,28 +139,28 @@ impl TextInput {
         }
     }
 
-    fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.select_to(self.previous_boundary(self.cursor_offset()), window, cx);
     }
 
-    fn select_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.select_to(self.next_boundary(self.cursor_offset()), window, cx);
     }
 
-    fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.move_to(0, window, cx);
         self.select_to(self.content.len(), window, cx)
     }
 
-    fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
+    fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.move_to(0, window, cx);
     }
 
-    fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
+    fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.move_to(self.content.len(), window, cx);
     }
 
-    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.selected_range.is_empty() {
             let prev = self.previous_boundary(self.cursor_offset());
             if self.cursor_offset() == prev {
@@ -172,7 +172,7 @@ impl TextInput {
         self.replace_text_in_range(None, "", window, cx)
     }
 
-    fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+    fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.selected_range.is_empty() {
             let next = self.next_boundary(self.cursor_offset());
             if self.cursor_offset() == next {
@@ -188,7 +188,7 @@ impl TextInput {
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.is_selecting = true;
         window.request_virtual_keyboard();
@@ -200,7 +200,7 @@ impl TextInput {
         }
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, _: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, _: &mut Context<'_, Self>) {
         self.is_selecting = false;
     }
 
@@ -208,27 +208,27 @@ impl TextInput {
         &mut self,
         event: &MouseMoveEvent,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         if self.is_selecting {
             self.select_to(self.index_for_mouse_position(event.position), window, cx);
         }
     }
 
-    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<'_, Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.replace_text_in_range(None, &text.replace("\n", " "), window, cx);
         }
     }
 
-    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<'_, Self>) {
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
         }
     }
-    fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+    fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<'_, Self>) {
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
@@ -237,7 +237,7 @@ impl TextInput {
         }
     }
 
-    fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+    fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<'_, Self>) {
         self.selected_range = offset..offset;
         self.selection_reversed = false;
         window.notify_text_selection_changed(&self.focus_handle);
@@ -270,7 +270,7 @@ impl TextInput {
         self.typed(line.closest_index_for_x(position.x - bounds.left() + self.moved))
     }
 
-    fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+    fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<'_, Self>) {
         if self.selection_reversed {
             self.selected_range.start = offset
         } else {
@@ -338,13 +338,13 @@ impl TextInput {
     }
 
     /// Empties the field and gives back what was in it.
-    pub fn take(&mut self, cx: &mut Context<Self>) -> String {
+    pub fn take(&mut self, cx: &mut Context<'_, Self>) -> String {
         let text = self.content.to_string();
         self.set("", cx);
         text
     }
 
-    pub fn set(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub fn set(&mut self, text: &str, cx: &mut Context<'_, Self>) {
         self.content = text.to_owned().into();
         self.selected_range = self.content.len()..self.content.len();
         self.selection_reversed = false;
@@ -362,7 +362,7 @@ impl EntityInputHandler for TextInput {
         range_utf16: Range<usize>,
         actual_range: &mut Option<Range<usize>>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        _cx: &mut Context<'_, Self>,
     ) -> Option<String> {
         let range = self.range_from_utf16(&range_utf16);
         actual_range.replace(self.range_to_utf16(&range));
@@ -373,7 +373,7 @@ impl EntityInputHandler for TextInput {
         &mut self,
         _ignore_disabled_input: bool,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        _cx: &mut Context<'_, Self>,
     ) -> Option<UTF16Selection> {
         Some(UTF16Selection {
             range: self.range_to_utf16(&self.selected_range),
@@ -385,7 +385,7 @@ impl EntityInputHandler for TextInput {
         &mut self,
         range_utf16: Range<usize>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.selected_range = self.range_from_utf16(&range_utf16);
         self.selection_reversed = false;
@@ -396,7 +396,7 @@ impl EntityInputHandler for TextInput {
     fn text_length_utf16(
         &mut self,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        _cx: &mut Context<'_, Self>,
     ) -> Option<usize> {
         Some(self.content.encode_utf16().count())
     }
@@ -404,14 +404,14 @@ impl EntityInputHandler for TextInput {
     fn marked_text_range(
         &self,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        _cx: &mut Context<'_, Self>,
     ) -> Option<Range<usize>> {
         self.marked_range
             .as_ref()
             .map(|range| self.range_to_utf16(range))
     }
 
-    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.marked_range = None;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -422,7 +422,7 @@ impl EntityInputHandler for TextInput {
         range_utf16: Option<Range<usize>>,
         new_text: &str,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         let range = range_utf16
             .as_ref()
@@ -446,7 +446,7 @@ impl EntityInputHandler for TextInput {
         new_text: &str,
         new_selected_range_utf16: Option<Range<usize>>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         let range = range_utf16
             .as_ref()
@@ -483,7 +483,7 @@ impl EntityInputHandler for TextInput {
         range_utf16: Range<usize>,
         bounds: Bounds<Pixels>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        _cx: &mut Context<'_, Self>,
     ) -> Option<Bounds<Pixels>> {
         let last_layout = self.last_layout.as_ref()?;
         if self.hidden || last_layout.text != self.content {
@@ -507,7 +507,7 @@ impl EntityInputHandler for TextInput {
         range_utf16: Range<usize>,
         bounds: Bounds<Pixels>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> Vec<Bounds<Pixels>> {
         self.bounds_for_range(range_utf16, bounds, window, cx)
             .into_iter()
@@ -518,7 +518,7 @@ impl EntityInputHandler for TextInput {
         &mut self,
         point: gpui::Point<Pixels>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        _cx: &mut Context<'_, Self>,
     ) -> Option<usize> {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
@@ -728,7 +728,7 @@ impl Element for TextElement {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         div()
             .flex()
             .key_context("TextInput")

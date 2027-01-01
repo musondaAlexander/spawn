@@ -359,13 +359,23 @@ fn double_click() -> ExitCode {
     exit(code)
 }
 
-/// Opens the dashboard after a double-click, as the person at the computer.
+/// Opens the app after a double-click, or the dashboard in the browser where
+/// there is no app, as the person at the computer.
 /// Not from an elevated process (or root), which would run their browser
 /// with administrator rights: that one says how to open it instead.
 fn open_dashboard() {
     if !cfg!(windows) || install::is_elevated() {
         println!("\nOpen the dashboard with `spawn dashboard` (no administrator rights needed).");
         return;
+    }
+    if let Some(app) = setup::installed_app() {
+        match std::process::Command::new(app).spawn() {
+            Ok(_) => {
+                println!("\nSpawn Control is open. Later, find it in the Start menu.");
+                return;
+            }
+            Err(err) => println!("\nThe app did not open ({err}), so here is the dashboard."),
+        }
     }
     let opened = Settings::resolve(&ClientArgs::default())
         .and_then(|settings| dashboard::open(&settings, true));

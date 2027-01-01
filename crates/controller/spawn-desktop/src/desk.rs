@@ -1,25 +1,4 @@
-//! Spawn Control as a desktop app, drawn with GPUI.
-//!
-//! Everything it shows and does goes through the dashboard's own address on
-//! this computer (`door.rs`), so the person can do here what they can do in
-//! the browser, with the same checks and the same records.
-
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
-mod activity;
-mod chat;
-mod computer;
-mod door;
-mod files;
-mod home;
-mod input;
-mod look;
-mod screen;
-mod settings;
-mod tickets;
-mod transfers;
-#[cfg(windows)]
-mod video;
+//! The window: the menu, what is open, and the way between pages.
 
 use std::{borrow::Cow, collections::HashMap, sync::Arc, time::Duration};
 
@@ -31,11 +10,17 @@ use gpui::{
 use gpui_platform::application;
 use spawn_api::desk;
 
-use computer::Computer;
-use door::{Door, Shared, Trouble};
-use home::Home;
-use look::{Look, SANS, dot, every, icon, link, work};
-use transfers::Transfers;
+use crate::{
+    activity, chat,
+    computer::Computer,
+    door::{Door, Shared, Trouble},
+    files,
+    home::{self, Home},
+    input,
+    look::{self, Look, SANS, dot, every, icon, link, work},
+    screen, settings, tickets,
+    transfers::Transfers,
+};
 
 macro_rules! icons {
     ($($name:literal),* $(,)?) => {
@@ -64,9 +49,9 @@ icons!(
     "people",
     "plus",
     "pointer",
+    "rack",
     "right",
     "screen",
-    "server",
     "tickets",
     "up",
 );
@@ -112,6 +97,9 @@ impl Place {
         let (path, query) = address.split_once('?').unwrap_or((address, ""));
         let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
         let id = |id: &&str| (*id).to_owned();
+        if path == "/server" {
+            return Self::Server;
+        }
         match parts.as_slice() {
             ["calls", call] => Self::Call(id(call)),
             ["connect", node] => Self::Confirm(id(node)),
@@ -127,7 +115,6 @@ impl Place {
             ["assistant", "models", model] => Self::Offers(id(model)),
             ["assistant", chat] => Self::Chat(id(chat)),
             ["add"] => Self::Add,
-            ["server"] => Self::Server,
             ["controllers"] => Self::Controllers,
             ["update"] => Self::Update,
             _ => Self::Home,
@@ -202,7 +189,7 @@ pub struct Desk {
 }
 
 impl Desk {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(cx: &mut Context<'_, Self>) -> Self {
         let way = Way {
             door: Arc::new(Door::new()),
             transfers: cx.new(|_| Transfers::default()),
@@ -228,7 +215,7 @@ impl Desk {
     }
 
     /// Looks at the list of computers, without keeping the session awake.
-    fn look(&mut self, cx: &mut Context<Self>) {
+    fn look(&mut self, cx: &mut Context<'_, Self>) {
         if self.asking {
             return;
         }
@@ -255,7 +242,7 @@ impl Desk {
         );
     }
 
-    fn show(&mut self, place: Place, cx: &mut Context<Self>) {
+    fn show(&mut self, place: Place, cx: &mut Context<'_, Self>) {
         self.trouble = None;
         let way = self.way.clone();
         self.view = match place.clone() {
@@ -293,7 +280,7 @@ impl Desk {
     }
 
     /// Goes on in another dashboard: the server's, or back to this one.
-    fn enter(&mut self, door: Shared, cx: &mut Context<Self>) {
+    fn enter(&mut self, door: Shared, cx: &mut Context<'_, Self>) {
         let before = std::mem::replace(&mut self.way.door, door);
         self.own = match self.own.take() {
             None => Some(before),
@@ -341,7 +328,7 @@ impl Desk {
             .child(control("close", WindowControlArea::Close))
     }
 
-    fn side(&self, look: &Look, cx: &mut Context<Self>) -> Div {
+    fn side(&self, look: &Look, cx: &mut Context<'_, Self>) -> Div {
         let item = |name: &'static str, words: &'static str, to: Place, here: bool, count: i64| {
             let ink = if here { look.ink } else { look.soft };
             div()
@@ -496,7 +483,7 @@ impl Desk {
             })
             .when(may(|frame| frame.can_join), |d| {
                 d.child(item(
-                    "server",
+                    "rack",
                     "Server",
                     Place::Server,
                     *at == Place::Server,
@@ -573,7 +560,7 @@ impl Desk {
 }
 
 impl Render for Desk {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let base = div()
             .size_full()
@@ -637,7 +624,8 @@ pub fn scrolling(id: &'static str) -> gpui::Stateful<Div> {
         .pb(px(32.))
 }
 
-fn main() {
+/// Opens the window and stays until it is closed.
+pub fn run() {
     application().with_assets(Assets).run(|cx: &mut App| {
         let fonts: [&'static [u8]; 4] = [
             include_bytes!("../assets/Geist-Regular.ttf"),

@@ -80,10 +80,14 @@ pub fn assemble(exe: &[u8], entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 fn cargo(args: &[&str]) -> Result<(), String> {
+    cargo_in(&workspace_root(), args)
+}
+
+fn cargo_in(folder: &Path, args: &[&str]) -> Result<(), String> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let status = Command::new(cargo)
         .args(args)
-        .current_dir(workspace_root())
+        .current_dir(folder)
         .status()
         .map_err(|err| format!("cannot run cargo: {err}"))?;
     if status.success() {
@@ -216,6 +220,10 @@ pub fn run(args: &[String]) -> ExitCode {
 /// Entries `--with` may add.
 const CARRIED: [&str; 3] = ["agent-windows-x86_64", WINDOW_ENTRY, "agent-linux-x86_64"];
 
+/// The desktop app (Windows): only Windows setup files carry it.
+const APP_ENTRY: &str = "app-windows-x86_64";
+const APP_FOLDER: &str = "crates/controller/spawn-desktop";
+
 /// Whether to skip the Docker build, and the `--with` programs.
 type Options = (bool, Vec<(&'static str, PathBuf)>);
 
@@ -278,6 +286,9 @@ fn build(skip_linux: bool, with: &[(&'static str, PathBuf)]) -> Result<Vec<PathB
     cargo(&["build", "--release", "--locked", "-p", "spawn-agent"])?;
     if cfg!(windows) {
         cargo(&["build", "--release", "--locked", "-p", "spawn-tray"])?;
+        // Its workspace is its own, and Cargo reads the settings of the folder
+        // it starts in.
+        cargo_in(&root.join(APP_FOLDER), &["build", "--release", "--locked"])?;
     }
     cargo(&[
         "build",
@@ -313,6 +324,14 @@ fn build(skip_linux: bool, with: &[(&'static str, PathBuf)]) -> Result<Vec<PathB
         )?;
         entries.push((WINDOW_ENTRY, window.clone()));
         own_window = Some(window);
+        let app = read(
+            &root
+                .join("target")
+                .join("desktop")
+                .join("release")
+                .join(format!("spawn-desktop{exe}")),
+        )?;
+        entries.push((APP_ENTRY, app));
         if !skip_linux && !with.iter().any(|(name, _)| *name == "agent-linux-x86_64") {
             entries.push(("agent-linux-x86_64", linux_agent(&root)?));
         }
@@ -392,6 +411,23 @@ mod tests {
             assert_eq!(bundle.exe, window.unwrap_or(b"agent"));
             assert_eq!(inside, window.map(|_| &b"agent"[..]));
         }
+    }
+
+    /// The app's own workspace cannot take the version from this one.
+    #[test]
+    fn the_app_has_the_version_of_spawn() {
+        let root = crate::workspace_root();
+        let version = |file: PathBuf| {
+            let text = fs::read_to_string(file).unwrap();
+            text.lines()
+                .find(|line| line.starts_with("version = "))
+                .map(str::to_owned)
+                .unwrap()
+        };
+        assert_eq!(
+            version(root.join(APP_FOLDER).join("Cargo.toml")),
+            version(root.join("Cargo.toml"))
+        );
     }
 
     #[test]

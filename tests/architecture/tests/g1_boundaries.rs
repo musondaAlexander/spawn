@@ -122,8 +122,8 @@ const SERVER_ONLY: &[&str] = &[
     "tonic",
 ];
 
-/// GUI crates: only the tray may pull these in.
-const GUI_ONLY: &[&str] = &["eframe", "egui", "tray-icon", "winit"];
+/// GUI crates: only the tray and the desktop app may pull these in.
+const GUI_ONLY: &[&str] = &["eframe", "egui", "tray-icon", "winit", "gpui"];
 
 /// Workspace crates whose *entire* dependency tree must exclude the listed crates.
 const FORBIDDEN_TRANSITIVE: &[(&str, &[&[&str]])] = &[
@@ -156,7 +156,14 @@ const RESTRICTED_DIRECT: &[(&str, &[&str])] = &[
     ("eframe", &["spawn-tray"]),
     ("egui", &["spawn-tray"]),
     ("tray-icon", &["spawn-tray"]),
+    ("gpui", &["spawn-desktop"]),
 ];
+
+/// The desktop app (user sign-off 2027-01-01) has a workspace of its own. It
+/// is a client of the dashboard's address on this computer, so it knows the
+/// HTTPS types and none of Spawn's other crates.
+const DESKTOP_MANIFEST: &str = "crates/controller/spawn-desktop/Cargo.toml";
+const DESKTOP_INTERNAL: &[&str] = &["spawn-api"];
 
 /// Resolved graph: package name → direct (normal + build) dependency names.
 struct Graph {
@@ -166,7 +173,12 @@ struct Graph {
 
 impl Graph {
     fn load() -> Self {
-        let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
+        Self::of("Cargo.toml")
+    }
+
+    /// The graph of the manifest at `path`, from the repository's root.
+    fn of(path: &str) -> Self {
+        let manifest = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
         let metadata = MetadataCommand::new()
             .manifest_path(manifest)
             .features(CargoOpt::AllFeatures)
@@ -292,5 +304,21 @@ fn restricted_crates_are_only_used_directly_where_allowed() {
             }
         }
     }
+    fail_on(&violations);
+}
+
+#[test]
+fn the_desktop_app_knows_only_the_https_types() {
+    let graph = Graph::of(DESKTOP_MANIFEST);
+    assert!(graph.direct("spawn-desktop").contains("gpui"));
+    let violations: Vec<String> = graph
+        .transitive("spawn-desktop")
+        .into_iter()
+        .filter(|dep| {
+            SERVER_ONLY.contains(&dep.as_str())
+                || (dep.starts_with("spawn-") && !DESKTOP_INTERNAL.contains(&dep.as_str()))
+        })
+        .map(|dep| format!("spawn-desktop pulls in {dep} (forbidden)"))
+        .collect();
     fail_on(&violations);
 }

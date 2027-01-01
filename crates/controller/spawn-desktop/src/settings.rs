@@ -30,7 +30,7 @@ pub struct Models {
 }
 
 impl Models {
-    pub fn new(way: Way, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, cx: &mut Context<'_, Self>) -> Self {
         let provider = cx.new(|_| Select::new(Vec::new()));
         cx.subscribe(&provider, |_, _, _: &Chosen, cx| cx.notify())
             .detach();
@@ -46,7 +46,7 @@ impl Models {
         page
     }
 
-    fn look(&mut self, cx: &mut Context<Self>) {
+    fn look(&mut self, cx: &mut Context<'_, Self>) {
         let door = self.way.door.clone();
         work(
             cx,
@@ -58,13 +58,13 @@ impl Models {
         );
     }
 
-    fn set(&mut self, now: desk::Models, cx: &mut Context<Self>) {
+    fn set(&mut self, now: desk::Models, cx: &mut Context<'_, Self>) {
         self.provider
             .update(cx, |select, _| select.set(now.providers.clone(), None));
         self.now = Some(now);
     }
 
-    fn add(&mut self, cx: &mut Context<Self>) {
+    fn add(&mut self, cx: &mut Context<'_, Self>) {
         if self.adding {
             return;
         }
@@ -95,7 +95,7 @@ impl Models {
         );
     }
 
-    fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn remove(&mut self, id: &str, cx: &mut Context<'_, Self>) {
         let (door, path) = (
             self.way.door.clone(),
             format!("/assistant/models/{id}/remove"),
@@ -112,7 +112,7 @@ impl Models {
 }
 
 impl Render for Models {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let Some(now) = &self.now else {
             return scrolling("models").child(soft("Looking for models", &look));
@@ -219,7 +219,7 @@ pub struct Offers {
 }
 
 impl Offers {
-    pub fn new(way: Way, id: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, id: String, cx: &mut Context<'_, Self>) -> Self {
         let (door, path) = (way.door.clone(), format!("/assistant/models/{id}"));
         work(
             cx,
@@ -242,7 +242,7 @@ impl Offers {
         }
     }
 
-    fn choose(&mut self, cx: &mut Context<Self>) {
+    fn choose(&mut self, cx: &mut Context<'_, Self>) {
         let (door, path) = (
             self.way.door.clone(),
             format!("/assistant/models/{}", self.id),
@@ -260,7 +260,7 @@ impl Offers {
 }
 
 impl Render for Offers {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let Some(now) = &self.now else {
             return scrolling("offers").child(soft("Asking which models there are", &look));
@@ -301,7 +301,7 @@ pub struct Add {
 }
 
 impl Add {
-    pub fn new(way: Way, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, cx: &mut Context<'_, Self>) -> Self {
         let door = way.door.clone();
         work(
             cx,
@@ -319,7 +319,7 @@ impl Add {
         }
     }
 
-    fn make(&mut self, system: &'static str, cx: &mut Context<Self>) {
+    fn make(&mut self, system: &'static str, cx: &mut Context<'_, Self>) {
         if std::mem::replace(&mut self.making, true) {
             return;
         }
@@ -329,8 +329,8 @@ impl Add {
             cx,
             move || {
                 let (name, bytes) = door.file(&format!("/add/{system}"))?;
-                let folder = dirs::download_dir()
-                    .or_else(dirs::home_dir)
+                let folder = crate::folders::downloads()
+                    .or_else(crate::folders::home)
                     .ok_or("There is no folder for downloads.")?;
                 let path = folder.join(safe_name(&name));
                 std::fs::write(&path, bytes)
@@ -349,7 +349,7 @@ impl Add {
 }
 
 impl Render for Add {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let Some(now) = &self.now else {
             return scrolling("add").child(soft("Opening", &look));
@@ -432,7 +432,7 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(way: Way, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, cx: &mut Context<'_, Self>) -> Self {
         let mut page = Self {
             way,
             now: None,
@@ -444,7 +444,7 @@ impl Server {
         page
     }
 
-    fn look(&mut self, quiet: bool, cx: &mut Context<Self>) {
+    fn look(&mut self, quiet: bool, cx: &mut Context<'_, Self>) {
         let door = self.way.door.clone();
         work(
             cx,
@@ -464,7 +464,7 @@ impl Server {
         );
     }
 
-    fn join(&mut self, cx: &mut Context<Self>) {
+    fn join(&mut self, cx: &mut Context<'_, Self>) {
         let door = self.way.door.clone();
         let number = self.number.read(cx).text().to_owned();
         work(
@@ -478,7 +478,7 @@ impl Server {
         );
     }
 
-    fn leave(&mut self, cx: &mut Context<Self>) {
+    fn leave(&mut self, cx: &mut Context<'_, Self>) {
         self.leaving = false;
         let door = self.way.door.clone();
         work(
@@ -491,7 +491,7 @@ impl Server {
         );
     }
 
-    fn open(&mut self, cx: &mut Context<Self>) {
+    fn open(&mut self, cx: &mut Context<'_, Self>) {
         let door = self.way.door.clone();
         work(
             cx,
@@ -505,14 +505,14 @@ impl Server {
 }
 
 impl Render for Server {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let Some(now) = &self.now else {
-            return scrolling("server").child(soft("Opening", &look));
+            return scrolling("joined").child(soft("Opening", &look));
         };
         let page = div().max_w(px(680.)).flex().flex_col().gap(px(18.));
         let Some(joined) = &now.joined else {
-            return scrolling("server").child(
+            return scrolling("joined").child(
                 page.child(title("Join a server"))
                     .child(soft(
                         "A server keeps one list of computers and one history for a team. Type its twenty-digit number. Somebody there approves you.",
@@ -532,7 +532,7 @@ impl Render for Server {
                     ),
             );
         };
-        scrolling("server").child(
+        scrolling("joined").child(
             page.child(title(joined.heading.clone()))
                 .child(state(&joined.state, &look))
                 .child(soft(joined.detail.clone(), &look))
@@ -585,7 +585,7 @@ pub struct Controllers {
 }
 
 impl Controllers {
-    pub fn new(way: Way, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, cx: &mut Context<'_, Self>) -> Self {
         let mut page = Self {
             way,
             now: None,
@@ -597,7 +597,7 @@ impl Controllers {
         page
     }
 
-    fn look(&mut self, quiet: bool, cx: &mut Context<Self>) {
+    fn look(&mut self, quiet: bool, cx: &mut Context<'_, Self>) {
         let door = self.way.door.clone();
         work(
             cx,
@@ -610,7 +610,7 @@ impl Controllers {
         );
     }
 
-    fn act(&mut self, id: &str, what: &str, reason: Option<String>, cx: &mut Context<Self>) {
+    fn act(&mut self, id: &str, what: &str, reason: Option<String>, cx: &mut Context<'_, Self>) {
         self.removing = None;
         let (door, path) = (self.way.door.clone(), format!("/controllers/{id}/{what}"));
         work(
@@ -628,7 +628,7 @@ impl Controllers {
 }
 
 impl Render for Controllers {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let Some(now) = &self.now else {
             return scrolling("controllers").child(soft("Opening", &look));
@@ -637,7 +637,7 @@ impl Render for Controllers {
                     all: &[desk::Controller],
                     approve: bool,
                     remove: bool,
-                    cx: &mut Context<Self>| {
+                    cx: &mut Context<'_, Self>| {
             let rows = all.iter().enumerate().map(|(at, one)| {
                 let (yes, no) = (one.id.clone(), one.id.clone());
                 div()
@@ -751,14 +751,14 @@ pub struct Update {
 }
 
 impl Update {
-    pub fn new(way: Way, cx: &mut Context<Self>) -> Self {
+    pub fn new(way: Way, cx: &mut Context<'_, Self>) -> Self {
         let mut page = Self { way, now: None };
         page.look(false, cx);
         every(cx, Duration::from_secs(2), |page, cx| page.look(true, cx));
         page
     }
 
-    fn look(&mut self, quiet: bool, cx: &mut Context<Self>) {
+    fn look(&mut self, quiet: bool, cx: &mut Context<'_, Self>) {
         let door = self.way.door.clone();
         work(
             cx,
@@ -772,7 +772,7 @@ impl Update {
         );
     }
 
-    fn act(&mut self, path: &'static str, cx: &mut Context<Self>) {
+    fn act(&mut self, path: &'static str, cx: &mut Context<'_, Self>) {
         let door = self.way.door.clone();
         work(
             cx,
@@ -786,7 +786,7 @@ impl Update {
 }
 
 impl Render for Update {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let Some(now) = &self.now else {
             return scrolling("update").child(soft("Opening", &look));

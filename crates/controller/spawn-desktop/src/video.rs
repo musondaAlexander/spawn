@@ -1,5 +1,9 @@
 //! Pictures of another computer's screen, decoded by the H.264 decoder that
 //! every Windows has (except the N editions).
+#![allow(
+    unsafe_code,
+    reason = "Windows' media functions have no safe API (DECISIONS.md, 2027-01-01)"
+)]
 
 use std::mem::ManuallyDrop;
 

@@ -253,7 +253,11 @@ impl Select {
 }
 
 impl Render for Select {
-    fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
         let look = Look::of(window.appearance());
         let words = self
             .choices
@@ -332,9 +336,9 @@ impl Render for Select {
 /// Does `work` away from the window, then `then` in the view if it is still
 /// there.
 pub fn work<V: 'static, T: Send + 'static>(
-    cx: &mut Context<V>,
+    cx: &mut Context<'_, V>,
     work: impl FnOnce() -> T + Send + 'static,
-    then: impl FnOnce(&mut V, T, &mut Context<V>) + 'static,
+    then: impl FnOnce(&mut V, T, &mut Context<'_, V>) + 'static,
 ) {
     cx.spawn(async move |view, cx| {
         let done = cx.background_executor().spawn(async move { work() }).await;
@@ -348,9 +352,9 @@ pub fn work<V: 'static, T: Send + 'static>(
 
 /// Does something again and again, for as long as the view is there.
 pub fn every<V: 'static>(
-    cx: &mut Context<V>,
+    cx: &mut Context<'_, V>,
     pace: Duration,
-    again: impl Fn(&mut V, &mut Context<V>) + 'static,
+    again: impl Fn(&mut V, &mut Context<'_, V>) + 'static,
 ) {
     cx.spawn(async move |view, cx| {
         loop {

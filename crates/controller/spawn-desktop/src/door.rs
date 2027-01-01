@@ -79,11 +79,15 @@ fn link() -> Result<String, Trouble> {
     if let Some(file) = std::env::var_os("SPAWN_LINK_FILE") {
         return std::fs::read_to_string(file).map_err(|err| format!("no demo link: {err}"));
     }
-    let mut command = Command::new("spawn");
+    // Setup puts both programs in one folder.
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|app| Some(app.parent()?.join("spawn.exe")))
+        .filter(|program| program.is_file());
+    let mut command = Command::new(beside.unwrap_or_else(|| "spawn".into()));
     command
         .args(["--json", "dashboard", "--no-open"])
         .stdin(Stdio::null());
-    #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
