@@ -365,6 +365,15 @@ date,version,file,downloads
 2027-01-01,v0.1.0,SHA256SUMS.txt,3
 2027-01-01,v0.1.0,spawn-control-setup-linux-x86_64,2
 2027-01-01,v0.1.0,Spawn-Control-Setup-windows-x86_64.exe,3
+2027-01-02,v0.6.4,SHA256SUMS.txt,2
+2027-01-02,v0.6.4,spawn-client-setup-linux-x86_64,2
+2027-01-02,v0.6.4,Spawn-Client-Setup-windows-x86_64.exe,2
+2027-01-02,v0.6.4,spawn-control-setup-linux-x86_64,2
+2027-01-02,v0.6.4,Spawn-Control-Setup-windows-x86_64.exe,2
+2027-01-02,v0.6.4,spawn-server-setup-linux-x86_64,2
+2027-01-02,v0.6.4,Spawn-Server-Setup-windows-x86_64.exe,2
+2027-01-02,v0.6.4,spawn-update.sig,2
+2027-01-02,v0.6.4,spawn-update.txt,2
 2027-01-02,v0.6.3,SHA256SUMS.txt,2
 2027-01-02,v0.6.3,spawn-client-setup-linux-x86_64,1
 2027-01-02,v0.6.3,Spawn-Client-Setup-windows-x86_64.exe,2
@@ -372,8 +381,8 @@ date,version,file,downloads
 2027-01-02,v0.6.3,Spawn-Control-Setup-windows-x86_64.exe,1
 2027-01-02,v0.6.3,spawn-server-setup-linux-x86_64,1
 2027-01-02,v0.6.3,Spawn-Server-Setup-windows-x86_64.exe,1
-2027-01-02,v0.6.3,spawn-update.sig,2
-2027-01-02,v0.6.3,spawn-update.txt,2
+2027-01-02,v0.6.3,spawn-update.sig,3
+2027-01-02,v0.6.3,spawn-update.txt,3
 2027-01-02,v0.6.2,SHA256SUMS.txt,2
 2027-01-02,v0.6.2,spawn-client-setup-linux-x86_64,2
 2027-01-02,v0.6.2,Spawn-Client-Setup-windows-x86_64.exe,3
