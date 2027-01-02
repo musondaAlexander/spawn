@@ -1,5 +1,22 @@
 # Settings and files
 
+## In the Spawn Control app
+
+Choose *Settings* at the bottom of the menu. Every choice applies at once.
+
+| Section | What you set there |
+|---|---|
+| **Appearance** | Light, dark or the same as Windows, and whether your desktop shines through the window |
+| **Screen and files** | Whether mouse and keyboard work at once when somebody allows control of their screen, and the folder of this computer that *Files* starts in |
+| **Models** | The models of the [assistant](assistant.md) |
+| **Server** | The [server](server.md) this controller works with |
+| **Controllers** | On a server: who may work through it |
+| **Updates** | Which version you have, and whether there is a newer one |
+
+You see *Models*, *Server* and *Controllers* only if you may use them. Appearance, screen and files are yours alone: they are kept for your Windows account on this computer.
+
+## Where everything is
+
 | | Windows | Linux |
 |---|---|---|
 | Control program | `C:\Program Files\Spawn\spawn.exe` | `/usr/local/bin/spawn` |
@@ -7,6 +24,7 @@
 | Your CLI settings (`client.conf`) | `%APPDATA%\Spawn` | `~/.config/spawn` |
 | Claude Code's key (`claude.conf`) | `%APPDATA%\Spawn` | `~/.config/spawn` |
 | Claude Code's Spawn skill and permissions | `%USERPROFILE%\.claude` | `~/.claude` |
+| Your choices in the Spawn Control app (`app.json`) | `%LOCALAPPDATA%\Spawn` | |
 | Agent program | `C:\Program Files\Spawn Agent\spawn-agent.exe` | `/usr/local/bin/spawn-agent` |
 | Agent settings (`agent.conf`) | `C:\ProgramData\Spawn\node` | `/etc/spawn/agent.conf` |
 | Agent data (key, node id) and log | `C:\ProgramData\Spawn\node` | `/var/lib/spawn/node`, `journalctl -u spawn-agent` |

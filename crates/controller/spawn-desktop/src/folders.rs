@@ -12,8 +12,8 @@ use windows::{
         Storage::FileSystem::GetLogicalDrives,
         System::Com::CoTaskMemFree,
         UI::Shell::{
-            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Profile,
-            KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData,
+            FOLDERID_Profile, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
         },
     },
     core::GUID,
@@ -45,6 +45,11 @@ pub fn downloads() -> Option<PathBuf> {
 
 pub fn home() -> Option<PathBuf> {
     known(&FOLDERID_Profile)
+}
+
+/// Where programs keep what belongs to this person on this computer only.
+pub fn local() -> Option<PathBuf> {
+    known(&FOLDERID_LocalAppData)
 }
 
 /// Every drive of this computer, as `C:\`.

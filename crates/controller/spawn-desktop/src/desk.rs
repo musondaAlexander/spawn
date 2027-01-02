@@ -4,8 +4,8 @@ use std::{borrow::Cow, collections::HashMap, sync::Arc, time::Duration};
 
 use gpui::{
     AnyView, App, AssetSource, Bounds, Context, Div, Entity, FontWeight, ObjectFit, Result,
-    SharedString, TitlebarOptions, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowOptions, div, img, prelude::*, px, rgb, size,
+    SharedString, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowControlArea,
+    WindowOptions, div, img, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 use spawn_api::desk;
@@ -18,7 +18,9 @@ use crate::{
     home::{self, Home},
     input,
     look::{self, Look, SANS, dot, every, icon, link, work},
-    screen, settings, tickets,
+    options, prefs, screen,
+    settings::{self, Section},
+    tickets,
     transfers::Transfers,
 };
 
@@ -44,6 +46,7 @@ icons!(
     "folder",
     "fresh",
     "left",
+    "look",
     "max",
     "min",
     "people",
@@ -52,6 +55,7 @@ icons!(
     "rack",
     "right",
     "screen",
+    "settings",
     "tickets",
     "up",
 );
@@ -84,12 +88,10 @@ pub enum Place {
     /// A new conversation; a model to offer first.
     Assistant(Option<String>),
     Chat(String),
-    Models,
-    Offers(String),
     Add,
-    Server,
-    Controllers,
-    Update,
+    Settings(Section),
+    /// What a new model offers, as part of the settings.
+    Offers(String),
 }
 
 impl Place {
@@ -99,7 +101,7 @@ impl Place {
         let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
         let id = |id: &&str| (*id).to_owned();
         if path == "/server" {
-            return Self::Server;
+            return Self::Settings(Section::Server);
         }
         match parts.as_slice() {
             ["calls", call] => Self::Call(id(call)),
@@ -112,12 +114,12 @@ impl Place {
             ["activity"] => Self::Activity,
             ["activity", job] => Self::Job(id(job)),
             ["assistant"] => Self::Assistant(query.strip_prefix("model=").map(str::to_owned)),
-            ["assistant", "models"] => Self::Models,
+            ["assistant", "models"] => Self::Settings(Section::Models),
             ["assistant", "models", model] => Self::Offers(id(model)),
             ["assistant", chat] => Self::Chat(id(chat)),
             ["add"] => Self::Add,
-            ["controllers"] => Self::Controllers,
-            ["update"] => Self::Update,
+            ["controllers"] => Self::Settings(Section::Controllers),
+            ["update"] => Self::Settings(Section::Update),
             _ => Self::Home,
         }
     }
@@ -126,6 +128,15 @@ impl Place {
     fn computer(&self) -> Option<&str> {
         match self {
             Self::Computer(id) | Self::Files(id) | Self::Screen(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The section of the settings it is in.
+    const fn section(&self) -> Option<Section> {
+        match self {
+            Self::Settings(section) => Some(*section),
+            Self::Offers(_) => Some(Section::Models),
             _ => None,
         }
     }
@@ -269,12 +280,16 @@ impl Desk {
             Place::Job(id) => cx.new(|cx| activity::Job::new(way, id, cx)).into(),
             Place::Assistant(model) => cx.new(|cx| chat::Chat::new(way, None, model, cx)).into(),
             Place::Chat(id) => cx.new(|cx| chat::Chat::new(way, Some(id), None, cx)).into(),
-            Place::Models => cx.new(|cx| settings::Models::new(way, cx)).into(),
             Place::Offers(id) => cx.new(|cx| settings::Offers::new(way, id, cx)).into(),
             Place::Add => cx.new(|cx| settings::Add::new(way, cx)).into(),
-            Place::Server => cx.new(|cx| settings::Server::new(way, cx)).into(),
-            Place::Controllers => cx.new(|cx| settings::Controllers::new(way, cx)).into(),
-            Place::Update => cx.new(|cx| settings::Update::new(way, cx)).into(),
+            Place::Settings(section) => match section {
+                Section::Appearance => cx.new(|_| options::Appearance::new(way)).into(),
+                Section::Work => cx.new(|cx| options::Work::new(way, cx)).into(),
+                Section::Models => cx.new(|cx| settings::Models::new(way, cx)).into(),
+                Section::Server => cx.new(|cx| settings::Server::new(way, cx)).into(),
+                Section::Controllers => cx.new(|cx| settings::Controllers::new(way, cx)).into(),
+                Section::Update => cx.new(|cx| settings::Update::new(way, cx)).into(),
+            },
         };
         self.place = place;
         cx.notify();
@@ -452,10 +467,7 @@ impl Desk {
                 d.child(item("tickets", "Tickets", Place::Tickets, here, open))
             })
             .when(may(|frame| frame.assistant), |d| {
-                let here = matches!(
-                    at,
-                    Place::Assistant(_) | Place::Chat(_) | Place::Models | Place::Offers(_)
-                );
+                let here = matches!(at, Place::Assistant(_) | Place::Chat(_));
                 d.child(item(
                     "assistant",
                     "Assistant",
@@ -478,19 +490,6 @@ impl Desk {
                 *at == Place::Add,
                 0,
             ))
-            .when(may(|frame| frame.controllers), |d| {
-                let here = *at == Place::Controllers;
-                d.child(item("people", "Controllers", Place::Controllers, here, 0))
-            })
-            .when(may(|frame| frame.can_join), |d| {
-                d.child(item(
-                    "rack",
-                    "Server",
-                    Place::Server,
-                    *at == Place::Server,
-                    0,
-                ))
-            })
             .child(
                 div()
                     .flex_none()
@@ -542,17 +541,33 @@ impl Desk {
                         )
                         .justify_center()
                         .mb(px(10.))
-                        .on_click(cx.listener(|desk, _, _, cx| desk.show(Place::Update, cx))),
+                        .on_click(cx.listener(|desk, _, _, cx| {
+                            desk.show(Place::Settings(Section::Update), cx)
+                        })),
                     )
                 },
             )
             .child(
                 div()
+                    .flex()
+                    .flex_col()
                     .flex_none()
-                    .px(px(10.))
-                    .pt(px(12.))
+                    .pt(px(10.))
                     .border_t_1()
                     .border_color(look.rule)
+                    .child(item(
+                        "settings",
+                        "Settings",
+                        Place::Settings(Section::Appearance),
+                        at.section().is_some(),
+                        0,
+                    )),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(10.))
+                    .pt(px(8.))
                     .text_color(look.soft)
                     .truncate()
                     .child(frame.map_or_else(String::new, |frame| frame.user.clone())),
@@ -582,7 +597,15 @@ impl Render for Desk {
             .absolute()
             .size_full()
             .object_fit(ObjectFit::Fill)
-            .opacity(if look.dark { 0.88 } else { 0.9 });
+            .opacity(match (prefs::now().see_through, look.dark) {
+                (false, _) => 1.,
+                (true, true) => 0.88,
+                (true, false) => 0.9,
+            });
+        let sections = self.place.section().map(|here| {
+            let frame = self.now.as_ref().map(|now| &now.frame);
+            settings::sections(here, frame, &self.way, &look)
+        });
         base.child(light).child(self.side(&look, cx)).child(
             div()
                 .flex_1()
@@ -615,7 +638,14 @@ impl Render for Desk {
                             )))
                         })
                 }))
-                .child(div().flex_1().min_h_0().child(self.view.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .children(sections)
+                        .child(div().flex_1().min_w_0().h_full().child(self.view.clone())),
+                )
                 .child(self.way.transfers.clone()),
         )
     }
@@ -653,7 +683,7 @@ pub fn run() {
                 size(px(1240.), px(800.)),
                 cx,
             ))),
-            window_background: WindowBackgroundAppearance::Blurred,
+            window_background: options::backdrop(),
             window_min_size: Some(size(px(920.), px(600.))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Spawn".into()),
@@ -682,7 +712,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::Place;
+    use super::{Place, Section};
 
     #[test]
     fn answers_of_the_dashboard_lead_to_places_here() {
@@ -694,7 +724,10 @@ mod tests {
             ("/computers/n_1", Place::Computer(id("n_1"))),
             ("/activity/j_1", Place::Job(id("j_1"))),
             ("/assistant?model=m_1", Place::Assistant(Some(id("m_1")))),
-            ("/assistant/models", Place::Models),
+            ("/assistant/models", Place::Settings(Section::Models)),
+            ("/server", Place::Settings(Section::Server)),
+            ("/controllers", Place::Settings(Section::Controllers)),
+            ("/update", Place::Settings(Section::Update)),
             ("/assistant/models/m_1", Place::Offers(id("m_1"))),
             ("/assistant/a_1", Place::Chat(id("a_1"))),
             ("/somewhere/else", Place::Home),

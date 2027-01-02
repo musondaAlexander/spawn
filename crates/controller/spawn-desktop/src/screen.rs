@@ -320,7 +320,9 @@ impl Screen {
                 self.allowed = control;
                 // Trying it with this computer's own screen: the mouse would
                 // chase itself.
-                self.control = control && std::env::var_os("SPAWN_ONLY_LOOK").is_none();
+                self.control = control
+                    && crate::prefs::now().control
+                    && std::env::var_os("SPAWN_ONLY_LOOK").is_none();
                 self.fresh = true;
             }
             Heard::Said(Said::Monitors {

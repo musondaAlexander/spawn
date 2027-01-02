@@ -1,9 +1,10 @@
-//! Pages that are needed now and then: models, setup files, the server, its
-//! controllers, and updates of Spawn.
+//! The settings and their sections, and the pages in them that the service
+//! answers: models, the server, its controllers and updates of Spawn. Also the
+//! page that makes setup files.
 
 use std::{path::PathBuf, time::Duration};
 
-use gpui::{Context, Entity, FontWeight, Window, div, prelude::*, px};
+use gpui::{Context, Div, Entity, FontWeight, Window, div, prelude::*, px};
 use spawn_api::desk;
 
 use crate::{
@@ -11,12 +12,106 @@ use crate::{
     door::{Answer, Door},
     input::TextInput,
     look::{
-        Chosen, Kind, Look, Select, button, every, field, heading, link, panel, soft, state, title,
-        work,
+        Chosen, Kind, Look, Select, button, every, field, heading, icon, link, panel, soft, state,
+        title, work,
     },
     scrolling,
     transfers::safe_name,
 };
+
+// ---------------------------------------------------------------- sections
+
+/// A page of the settings. A new setting goes on the page where people would
+/// look for it; a new page needs a line here, in `about` and in `Desk::show`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Appearance,
+    Work,
+    Models,
+    Server,
+    Controllers,
+    Update,
+}
+
+impl Section {
+    const ALL: [Self; 6] = [
+        Self::Appearance,
+        Self::Work,
+        Self::Models,
+        Self::Server,
+        Self::Controllers,
+        Self::Update,
+    ];
+
+    /// Its icon and its name.
+    const fn about(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Appearance => ("look", "Appearance"),
+            Self::Work => ("screen", "Screen and files"),
+            Self::Models => ("assistant", "Models"),
+            Self::Server => ("rack", "Server"),
+            Self::Controllers => ("people", "Controllers"),
+            Self::Update => ("fresh", "Updates"),
+        }
+    }
+
+    /// Whether this person gets it. What the app itself does is theirs always,
+    /// also while Spawn does not answer.
+    fn is_for(self, frame: Option<&desk::Frame>) -> bool {
+        match self {
+            Self::Appearance | Self::Work | Self::Update => true,
+            Self::Models => frame.is_some_and(|frame| frame.assistant),
+            Self::Server => frame.is_some_and(|frame| frame.can_join),
+            Self::Controllers => frame.is_some_and(|frame| frame.controllers),
+        }
+    }
+}
+
+/// The list of sections, beside the one that is open.
+pub fn sections(here: Section, frame: Option<&desk::Frame>, way: &Way, look: &Look) -> Div {
+    let items = Section::ALL
+        .into_iter()
+        .filter(|section| *section == here || section.is_for(frame))
+        .map(|section| {
+            let (picture, name) = section.about();
+            let ink = if section == here { look.ink } else { look.soft };
+            let way = way.clone();
+            div()
+                .id(name)
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .h(px(34.))
+                .px(px(10.))
+                .rounded(px(8.))
+                .text_color(ink)
+                .cursor_pointer()
+                .when(section == here, |d| {
+                    d.bg(look.sunk).font_weight(FontWeight::MEDIUM)
+                })
+                .hover(|s| s.bg(look.sunk))
+                .child(icon(picture, ink))
+                .child(name)
+                .on_click(move |_, _, cx| way.go(Place::Settings(section), cx))
+        });
+    div()
+        .flex_none()
+        .w(px(196.))
+        .pl(px(28.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .px(px(10.))
+                .pb(px(9.))
+                .text_size(px(17.))
+                .line_height(px(32.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Settings"),
+        )
+        .children(items)
+}
 
 // ------------------------------------------------------------------ models
 
@@ -166,9 +261,6 @@ impl Render for Models {
                 .flex()
                 .flex_col()
                 .gap(px(18.))
-                .child(div().flex().child(link("back", "Assistant", &look).on_click(
-                    cx.listener(|page, _, _, cx| page.way.go(Place::Assistant(None), cx)),
-                )))
                 .child(title("Models"))
                 .when(!now.models.is_empty(), |d| {
                     d.child(panel(&look).children(rows))

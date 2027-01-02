@@ -4,6 +4,8 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use crate::prefs::Shade;
+
 /// The size of a computer's drawing, in the window's own measures.
 pub const WIDTH: f32 = 200.;
 pub const HEIGHT: f32 = 130.;
@@ -45,6 +47,18 @@ pub const fn behind(dark: bool) -> &'static str {
     if dark { "art/night" } else { "art/day" }
 }
 
+/// How much wider than high the picture of this app's window is.
+pub const WINDOW: f32 = 320. / 200.;
+
+/// This app's own window in a look, small, for choosing one.
+pub const fn window(shade: Shade) -> &'static str {
+    match shade {
+        Shade::System => "art/look/both",
+        Shade::Light => "art/look/light",
+        Shade::Dark => "art/look/dark",
+    }
+}
+
 /// The drawing with this name.
 pub fn draw(name: &str) -> Option<String> {
     let parts: Vec<&str> = name.strip_prefix("art/")?.split('/').collect();
@@ -67,6 +81,14 @@ pub fn draw(name: &str) -> Option<String> {
             ],
             "#e6ebf3",
         )),
+        ["look", "light"] => Some(looks(&small(false))),
+        ["look", "dark"] => Some(looks(&small(true))),
+        ["look", "both"] => Some(looks(&format!(
+            r#"<clipPath id="half"><path d="M190 0H320V200H130Z"/></clipPath>{}
+            <g clip-path="url(#half)">{}</g>"#,
+            small(false),
+            small(true)
+        ))),
         [kind, "off"] => machine(
             kind,
             r##"<rect x="16" y="16" width="408" height="236" rx="9" fill="#0a0c10"/>"##,
@@ -78,6 +100,53 @@ pub fn draw(name: &str) -> Option<String> {
         }
         _ => None,
     }
+}
+
+fn looks(inside: &str) -> String {
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">{inside}</svg>"#
+    )
+}
+
+/// The window with its menu, the field for a code and two computers.
+fn small(dark: bool) -> String {
+    let (name, ground, cool, warm, pane, strong, ink) = if dark {
+        ("d", "#0c0f15", "#3f74c8", "#c4725c", ".1", ".16", "#f3f5f8")
+    } else {
+        ("l", "#e6ebf3", "#8fbcf5", "#ffc9ad", ".5", ".8", "#14171c")
+    };
+    let words = (0..4).fold(String::new(), |all, at| {
+        let (y, strength) = (42 + at * 17, if at == 0 { ".85" } else { ".4" });
+        all + &format!(
+            r#"<rect x="16" y="{y}" width="46" height="5" rx="2.5" fill="{ink}" fill-opacity="{strength}"/>"#
+        )
+    });
+    let computers = [98, 204].map(|x| {
+        let (screen, line) = (x + 30, x + 12);
+        format!(
+            r##"<rect x="{x}" y="90" width="96" height="92" rx="9" fill="#fff" fill-opacity="{strong}"/>
+            <rect x="{screen}" y="104" width="36" height="24" rx="3" fill="{cool}"/>
+            <rect x="{line}" y="144" width="52" height="5" rx="2.5" fill="{ink}" fill-opacity=".8"/>
+            <rect x="{line}" y="157" width="34" height="5" rx="2.5" fill="{ink}" fill-opacity=".4"/>"##
+        )
+    })
+    .concat();
+    format!(
+        r##"<defs><radialGradient id="c{name}" cx="10%" cy="0%" r="70%">
+          <stop offset="0" stop-color="{cool}" stop-opacity=".7"/>
+          <stop offset="1" stop-color="{cool}" stop-opacity="0"/></radialGradient>
+        <radialGradient id="w{name}" cx="90%" cy="104%" r="60%">
+          <stop offset="0" stop-color="{warm}" stop-opacity=".5"/>
+          <stop offset="1" stop-color="{warm}" stop-opacity="0"/></radialGradient></defs>
+        <rect width="320" height="200" fill="{ground}"/>
+        <rect width="320" height="200" fill="url(#c{name})"/>
+        <rect width="320" height="200" fill="url(#w{name})"/>
+        <rect width="80" height="200" fill="#fff" fill-opacity="{pane}"/>
+        <rect x="16" y="15" width="13" height="13" rx="3.5" fill="{ink}"/>{words}
+        <rect x="98" y="26" width="150" height="22" rx="11" fill="#fff" fill-opacity="{strong}"/>
+        <rect x="256" y="26" width="44" height="22" rx="11" fill="{ink}"/>
+        <rect x="98" y="68" width="62" height="6" rx="3" fill="{ink}" fill-opacity=".8"/>{computers}"##
+    )
 }
 
 fn light(glows: [(&str, &str, &str, &str, &str); 4], ground: &str) -> String {
@@ -239,7 +308,8 @@ fn machine(kind: &str, screen: &str, lamp: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{WALLS, behind, computer, draw};
+    use super::{WALLS, behind, computer, draw, window};
+    use crate::prefs::Shade;
 
     #[test]
     fn every_computer_has_a_drawing_and_keeps_it() {
@@ -255,6 +325,9 @@ mod tests {
                 assert!(draw(&name).unwrap().ends_with("</svg>"), "{name}");
                 assert_eq!(name, computer(kind, &id, system, live));
             }
+        }
+        for shade in [Shade::System, Shade::Light, Shade::Dark] {
+            assert!(draw(window(shade)).unwrap().ends_with("</svg>"));
         }
         assert!(draw(behind(true)).is_some() && draw(behind(false)).is_some());
         for wrong in ["computers", "art/", "art/screen/windows/x", "art/desk/off"] {

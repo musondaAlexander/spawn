@@ -2,6 +2,15 @@
 
 What changes for people who use Spawn, newest version first. Versions follow [semantic versioning](https://semver.org); before 1.0, any version may change how things work.
 
+## 0.6.4 (not released yet)
+
+- **Settings in the Spawn Control app,** at the bottom of its menu, for everything that can be set. New there:
+  - **Light or dark:** the same as Windows, always light, or always dark.
+  - **See-through window:** turn it off if you do not want your desktop to shine through.
+  - **Use mouse and keyboard at once:** turn it off to only look at somebody's screen first, also when they allow control.
+  - **Folder to start in** on this computer when you open somebody's files.
+- *Server* and *Controllers* moved from the app's menu into the settings. The assistant's models and the updates are there too.
+
 ## 0.6.3
 
 - **A new look.** Spawn Control and the Spawn window on the other computer are panes of glass over soft light, in light and dark, with a clearer typeface. Green is only for what is connected. The dashboard in a browser has the same typeface in neutral colours. In the Spawn window everybody with access now has a pane of their own, and nothing works differently there.

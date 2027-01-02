@@ -10,7 +10,7 @@ use gpui::{
 use spawn_api::desk;
 
 use crate::{
-    Place, Way,
+    Place, Section, Way,
     door::Answer,
     input::{Entered, TextInput},
     look::{Kind, Look, MONO, Select, button, every, link, panel, soft, state, title, work},
@@ -278,11 +278,9 @@ impl Chat {
                     })),
             )
             .when(self.can_set_up, |d| {
-                d.child(
-                    link("models", "Models", look)
-                        .px(px(11.))
-                        .on_click(cx.listener(|page, _, _, cx| page.way.go(Place::Models, cx))),
-                )
+                d.child(link("models", "Models", look).px(px(11.)).on_click(
+                    cx.listener(|page, _, _, cx| page.way.go(Place::Settings(Section::Models), cx)),
+                ))
             })
     }
 
@@ -350,7 +348,7 @@ impl Chat {
                     d.child(
                         div().flex().child(
                             button("add-model", "Add a model", Kind::Main, look).on_click(
-                                cx.listener(|page, _, _, cx| page.way.go(Place::Models, cx)),
+                                cx.listener(|page, _, _, cx| page.way.go(Place::Settings(Section::Models), cx)),
                             ),
                         ),
                     )

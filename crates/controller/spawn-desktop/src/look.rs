@@ -3,6 +3,8 @@
 
 use gpui::{Rgba, WindowAppearance, rgb, rgba};
 
+use crate::prefs::{self, Shade};
+
 pub const SANS: &str = "Geist";
 pub const MONO: &str = "Geist Mono";
 
@@ -30,14 +32,18 @@ pub struct Look {
 
 impl Look {
     pub fn of(appearance: WindowAppearance) -> Self {
-        // To try the other one without changing Windows' settings.
+        // To try the other one without changing anybody's settings.
         Self::new(match std::env::var("SPAWN_LOOK").as_deref() {
             Ok("light") => false,
             Ok("dark") => true,
-            _ => matches!(
-                appearance,
-                WindowAppearance::Dark | WindowAppearance::VibrantDark
-            ),
+            _ => match prefs::now().shade {
+                Shade::Light => false,
+                Shade::Dark => true,
+                Shade::System => matches!(
+                    appearance,
+                    WindowAppearance::Dark | WindowAppearance::VibrantDark
+                ),
+            },
         })
     }
 

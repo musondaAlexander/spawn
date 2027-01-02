@@ -4,7 +4,7 @@ Ask about your computers in your own words, or say what should be done. A model 
 
 ## Add a model
 
-Open *Assistant* in the dashboard and choose **Add a model**.
+Open *Assistant* in the dashboard and choose **Add a model**. Later you find your models in the Windows app under *Settings*.
 
 1. Choose the provider: Anthropic, DeepSeek, OpenAI, Google Gemini, Mistral or OpenRouter.
 2. Paste your API key. The provider gives you one on its website, and bills you for what you use.

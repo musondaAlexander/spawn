@@ -190,7 +190,9 @@ class Program:
     mouse, the keyboard or any other window."""
 
     def __init__(self, *command, **environment):
-        self.process = subprocess.Popen([str(part) for part in command], env={**os.environ, **environment})
+        # Not with this person's own settings of the app.
+        own = {"SPAWN_APP_SETTINGS": os.devnull}
+        self.process = subprocess.Popen([str(part) for part in command], env={**os.environ, **own, **environment})
         for _ in range(150):
             time.sleep(0.1)
             if self.find():
@@ -280,7 +282,7 @@ def team(fresh, look, end):
 
 def screen(fresh, look, end):
     with app(fresh, look) as window:
-        window.click(110, 456)  # FRONT DESK
+        window.click(110, 412)  # FRONT DESK
         time.sleep(1.5)
         window.click(1427, 82)  # View screen
         time.sleep(3)

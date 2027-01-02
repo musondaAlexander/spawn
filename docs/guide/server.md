@@ -16,13 +16,13 @@ Choose a computer that is always on and has internet access. It needs no open po
   sudo ./spawn-server-setup-linux-x86_64
   ```
 
-Setup ends with the server's number, twenty digits such as `4821 0937 5516 2240 7713`. The dashboard shows it too, under *Controllers*.
+Setup ends with the server's number, twenty digits such as `4821 0937 5516 2240 7713`. The dashboard shows it too, under *Controllers* (in the Windows app: *Settings*, then *Controllers*).
 
 If Spawn Controller is on that computer already, the server setup turns it into a server. It keeps its computers and history.
 
 ## 2. Join it
 
-**A controller:** in its dashboard, choose *Server*, type in the number and choose *Join server*.
+**A controller:** in the Windows app, choose *Settings*, then *Server*; in the dashboard, choose *Server*. Type in the number and choose *Join server*.
 
 **A computer:** open *Spawn* from the Start menu, choose *Join a server* and type in the number. On Linux:
 
@@ -51,7 +51,7 @@ spawn node approve n_1a2b3c4d --name "FRONT DESK" --device-type desktop --purpos
 
 ## 4. Work through it
 
-On the controller, choose *Server*, then *Open the server*. The server's dashboard opens in your browser, through the same encrypted connection. You can run commands and read history there. Only the server's own administrators connect and remove computers.
+On the controller, in the Windows app choose *Settings*, then *Server*, then *Open its computers*. In the dashboard, choose *Server*, then *Open the server*. The server's computers open in the same place, through the same encrypted connection. You can run commands and read history there. Only the server's own administrators connect and remove computers.
 
 The computers you connect on your controller yourself stay on it. The server does not see them.
 
@@ -61,7 +61,7 @@ The `spawn` command and Claude Code work with the computers of the machine they 
 
 - **A controller:** *Remove* under *Controllers* on the server. It works at once, also for pages it has open.
 - **A computer:** its page on the server, *Remove this computer*. The person there can also end the server's access in their Spawn window, or on Linux with `sudo spawn-agent end-access`.
-- **Leave a server:** on the controller, *Server*, then *Leave this server*.
+- **Leave a server:** on the controller, *Server* (in the Windows app under *Settings*), then *Leave this server*.
 
 ## Turn server mode on or off
 

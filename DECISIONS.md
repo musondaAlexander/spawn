@@ -356,3 +356,10 @@ The user found the white cards dead and dry, asked for glass, and sent a picture
 - **The same colours, light and typeface as the desktop app.** The window draws its own light and does not blur the desktop behind it: a window that asks "let them connect?" must be readable on any desktop.
 - **Geist is in the program now** (about 97 KB), with Windows' own font for letters it lacks. So the window opens also where Windows' fonts are missing.
 - **Everybody with access has a pane of their own,** with a green light only while they are connected. While nobody has access, the window shows this computer, dark when Spawn cannot be reached.
+
+### 2027-01-02: One place for settings in the desktop app (user request)
+The user asked for a settings tab with everything that can be set, light and dark included, where later settings go too.
+
+- **As in Rustyfiles:** *Settings* at the bottom of the menu, with a list of sections beside the open one. *Server* and *Controllers* left the menu for it; the assistant's models and the updates are there as well. *Update to* stays in the menu while there is a new version, because it is news and not a setting.
+- **What the app itself does is in `%LOCALAPPDATA%\Spawn\app.json`,** one file for each Windows account, and works while Spawn does not answer. It is not in `%APPDATA%\Spawn`, which holds keys. What concerns computers, people or models stays in the service, with its checks and audit rows. A file that is damaged, or from another version, loses only what is not understood. Uninstalling leaves it, as it holds nothing secret.
+- **Left out:** the size of the text, because the app's sizes are fixed so far, and starting with Windows, which nobody asked for.

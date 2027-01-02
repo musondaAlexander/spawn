@@ -20,6 +20,8 @@ mod folders;
 mod home;
 mod input;
 mod look;
+mod options;
+mod prefs;
 mod screen;
 mod settings;
 mod tickets;
@@ -27,7 +29,9 @@ mod transfers;
 mod video;
 
 use desk::{Place, Way, scrolling};
+use settings::Section;
 
 fn main() {
+    prefs::load();
     desk::run();
 }

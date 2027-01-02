@@ -176,7 +176,7 @@ impl Files {
         // Another folder to start in, for trying this.
         let start = std::env::var_os("SPAWN_FOLDER")
             .map(PathBuf::from)
-            .or_else(crate::folders::downloads)
+            .or_else(|| crate::prefs::now().start.folder())
             .or_else(crate::folders::home)
             .unwrap_or_else(|| PathBuf::from("/"));
         let mut page = Self {
