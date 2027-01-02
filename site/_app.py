@@ -1,7 +1,7 @@
 """Takes the website's pictures of the desktop app and of the Spawn window,
 light and dark (Windows only):
 
-    python site/_app.py computers screen   # the demo of --test dashboard
+    python site/_app.py computers screen settings   # the demo of --test dashboard
     python site/_app.py team ticket        # the demo of --test server_edition
     python site/_app.py window card        # no demo; card uses the others
 
@@ -191,7 +191,9 @@ class Program:
 
     def __init__(self, *command, **environment):
         # Not with this person's own settings of the app.
-        own = {"SPAWN_APP_SETTINGS": os.devnull}
+        file = ROOT / "target" / f"app-settings-{os.getpid()}.json"
+        file.unlink(missing_ok=True)
+        own = {"SPAWN_APP_SETTINGS": str(file)}
         self.process = subprocess.Popen([str(part) for part in command], env={**os.environ, **own, **environment})
         for _ in range(150):
             time.sleep(0.1)
@@ -257,6 +259,7 @@ class Program:
     def __exit__(self, *_):
         self.process.kill()
         self.process.wait()
+        (ROOT / "target" / f"app-settings-{os.getpid()}.json").unlink(missing_ok=True)
 
 
 def save(name, picture):
@@ -299,6 +302,16 @@ def ticket(fresh, look, end):
         save("ticket" + end, window.picture().crop((0, 0, 1550, 720)))
 
 
+def settings(fresh, look, end):
+    with app(fresh, look) as window:
+        window.click(110, 917)  # Settings
+        time.sleep(1)
+        # As if this look were the chosen one.
+        window.click(1000 if look == "light" else 1290, 250)
+        window.point(900, 700)
+        save("settings" + end, window.picture().crop((0, 0, 1550, 640)))
+
+
 def window(_, look, end):
     agent = subprocess.Popen([AGENT, "none"])
     try:
@@ -338,7 +351,7 @@ if __name__ == "__main__":
     fresh = None
     if not {"window", "card"}.issuperset(wanted):
         fresh = relay("server-link" if {"team", "ticket"} & set(wanted) else "link", film())
-    takes = {"computers": computers, "screen": screen, "team": team, "ticket": ticket, "window": window, "card": card}
+    takes = {"computers": computers, "screen": screen, "team": team, "ticket": ticket, "settings": settings, "window": window, "card": card}
     for name in wanted:
         for look, end in LOOKS[:1] if name == "card" else LOOKS:
             takes[name](fresh, look, end)
