@@ -1,0 +1,360 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Spawn, the film</title>
+<!-- The promo video. `seek(t)` shows the moment t (seconds); make.py takes
+     every frame. 120 beats a minute: a beat is 0.5 s. Pictures: takes.py. -->
+<style>
+@font-face { font-family: Geist; src: url(/site/fonts/geist.woff2); font-weight: 100 900; }
+@font-face { font-family: Mono; src: url(/site/fonts/geist-mono.woff2); font-weight: 100 900; }
+* { box-sizing: border-box; margin: 0; }
+html { background: #000; }
+#film { position: relative; width: 1080px; height: 1350px; overflow: hidden; background: #0a0d13; color: #fff; font-family: Geist; -webkit-font-smoothing: antialiased; }
+#film > *, .abs { position: absolute; }
+.glow { width: 1500px; height: 1500px; left: -750px; top: -750px; border-radius: 50%; }
+#day { inset: 0; background: radial-gradient(70% 60% at 8% 4%, #8fbcf5, #0000), radial-gradient(60% 52% at 97% 14%, #cdb6f0, #0000), radial-gradient(60% 52% at 88% 102%, #ffc9ad, #0000), radial-gradient(60% 54% at 12% 104%, #a5dcec, #0000), #e6ebf3; }
+#stage { inset: 0; perspective: 2400px; }
+.plate { position: absolute; left: 0; top: 0; transform-origin: 0 0; border-radius: 16px; overflow: hidden; backface-visibility: hidden; box-shadow: 0 0 0 1px #ffffff38, 0 50px 120px 10px #000000b0; will-change: transform; }
+.plate canvas { display: block; }
+.card { border-radius: 23px; box-shadow: 0 0 0 1px #ffffff30, 0 40px 80px #000000a0; }
+.caption { left: 0; right: 0; top: 84px; text-align: center; font-weight: 600; font-size: 104px; line-height: 1.02; letter-spacing: -.045em; z-index: 30; }
+.caption span { display: inline-block; overflow: hidden; padding: 0 .045em .16em; margin: 0 .03em -.16em; vertical-align: top; }
+.caption i { display: inline-block; font-style: normal; }
+.digit { left: 0; top: 0; width: 0; height: 0; z-index: 20; font-weight: 500; font-size: 100px; line-height: 1; font-feature-settings: "tnum"; }
+.digit b { position: absolute; transform: translate(-50%, -50%); font-weight: 500; text-shadow: 0 0 60px #9cc4ff00; }
+.cursor { width: 46px; z-index: 40; filter: drop-shadow(0 6px 10px #0009); left: 0; top: 0; transform-origin: 0 0; }
+.ring { width: 0; height: 0; z-index: 39; } .ring::after { content: ""; position: absolute; left: -60px; top: -60px; width: 120px; height: 120px; border-radius: 50%; border: 5px solid #fff; }
+.chip { z-index: 25; left: 0; top: 0; transform-origin: 0 0; background: #f4f5f7; color: #15171b; border-radius: 20px; font-size: 27px; font-weight: 500; padding: 15px 26px; white-space: nowrap; box-shadow: 0 24px 50px #000b; }
+#line { left: 0; right: 0; height: 4px; top: 830px; background: #fff; box-shadow: 0 0 50px 14px #8fc0ff; z-index: 26; }
+#end { inset: 0; z-index: 50; text-align: center; }
+#end .mark { left: 540px; top: 385px; width: 230px; margin-left: -115px; border-radius: 51px; box-shadow: 0 0 0 2px #ffffff40, 0 0 160px 20px #5b8fe066; }
+#end h1 { left: 0; right: 0; top: 655px; font-weight: 600; font-size: 168px; letter-spacing: -.05em; line-height: 1; }
+#end p { left: 0; right: 0; top: 850px; font-size: 47px; font-weight: 500; letter-spacing: -.02em; line-height: 1.3; color: #d5dae3; }
+#end .site { left: 50%; top: 1048px; transform: translateX(-50%); background: #f4f5f7; color: #15171b; border-radius: 60px; padding: 24px 46px 26px; font-size: 40px; font-weight: 600; letter-spacing: -.02em; white-space: nowrap; }
+#end .early { left: 0; right: 0; top: 1180px; font-size: 29px; color: #a9b0bd; }
+#film svg.defs { width: 0; height: 0; }
+</style><style>/*DESK*/</style>
+<div id="film">
+  <svg class="defs"><filter id="blur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur id="amount" stdDeviation="0 0"/></filter></svg>
+  <div class="glow" id="g1" style="background:radial-gradient(closest-side,#3f74c8b0,#0000)"></div>
+  <div class="glow" id="g2" style="background:radial-gradient(closest-side,#7d5bb890,#0000)"></div>
+  <div class="glow" id="g3" style="background:radial-gradient(closest-side,#c4725c70,#0000)"></div>
+  <div class="glow" id="g4" style="background:radial-gradient(closest-side,#2c6f9690,#0000)"></div>
+  <div id="stage"></div>
+  <div id="line"></div>
+  <div id="end"><img class="abs mark" src="/site/icon.svg" alt=""><h1 class="abs">Spawn</h1>
+    <p class="abs">They read you a code.<br>You fix their computer.</p><div class="abs site">musondaalexander.github.io/spawn</div>
+    <div class="abs early">Free and open source, built in Rust. Early release 0.6.3.</div></div>
+</div>
+<template id="desk"><!--DESK--></template>
+<script>
+const $ = (id) => document.getElementById(id), film = $("film"), stage = $("stage"), TAU = Math.PI * 2;
+// ------------------------------------------------------------------ time
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), mix = (a, b, k) => a + (b - a) * k;
+const out = (x) => 1 - (1 - x) ** 4, inn = (x) => x ** 3, io = (x) => (x < 0.5 ? 8 * x ** 4 : 1 - (-2 * x + 2) ** 4 / 2);
+const back = (x) => 1 + 2.3 * (x - 1) ** 3 + 1.3 * (x - 1) ** 2, soft = (x) => (x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2);
+const part = (t, from, to, ease = io) => ease(clamp((t - from) / (to - from)));
+const during = (t, a, b) => t >= a && t < b;
+/** Values on the way: [[time, [..values]], ...]; each leg eased. */
+function way(t, stops, ease = io) {
+  if (t <= stops[0][0]) return stops[0][1];
+  for (let i = 1; i < stops.length; i++) if (t < stops[i][0]) {
+    const k = part(t, stops[i - 1][0], stops[i][0], stops[i][2] || ease);
+    return stops[i][1].map((v, n) => mix(stops[i - 1][1][n], v, k));
+  }
+  return stops.at(-1)[1];
+}
+// ---------------------------------------------------------------- pictures
+const pictures = {};
+async function load(names) {
+  await Promise.all(names.map(async (name) => {
+    for (let left = 5; !pictures[name]; left--) {
+      try { pictures[name] = await createImageBitmap(await (await fetch(`/target/promo/${name}.png`)).blob()); } catch (e) { if (!left) throw new Error(`${name}: ${e}`); await new Promise((done) => setTimeout(done, 400)); }
+    }
+  }));
+}
+/** A window: `show(name)` its picture, `put` a point of it somewhere. */
+function plate(first, crop, kind = "") {
+  const box = document.createElement("div"), canvas = document.createElement("canvas"), p = pictures[first];
+  const [x, y, w, h] = crop || [0, 0, p.width, p.height];
+  canvas.width = w; canvas.height = h; box.className = "plate " + kind; box.append(canvas); stage.append(box);
+  const ink = canvas.getContext("2d"); let now;
+  const self = {
+    box, w, h,
+    show(name) { if (name !== now) { ink.drawImage(pictures[name], x, y, w, h, 0, 0, w, h); now = name; } return self; },
+    /** The picture's point (fx, fy) at the frame's (cx, cy). */
+    put(cx, cy, s, fx, fy, { rx = 0, ry = 0, rz = 0, z = 0, o = 1 } = {}) {
+      box.style.transform = `translate3d(${cx}px,${cy}px,${z}px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${rz}deg) scale(${s}) translate(${-fx}px,${-fy}px)`;
+      box.style.opacity = o; box.style.display = o > 0.001 ? "" : "none"; return self;
+    },
+    hide() { box.style.display = "none"; return self; },
+  };
+  self.show(first); return self;
+}
+function blur(x, y) {
+  const on = x > 0.4 || y > 0.4;
+  stage.style.filter = on ? "url(#blur)" : ""; $("amount").setAttribute("stdDeviation", `${x} ${y}`);
+}
+// ------------------------------------------------------------------ words
+const captions = [];
+function caption(words, from, to, css = "") {
+  const box = document.createElement("div"); box.className = "caption"; box.style.cssText = css;
+  box.innerHTML = words.split("|").map((line) => line.split(" ").map((w) => `<span><i>${w}</i></span>`).join(" ")).join("<br>");
+  film.append(box); captions.push({ box, from, to, words: [...box.querySelectorAll("i")] });
+}
+function speak(t) {
+  for (const { box, from, to, words } of captions) {
+    box.style.display = during(t, from, to + 0.35) ? "" : "none";
+    words.forEach((w, n) => {
+      const up = from < 0 ? 1 : part(t, from + n * 0.05, from + n * 0.05 + 0.5, out), off = part(t, to, to + 0.3, inn);
+      w.style.transform = `translateY(${(1 - up) * 118 - off * 118}%) rotate(${(1 - up) * 5}deg)`;
+    });
+  }
+}
+// ------------------------------------------------------------------ pieces
+function make(kind, html = "") { const e = document.createElement("div"); e.className = "abs " + kind; e.innerHTML = html; film.append(e); return e; }
+const HAND = '<svg viewBox="0 0 20 28" width="46"><path d="M1 1v21l5-5 4 9 4-2-4-8h7z" fill="#fff" stroke="#111" stroke-width="1.3"/></svg>';
+function ring(e, t, at, x, y, colour = "#fff") {
+  const k = part(t, at, at + 0.55, out); e.style.display = during(t, at, at + 0.55) ? "" : "none";
+  e.style.transform = `translate(${x}px,${y}px) scale(${0.25 + k * 1.5})`; e.style.opacity = 1 - k; e.style.setProperty("--c", colour);
+}
+function hand(e, t, from, to, stops, presses = []) {
+  const show = part(t, from, from + 0.2) * (1 - part(t, to, to + 0.15)); e.style.display = show > 0 ? "" : "none"; e.style.opacity = show;
+  const [x, y] = way(t, stops, soft), press = Math.max(0, ...presses.map((p) => 1 - Math.abs(clamp((t - p) / 0.12, -1, 1))));
+  e.style.transform = `translate(${x}px,${y}px) scale(${1 - press * 0.16})`;
+}
+const CODE = "813542116";
+const IN_WINDOW = [53.5, 80, 111.5, 162, 198, 235, 276, 297, 328.5].map((x) => [x, 135, 42]);
+const IN_APP = [402, 435.5, 471.5, 532.5, 566.5, 602, 660, 695, 733].map((x) => [x, 168, 38]);
+const BIG = [...CODE].map((_, n) => [540 + ((n % 3) - 1) * 312, 512 + Math.floor(n / 3) * 322, 296]);
+const CARDS = [0, 1, 2, 3, 4, 5].map((n) => [330 + (n % 3) * 402.5, 396 + Math.floor(n / 3) * 429.5, 380, 407]);
+let P = {}, desk, screenRoot, digits, ghosts, hands, rings, chip, border, wipe;
+
+async function ready() {
+  const many = (name, n, from = 0) => Array.from({ length: n }, (_, i) => `${name}-${String(i + from).padStart(2, "0")}`);
+  await load(["window-none", "window-asked", "window-asked-screen", ...Array.from({ length: 10 }, (_, i) => `home-${i}`), "home-light", ...many("gauges", 15), "screen-live",
+    "files-0", ...many("files-go", 16), ...TYPED, ...many("run", 20), "ticket-1", "ticket-2", "ticket-3", ...[0, 1, 2, 3, 4].map((n) => `chat-${n}`), "client-light"]);
+  await Promise.all([document.fonts.load("600 90px Geist"), document.fonts.load("500 90px Geist"), $("end").querySelector("img").decode()]);
+  P.client = plate("window-none"); P.app = plate("home-0"); P.asked = plate("window-asked");
+  P.cards = CARDS.map((crop) => plate("gauges-00", crop.map(Math.round), "card"));
+  P.cards[0].box.style.zIndex = 2;
+  P.live = plate("screen-live"); P.live.box.style.zIndex = 3; P.askScreen = plate("window-asked-screen");
+  // The other computer's desktop, alive.
+  desk = document.createElement("div"); desk.className = "plate"; desk.style.cssText = "width:1280px;height:854px;border-radius:0;z-index:4"; stage.append(desk);
+  const root = desk.attachShadow({ mode: "open" }); root.append($("desk").content.cloneNode(true)); screenRoot = root;
+  P.files = plate("files-0"); P.run = plate(TYPED[0]); P.ticket = plate("ticket-1"); P.reply = plate("ticket-2");
+  P.chat = plate("chat-0"); wipe = document.createElement("div"); wipe.id = "wipe"; wipe.className = "abs"; wipe.style.cssText = "inset:0;z-index:0;perspective:2400px;overflow:hidden"; film.insertBefore(wipe, $("line"));
+  const day = document.createElement("div"); day.id = "day"; day.className = "abs"; wipe.append(day);
+  P.light = plate("home-light"); P.clientLight = plate("client-light"); wipe.append(P.light.box, P.clientLight.box);
+  for (const p of [P.light, P.clientLight]) p.box.style.boxShadow = "0 0 0 1px #fff, 0 50px 110px #2a3a5a70";
+  P.night = plate("home-9"); P.clientNight = plate("window-none");
+  ghosts = [...CODE].map(() => make("digit", "<b>0</b>")); digits = [...CODE].map((d) => make("digit", `<b>${d}</b>`));
+  hands = [0, 1, 2, 3, 4].map(() => make("cursor", HAND)); rings = [0, 1, 2, 3, 4].map(() => make("ring")); chip = make("chip", "Printer driver.zip");
+  border = make(""); border.style.cssText = "z-index:24;border:3px solid #fff;border-radius:6px;box-shadow:0 0 60px #9cc4ff80, inset 0 0 60px #9cc4ff30";
+  caption("They read you|a code.", -1, 2.75); caption("No account.|No VPN.", 3.35, 5.1);
+  caption("You type it in.", 5.5, 7.75, "top:110px"); caption("They say yes.", 8.25, 9.9, "top:110px");
+  caption("Every computer,|at a glance.", 10.2, 12.9);
+  caption("See their screen.", 14.3, 15.7, "top:150px"); caption("Click what’s|wrong.", 16.0, 17.3, "top:96px"); caption("One press of Stop|ends it.", 17.62, 19.0, "top:96px;font-size:98px");
+  caption("Drag files|across.", 19.6, 23.7); caption("Run a command.|Watch it answer.", 24.25, 27.8);
+  caption("They ask.", 28.25, 31.75, "top:96px"); caption("You answer.", 29.25, 31.75, "top:206px");
+  caption("Let an AI find|the cause.", 32.4, 33.95); caption("You decide|what runs.", 34.3, 36.0);
+  caption("A new look, on|both computers.", 36.4, 38.75, "color:#14171c"); caption("A new look, on|both computers.", -1, 38.75, "display:none"); night = captions.pop(); nightBox = night.box;
+  seek(0);
+}
+let night, nightBox;
+
+// ------------------------------------------------------------------- the film
+function seek(t) {
+  for (const p of Object.values(P)) for (const one of Array.isArray(p) ? p : [p]) one.hide();
+  desk.style.display = "none"; for (const e of [...hands, ...rings, ...digits, ...ghosts, chip, border, $("line"), $("end"), wipe, nightBox]) e.style.display = "none";
+  let bx = 0, by = 0;
+  // Light behind everything, always moving a little, and with the beat.
+  const beat = Math.exp(-((t % 0.5) / 0.5) * 4) * 0.05 * (t > 2.5 ? 1 : 0.4);
+  [["g1", 120, 90, 0.11, 0], ["g2", 1010, 260, 0.13, 2], ["g3", 920, 1330, 0.1, 4], ["g4", 160, 1300, 0.12, 1]].forEach(([id, x, y, f, a]) => {
+    $(id).style.transform = `translate(${x + Math.sin(t * f * TAU + a) * 130}px,${y + Math.cos(t * f * TAU * 0.8 + a) * 110}px) scale(${1 + beat + Math.sin(t * 0.7 + a) * 0.06})`;
+  });
+
+  // 1. The code, as large as it gets.
+  const window_ = (t) => { const [cx, cy, s, ry, rx] = way(t, [[2.75, [540, 1500, 1.1, -32, 14]], [3.6, [540, 860, 1.36, 0, 0], out], [5.35, [540, 850, 1.4, 0, 0], (x) => x], [5.95, [540, 505, 1.42, 0, 0]], [7.7, [540, 505, 1.42, 0, 0]], [8.2, [540, 100, 1.1, 0, 20]]]); return { cx, cy, s, ry, rx }; };
+  const app_ = (t) => { const [cx, cy, s, fx, fy, rx] = way(t, [[5.45, [540, 1650, 1.3, 568, 170, -30]], [6.1, [540, 905, 1.46, 640, 185, 0], out], [7.3, [540, 905, 1.46, 640, 185, 0]], [7.75, [610, 905, 1.46, 1300, 185, 0]], [8.0, [610, 905, 1.46, 1300, 185, 0]]]); return { cx, cy, s, fx, fy, rx }; };
+  if (t < 8.6) {
+    const w = window_(t), a = app_(t);
+    // the window on their side
+    if (t > 2.75 && t < 8.0) {
+      const sway = part(t, 3.75, 4.5) * (1 - part(t, 5.0, 5.4)) * Math.sin((t - 3.75) * 2.2) * 7;
+      P.client.put(w.cx, w.cy, w.s, 262, t < 5.35 ? 387 : mix(387, 160, part(t, 5.35, 5.95)), { ry: w.ry + sway, rx: w.rx, o: part(t, 2.75, 3.1) * (1 - part(t, 7.35, 7.7)) });
+    }
+    const landed = clamp(Math.floor((t - 6.2) / 0.125) + 1, 0, 9);
+    if (t > 5.45) {
+      const flip = part(t, 7.95, 8.55, io) * 180, over = t > 7.95 ? Math.sin((flip / 180) * Math.PI) : 0;
+      P.app.show(`home-${landed}`).put(a.cx, a.cy + flip * 0 - over * 10, mix(a.s, 1.3, flip / 180), a.fx, a.fy, { rx: a.rx, ry: flip ? -flip : 0, z: -over * 500 });
+      if (t > 7.95) P.app.put(540 + (a.cx - 540) * (1 - flip / 180), mix(905, 790, flip / 180), mix(a.s, 1.1, flip / 180), a.fx, a.fy, { ry: -flip, z: -over * 600 });
+    }
+    hand(hands[0], t, 7.15, 7.95, [[7.15, [760, 1300]], [7.68, [755, 890]]], [7.75]); ring(rings[0], t, 7.75, 760, 890);
+    const where = (n, t) => {
+      const from = BIG[n], to = IN_WINDOW[n], k = part(t, 2.75 + (8 - n) * 0.018, 3.6 + (8 - n) * 0.01, io), v = window_(Math.max(t, 3.6)), lift = t < 5.35 ? 387 : mix(387, 160, part(t, 5.35, 5.95));
+      const inside = [v.cx + (to[0] - 262) * v.s, v.cy + (to[1] - lift) * v.s, to[2] * v.s];
+      return from.map((f, i) => mix(f, inside[i], k));
+    };
+    for (let n = 0; n < 9; n++) {
+      const size = (e, [x, y, high], s = 1) => { e.style.display = ""; e.style.transform = `translate(${x}px,${y}px) scale(${(high / 71) * s})`; };
+      const at = n === 0 ? -0.3 : n * 0.25, k = clamp((t - at) / 0.32);
+      if (t < 3.6) {
+        if (k < 1 && t < 2.75) { size(ghosts[n], BIG[n]); ghosts[n].style.opacity = 0.1 * (1 - k); }
+        if (k > 0) { size(digits[n], where(n, t), 1 + (1 - back(k)) * 0.9); digits[n].style.opacity = clamp(k * 3); digits[n].firstChild.style.textShadow = `0 0 ${(1 - k) * 30}px rgba(160,200,255,${1 - k})`; }
+      }
+      // A copy of each goes over to the other side.
+      const go = 5.78 + n * 0.125, land = go + 0.42;
+      if (during(t, go, land)) {
+        const k = part(t, go, land, soft), from = where(n, t), a = app_(t), to = [a.cx + (IN_APP[n][0] - a.fx) * a.s, a.cy + (IN_APP[n][1] - a.fy) * a.s, 38 * a.s];
+        const v = from.map((f, i) => mix(f, to[i], k)); v[0] += Math.sin(k * Math.PI) * (n - 4) * 46; v[2] *= 1 + Math.sin(k * Math.PI) * 0.9;
+        size(digits[n], v); digits[n].style.opacity = 1; digits[n].firstChild.style.textShadow = `0 0 22px rgba(160,200,255,${Math.sin(k * Math.PI)})`;
+      }
+    }
+  }
+  // 2. Turned around: the other side says yes.
+  if (during(t, 7.95, 10.6)) {
+    const turn = part(t, 7.95, 8.55, io), again = part(t, 9.85, 10.45, io), deg = mix(180, 0, turn) - again * 180, far = Math.sin(turn * Math.PI) + Math.sin(again * Math.PI);
+    P.asked.put(540, 815, 1.3 + part(t, 8.5, 10, (x) => x) * 0.05, 262, 387, { ry: deg, z: -far * 600, o: Math.abs(deg) < 90 ? 1 : 0 });
+    const s = 1.3 + part(t, 8.5, 10, (x) => x) * 0.05, bxx = 540 + (380 - 262) * s, byy = 815 + (543 - 387) * s;
+    hand(hands[1], t, 8.7, 9.75, [[8.7, [960, 1340]], [9.35, [bxx - 6, byy - 4]]], [9.5]); ring(rings[1], t, 9.5, bxx, byy);
+  }
+  // 3. The computers, out of their window.
+  const dive = part(t, 13.0, 14.0, (x) => (x < 0.62 ? 0.5 * (x / 0.62) ** 3.2 : 1 - 0.5 * (1 - (x - 0.62) / 0.38) ** 3));
+  if (during(t, 9.95, 13.75)) {
+    const rise = part(t, 10.3, 13.1, (x) => x), zoom = part(t, 12.9, 13.72, inn);
+    P.cards.forEach((card, n) => {
+      const at = 9.95 + [0, 0.1, 0.22, 0.34, 0.46, 0.58][n], k = part(t, at, at + 0.75, out), col = n % 2, row = Math.floor(n / 2);
+      let x = 540 + (col - 0.5) * 468, y = 610 + row * 492 - rise * 120, s = 1.15, ry = (col - 0.5) * 9, rx = 7, z = 0;
+      x = mix(540, x, k); y = mix(820, y, k); z = mix(-1500, z, k); ry += (1 - k) * (col ? 160 : -160); rx += (1 - k) * 40;
+      y += Math.sin(t * 2 + n) * 5;
+      const gauge = part(t, at + 0.45, at + 1.5, out);
+      card.show(`gauges-${String(Math.round(gauge * 14)).padStart(2, "0")}`);
+      let o = clamp(k * 4);
+      if (zoom > 0) {
+        if (n === 0) { const m = MONITOR, s2 = mix(s, 7.4, zoom); const px = mix(x, 540, part(t, 12.85, 13.15, soft)), py = mix(y - 110, 800, part(t, 12.85, 13.15, soft)); card.put(px, py, s2, mix(190, m[0], clamp(zoom * 6)), mix(203 - 110 / s, m[1], clamp(zoom * 6)), { ry: ry * (1 - part(t, 12.85, 13.1)), rx: rx * (1 - part(t, 12.85, 13.1)), o: 1 }); return; }
+        x += (x - 200) * zoom * 5; y += (y - 500) * zoom * 5; s *= 1 + zoom * 4; o *= 1 - part(t, 13.2, 13.6);
+      }
+      card.put(x, y, s, 190, 203, { ry, rx, z, o });
+    });
+  }
+  // 4. Through the glass, onto their desktop.
+  if (during(t, 13.15, 19.3)) {
+    // where the desktop is: centre, scale of its 1280 pixels
+    const shut = part(t, 18.82, 19.02, inn), thin = part(t, 19.02, 19.25, inn);
+    const zoom = part(t, 12.9, 13.72, inn), own = mix(1.15, 7.4, zoom) * 182 / 1280;
+    const [cx, cy, s] = t < 13.72 ? [540, 800, Math.max(own, 0.1)] : way(t, [[13.72, [540, 800, 1.052]], [14.35, [540, 800, 0.844], out], [15.1, [540, 800, 0.844]], [15.85, [470, 800, 1.42]], [17.3, [470, 800, 1.46], (x) => x], [17.85, [540, 1130, 1.9]], [18.8, [540, 1130, 1.94], (x) => x]]);
+    const [fx, fy] = way(t, [[15.1, [640, 427]], [15.85, [690, 470]], [17.3, [690, 480]], [17.85, [640, 250]], [18.8, [640, 250]]]);
+    const show = part(t, 13.15, 13.4, soft);
+    const unit = 1255 / 1280; // the app shows it this large
+    const edges = part(t, 13.8, 14.3);
+    P.live.put(cx, cy, s / unit, 295 + fx * unit, 117 + fy * unit, { o: edges * (1 - shut) }); P.live.box.style.clipPath = `inset(46px 0 0 295px)`; P.live.box.style.boxShadow = "none";
+    desk.style.display = ""; desk.style.opacity = show; desk.style.transform = `translate3d(${cx}px,${cy}px,0) scale(${s},${s * (1 - shut * 0.997)}) translate(${-fx}px,${-fy}px)`; desk.style.filter = shut ? `brightness(${1 + shut * 3})` : "";
+    desk.style.boxShadow = "none"; desk.style.clipPath = t < 13.72 ? `inset(${54 * (1 - part(t, 13.5, 13.72))}px 0 round ${14 * (1 - part(t, 13.5, 13.72))}px)` : ""; desk.style.transformOrigin = "0 0"; if (shut) desk.style.transform = `translate3d(${cx}px,${mix(cy, 830, shut)}px,0) scale(${s},${s * (1 - shut * 0.997)}) translate(${-fx}px,${-mix(fy, 300, shut)}px)`;
+    $("line").style.display = t > 18.98 ? "" : "none"; $("line").style.transform = `scaleX(${1 - thin})`; $("line").style.opacity = 1;
+    live(t, edges);
+  }
+  // 5. Files, over to them.
+  if (during(t, 19.05, 24.4)) {
+    const open = part(t, 19.1, 19.55, out), [cx, cy, s, fx, fy] = way(t, [[19.1, [540, 830, 1.62, 560, 440]], [19.75, [540, 830, 1.72, 560, 460]], [20.15, [540, 830, 1.72, 560, 460]], [21.1, [540, 830, 1.72, 1010, 520], soft], [21.45, [540, 830, 1.72, 1010, 520]], [22.2, [540, 830, 1.12, 798, 455]], [23.9, [540, 830, 1.16, 798, 455], (x) => x]]);
+    const leave = part(t, 23.8, 24.3, inn);
+    const go = clamp(Math.floor((t - 21.3) / 0.125), 0, 15);
+    P.files.show(t < 21.3 ? "files-0" : `files-go-${String(go).padStart(2, "0")}`).put(cx, cy - leave * 1500, s, fx, fy, { o: 1 });
+    P.files.box.style.clipPath = open < 1 ? `inset(${(1 - open) * 49.9}% 0)` : ""; by = Math.sin(leave * Math.PI) * 46;
+    const place = (x, y) => [cx + (x - fx) * s, cy + (y - fy) * s];
+    const grab = place(440, 471), drop = place(1010, 640), [x, y] = way(t, [[19.75, [700, 1300]], [20.1, grab], [20.25, grab], [21.1, drop]], soft);
+    const lift = part(t, 20.2, 20.35, back);
+    if (during(t, 20.2, 21.3)) {
+      const gone = part(t, 21.2, 21.3); chip.style.display = ""; chip.style.opacity = 1 - gone;
+      const speed = Math.sin(part(t, 20.25, 21.1, (x) => x) * Math.PI);
+      chip.style.transform = `translate(${x + 18}px,${y + 26}px) rotate(${speed * 7}deg) scale(${(0.6 + lift * 0.55) * (1 - gone * 0.3)})`;
+      const [l, top] = place(870, 279), [r, b] = place(1264, 877); border.style.display = ""; border.style.opacity = part(t, 20.75, 20.95) * (1 - part(t, 21.25, 21.4));
+      Object.assign(border.style, { left: l + "px", top: top + "px", width: r - l + "px", height: b - top + "px" });
+    }
+    hand(hands[2], t, 19.7, 21.5, [[19.75, [700, 1300]], [20.1, grab], [20.25, grab], [21.1, drop], [21.5, [drop[0] + 30, drop[1] + 60]]], [20.18, 21.2]); ring(rings[2], t, 21.2, drop[0], drop[1]);
+  }
+  // 6. A command, and its answer.
+  if (during(t, 23.85, 28.5)) {
+    const enter = part(t, 23.9, 24.45, out), leave = part(t, 27.8, 28.4, io), typed = clamp(Math.floor((t - 24.5) / 0.09), 0, TYPED.length - 1), run = clamp(Math.floor((t - 25.75) / 0.1), 0, 19);
+    const [cx, cy, s, fx, fy] = way(t, [[24.4, [540, 850, 1.36, 697, 600]], [25.6, [540, 850, 1.41, 697, 620], (x) => x], [26.15, [540, 850, 1.36, 697, 420]], [27.8, [540, 850, 1.41, 697, 410], (x) => x]]);
+    P.run.show(t < 25.75 ? TYPED[typed] : `run-${String(run).padStart(2, "0")}`);
+    P.run.box.style.transformOrigin = "0 0"; by = Math.max(by, Math.sin((1 - enter) * Math.PI) * 30);
+    if (!leave) P.run.put(cx, cy + (1 - enter) * 1300, s, fx, fy); else cube(P.run, cx, cy, s, fx, fy, leave * 90);
+  }
+  // 7. Somebody asks.
+  if (during(t, 27.8, 32.6)) {
+    const enter = part(t, 27.8, 28.4, io), step = t < 29.5 ? 1 : t < 30.75 ? 2 : 3, through = part(t, 31.8, 32.5, inn);
+    let [cx, cy, s, fx, fy] = way(t, [[28.3, [540, 850, 1.36, 697, 340]], [31.7, [540, 850, 1.41, 697, 352], (x) => x]]);
+    P.ticket.show(`ticket-${step}`);
+    if (enter < 1) cube(P.ticket, cx, cy, s, fx, fy, enter * 90 - 90);
+    else {
+      const q = [mix(fx, 470, clamp(through * 4)), mix(fy, 474, clamp(through * 4))], s2 = s * (1 + through * 14), o = 1 - part(t, 32.2, 32.5);
+      P.ticket.put(cx, cy, s2, q[0], q[1], { o }); bx = by = Math.max(by, Math.sin(part(t, 31.85, 32.55, (x) => x) * Math.PI) * 16);
+      // The next message comes up over the last picture.
+      for (const [at, next] of [[29.5, 2], [30.75, 3]]) {
+        const k = part(t, at, at + 0.22, soft); if (!during(t, at, at + 0.22)) continue;
+        P.ticket.show(`ticket-${next - 1}`); P.reply.show(`ticket-${next}`).put(cx, cy + (1 - k) * 14, s, fx, fy, { o: k });
+      }
+    }
+  }
+  // 8. A model looks into it, and asks first.
+  if (during(t, 32.1, 37.2)) {
+    const enter = part(t, 32.15, 32.75, out), step = t < 32.9 ? 0 : t < 33.4 ? 1 : t < 34.25 ? 2 : 3;
+    const [cx, cy, s, fx, fy] = way(t, [[32.7, [540, 830, 1.82, 882, 270]], [34.1, [540, 830, 1.86, 882, 300], (x) => x], [34.6, [540, 860, 1.96, 882, 430]], [36, [540, 860, 2.0, 882, 440], (x) => x]]);
+    P.chat.show(`chat-${step}`).put(cx, cy, s * (0.35 + enter * 0.65), fx, fy, { o: part(t, 32.15, 32.4), z: 0 });
+    const rx = cx + (709 - fx) * s, ry = cy + (521 - fy) * s;
+    hand(hands[3], t, 34.75, 35.95, [[34.75, [900, 1330]], [35.4, [rx + 4, ry + 2]]], [35.75]); ring(rings[3], t, 35.75, rx, ry);
+    // Its light spreads over everything.
+    if (t >= 35.85) { const r = part(t, 35.85, 36.55, io) * 1500; wipe.style.clipPath = `circle(${r}px at ${rx}px ${ry}px)`; }
+  }
+  // 9. Both looks, both sides.
+  if (during(t, 35.85, 39.6)) {
+    wipe.style.display = t < 38.1 ? "" : "none"; if (t > 36.6) wipe.style.clipPath = "none";
+    const k = part(t, 36.0, 36.9, out), drift = part(t, 36.2, 39, (x) => x), leave = part(t, 38.85, 39.35, inn);
+    const big = [620 - leave * 1500, 925, 0.86, 775, 700], small = [770 + leave * 1100, 1060 + (1 - k) * 500, 1.0, 262, 387];
+    const turn = { ry: 16 - drift * 9, rx: 4, rz: -2 + drift }, near = { ry: -14 + drift * 9, rx: 3, z: 120 };
+    P.light.put(...big, turn); P.clientLight.put(...small, near);
+    const cut = part(t, 37.5, 38.1, io);
+    if (cut > 0) {
+      const x = mix(-45, 145, cut); // the edge of the night, in percent of the width
+      if (cut < 1) wipe.style.clipPath = `polygon(${x + 22}% 0, 200% 0, 200% 100%, ${x - 22}% 100%)`;
+      P.night.put(...big, turn); P.clientNight.put(...small, near);
+      if (t < 39.1) { nightBox.style.display = ""; night.words.forEach((w) => (w.style.transform = `translateY(${-part(t, 38.75, 39.05, inn) * 118}%)`)); }
+      captionDay.box.style.clipPath = cut < 1 ? `polygon(${x + 22 - 8}% -20%, 200% -20%, 200% 120%, ${x + 2}% 120%)` : "inset(100%)";
+      nightBox.style.clipPath = cut < 1 ? `polygon(-50% -20%, ${x + 14}% -20%, ${x + 2}% 120%, -50% 120%)` : "none";
+    } else { captionDay.box.style.clipPath = "none"; }
+    bx = Math.max(bx, Math.sin(leave * Math.PI) * 30);
+  }
+  // 10. Its name.
+  if (t > 39.2) {
+    const e = $("end"); e.style.display = ""; const [mark, h1, p, site, early] = e.children;
+    const k = part(t, 39.35, 39.95, back), up = (el, at, far = 60) => { const k = part(t, at, at + 0.6, out); el.style.opacity = k; return (1 - k) * far; };
+    mark.style.opacity = clamp((t - 39.35) * 8); mark.style.transform = `scale(${(0.2 + 0.8 * k) * (1 + beat * 0.5)}) rotate(${(1 - k) * -50}deg)`;
+    h1.style.transform = `translateY(${up(h1, 39.6)}px)`; p.style.transform = `translateY(${up(p, 40.0)}px)`; site.style.transform = `translate(-50%, ${up(site, 40.5)}px)`; early.style.transform = `translateY(${up(early, 40.9, 30)}px)`;
+  }
+  // Close-ups stay clear of the words above them.
+  const clear = Math.max(t > 19.05 && t < 19.35 ? 1 : 0, part(t, 15.3, 15.8) * (1 - part(t, 17.4, 17.8)), part(t, 19.3, 19.6) * (1 - part(t, 21.6, 22.1)), part(t, 24.15, 24.3) * (1 - part(t, 27.7, 27.9)), part(t, 28.5, 28.8) * (1 - part(t, 31.8, 31.95)), part(t, 32.5, 32.8) * (1 - part(t, 36.55, 36.6)));
+  stage.style.maskImage = clear ? `linear-gradient(rgba(0,0,0,${1 - clear}) 292px, #000 352px)` : "";
+  blur(bx, by); speak(t);
+}
+const MONITOR = [190, 85]; // the middle of the drawn screen, in its card
+function cube(p, cx, cy, s, fx, fy, deg) {
+  // A side of a box that rolls towards the viewer.
+  const half = 640; p.box.style.transform = `translate3d(${cx}px,${cy}px,${-half}px) rotateX(${deg}deg) translateZ(${half}px) scale(${s}) translate(${-fx}px,${-fy}px)`;
+  p.box.style.display = ""; p.box.style.opacity = 1 - Math.abs(deg) / 110;
+}
+/** What happens on their desktop. */
+function live(t, bar) {
+  const r = screenRoot, jobs = r.querySelectorAll(".job"), pace = r.querySelector(".pace u"), mouse = r.querySelector(".hand");
+  const [x, y] = way(t, [[14.5, [980, 720]], [15.9, [470, 552]], [17.45, [470, 560]], [18.3, [742, 18]], [19, [742, 18]]], soft);
+  mouse.style.left = x + "px"; mouse.style.top = y + "px"; mouse.style.display = t > 14.3 ? "" : "none";
+  const press = 1 - Math.abs(clamp((t - 16.25) / 0.12, -1, 1)), stop = 1 - Math.abs(clamp((t - 18.6) / 0.12, -1, 1));
+  r.querySelector(".acts p").style.transform = `scale(${1 - press * 0.08})`; r.querySelector(".acts p").style.filter = press ? "brightness(1.25)" : "";
+  r.querySelector(".stop span").style.background = stop > 0 ? "#bfc4c9" : "#f0f0f0"; r.querySelector(".stop").style.transform = `translate(-50%, ${(1 - part(t, 14.1, 14.5, back)) * -44}px)`;
+  pace.style.width = Math.min(100, 30 + Math.max(0, t - 14) * 13) + "%";
+  const fresh = jobs[jobs.length - 1], k = clamp((t - 16.35) / 0.4); r.querySelector(".acts").style.transform = `translateY(${(1 - part(t, 16.3, 16.6, out)) * -62}px)`; fresh.style.opacity = clamp(k * 3); fresh.style.transform = `translateX(${(1 - back(k)) * 60}px)`; fresh.style.background = `rgba(47,111,196,${0.22 * (k > 0 ? 1 - part(t, 16.6, 17.4) : 0)})`;
+  r.querySelector(".ready").textContent = t < 16.35 ? "Ready, printing 1 of 3" : "Ready, printing 1 of 4";
+}
+let captionDay;
+async function start() { await ready(); captionDay = captions.find((c) => c.box.style.color && c.from > 36 && c.from < 37); seek(0); window.isReady = true; }
+const TYPED = "/*TYPED*/".split(" ");
+start().catch((e) => { document.title = "broken: " + e.stack; });
+if (location.hash === "#play") { const go = performance.now(); (function next() { if (window.isReady) seek(((performance.now() - go) / 1000) % 44); requestAnimationFrame(next); })(); }
+</script></html>
