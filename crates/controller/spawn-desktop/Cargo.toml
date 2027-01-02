@@ -10,7 +10,7 @@
 name = "spawn-desktop"
 description = "Spawn Control as a desktop app: everything of the dashboard, in a window of its own."
 # The same as the workspace's: a test in xtask holds them together.
-version = "0.6.3"
+version = "0.6.4"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"

@@ -4332,7 +4332,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-api"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "schemars",
  "serde",
@@ -4341,7 +4341,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-desktop"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "futures",
  "gpui",

@@ -5335,7 +5335,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-agent"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "getrandom 0.4.4",
  "serde",
@@ -5353,7 +5353,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-api"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "schemars",
  "serde",
@@ -5362,14 +5362,14 @@ dependencies = [
 
 [[package]]
 name = "spawn-architecture-tests"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "cargo_metadata",
 ]
 
 [[package]]
 name = "spawn-cli"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "clap",
  "ctrlc",
@@ -5383,7 +5383,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-core"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
@@ -5406,11 +5406,11 @@ dependencies = [
 
 [[package]]
 name = "spawn-orch-artifacts"
-version = "0.6.3"
+version = "0.6.4"
 
 [[package]]
 name = "spawn-orch-assistant"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "reqwest",
  "rustls",
@@ -5433,7 +5433,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-orch-audit"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "serde_json",
  "sha2",
@@ -5446,7 +5446,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-orch-kernel"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "getrandom 0.4.4",
  "metrics",
@@ -5459,11 +5459,11 @@ dependencies = [
 
 [[package]]
 name = "spawn-orch-policy"
-version = "0.6.3"
+version = "0.6.4"
 
 [[package]]
 name = "spawn-orch-registry"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "getrandom 0.4.4",
  "serde_json",
@@ -5481,7 +5481,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-orch-relay"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "governor",
  "metrics",
@@ -5496,7 +5496,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-orch-scheduler"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "serde_json",
  "spawn-orch-audit",
@@ -5512,7 +5512,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-orch-tickets"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "serde_json",
  "spawn-orch-audit",
@@ -5526,7 +5526,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-orch-web"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "askama",
  "axum",
@@ -5559,7 +5559,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-orchestrator"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "anyhow",
  "axum",
@@ -5592,7 +5592,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-proto"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "postcard",
  "proptest",
@@ -5603,7 +5603,7 @@ dependencies = [
 
 [[package]]
 name = "spawn-tray"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "eframe",
  "spawn-core",
@@ -7616,7 +7616,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",

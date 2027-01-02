@@ -2,7 +2,7 @@
 
 What changes for people who use Spawn, newest version first. Versions follow [semantic versioning](https://semver.org); before 1.0, any version may change how things work.
 
-## 0.6.4 (not released yet)
+## 0.6.4
 
 - **Settings in the Spawn Control app,** at the bottom of its menu, for everything that can be set. New there:
   - **Light or dark:** the same as Windows, always light, or always dark.

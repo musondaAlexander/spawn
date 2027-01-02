@@ -535,8 +535,8 @@ The user wants a desktop version with a UI as good as Rustyfiles'. That one is w
 - **Needs the user:** a first installation of the new setup file, and a test with a second computer.
 
 ### Settings in the desktop app (2027-01-02), asked for by the user
-- ✅ *Settings* with Appearance, Screen and files, Models, Server, Controllers and Updates. Reasons in DECISIONS.md. For 0.6.4, which is not released yet.
-- **With the release:** new pictures for the website (`site/_app.py`), because the menu changed.
+- ✅ *Settings* with Appearance, Screen and files, Models, Server, Controllers and Updates. Reasons in DECISIONS.md.
+- **Release 0.6.4,** approved by the user on the same day: the release first, then the website with new pictures, because the menu changed, and a part about the settings.
 
 ### Release 0.6.3 (2027-01-01): approved by the user
 1. The client's Spawn window and its setup get the glass look of the desktop app.
